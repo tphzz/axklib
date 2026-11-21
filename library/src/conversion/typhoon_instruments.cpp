@@ -4,6 +4,7 @@
 #include <bit>
 #include <cstdint>
 #include <format>
+#include <optional>
 #include <set>
 #include <string_view>
 #include <utility>
@@ -19,6 +20,19 @@ constexpr auto sample_levels = std::to_array<std::uint8_t>({
     13,  13,  13,  12,  12,  11,  11,  11,  11,  11,  11,  10, 10, 10, 10, 9,  9,  9,  9,  9,  9,  8,  8,  2,
 });
 static_assert(sample_levels.size() == 128);
+std::optional<std::uint8_t> held_decay(const typhoon::Region &region, bool looped) {
+    const auto &aeg = region.aeg;
+    if (!looped || region.trigger != typhoon::TriggerMode::normal || aeg.level1_attenuation != 0 ||
+        aeg.level2_attenuation != 63 || aeg.attack_rate != 127 || aeg.decay1_rate != 13 || aeg.release_rate != 45)
+        return std::nullopt;
+    // This shape falls directly from full level to silence. Other D2 rates are not interpolated.
+    static constexpr std::pair<std::uint8_t, std::uint8_t> rates[]{{19, 21}, {26, 27}, {37, 39}, {38, 40}, {39, 41},
+                                                                   {40, 41}, {53, 55}, {54, 56}, {56, 57}};
+    for (const auto &[source, target] : rates)
+        if (source == aeg.decay2_rate)
+            return target;
+    return std::nullopt;
+}
 struct SamplePitch {
     std::int8_t coarse, fine;
     bool clipped;
@@ -164,6 +178,7 @@ void map_instruments(const typhoon::Document &doc, const Ids &chosen, const Wave
         std::set<std::uint8_t> reported_scalings;
         std::set<std::uint8_t> reported_volumes;
         std::set<typhoon::TriggerMode> reported_triggers;
+        bool has_held_decay = false;
         for (const auto &r : item.regions) {
             const auto &ref = item.references.at(r.reference);
             if (!ref.target || !waves.contains(*ref.target))
@@ -216,6 +231,14 @@ void map_instruments(const typhoon::Document &doc, const Ids &chosen, const Wave
                 {"Fixed Pitch", fixed ? "On" : "Off"},
                 {"Coarse Tune", std::to_string(pitch.coarse)},
                 {"Fine Tune", std::to_string(pitch.fine)}};
+            if (const auto rate = held_decay(r, source_wave.loop.has_value())) {
+                sample.parameters.aeg.decay_rate = *rate;
+                sample.parameters.aeg.sustain_level = 0;
+                auto &details = report.actions.back().details;
+                details.push_back({"AEG Decay Rate", std::to_string(*rate)});
+                details.push_back({"AEG Sustain Level", "0"});
+                has_held_decay = true;
+            }
             bundle.samples.push_back(std::move(sample));
         }
         if (bank.member_samples.empty()) {
@@ -229,7 +252,9 @@ void map_instruments(const typhoon::Document &doc, const Ids &chosen, const Wave
             continue;
         }
         issue(Impact::loss, "typhoon.voice-controls", item.id,
-              "Group envelopes, output, filter and modulation are not transferred");
+              has_held_decay ? "Only the listed held decays are approximated. Other envelope settings, output, filter "
+                               "and modulation are not transferred"
+                             : "Group envelopes, output, filter and modulation are not transferred");
         bank_ids.emplace(item.id, bank.name);
         report.actions.push_back({"sample-bank", bank.name, item.id});
         bundle.sample_banks.push_back(std::move(bank));

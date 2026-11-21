@@ -258,10 +258,10 @@ def forward(server, cli, fixture, root, mode):
             wav.getframerate(),
             wav.getnframes(),
         ) == (1, 2, 48000, 65)
-        assert (
-            digest(wav.readframes(65))
-            == "b361091390a921888bcb8b4e04165ab1fe70e286fc0be908d8a6cf39d6a927e7"
-        )
+        pcm = wav.readframes(61)
+        assert digest(pcm) == "503c2912a9ceec441148194e9ad0e1a119d6c8ebed02968d0929a76a9d252d6e"
+        # The four physical frames beyond the logical end continue the loop at frame 56.
+        assert wav.readframes(4) == pcm[56 * 2 : 60 * 2]
     raw = tone.read_bytes()
     pos = 12
     while pos + 8 <= len(raw):
@@ -395,12 +395,12 @@ if __name__ == "__main__":
             "WAVE_DATA_ONLY": (
                 "2074e186c4e10228b13fd8935ba2743ecda788ab70bb8c35e115d3e0918c50e9",
                 "85812015eac18b930822a76cc09824f8b96c0280a522a2cb6159275ed4df4c5c",
-                "7f9759fd2a2aad854e4eba177d5700b6e1b787eed49478ab3bc26cfe6611f153",
+                "58f40bfff854e4ea2c9d8127d3fdc11527edd53382fb075dd8183b4223042a6c",
             ),
             "HIERARCHY": (
                 "6d825c66f0e7e7210b96c65601b1b02a115858b992260424ff9251170a260b6d",
                 "3139621cac285f79c03e72d74c74de40c53698e576af230f30d397ec4c9f359f",
-                "4cdbca87e521282ebd443f933c9ac20094b8b488664e071ab2e41f97aae20bc0",
+                "6618d3726d4db1b0762f6ad3c46506f8fef7a92f98741c6ef145120ca9359258",
             ),
         }.items():
             observed = forward(

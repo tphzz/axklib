@@ -20,12 +20,17 @@ struct Reference {
     bool ambiguous{};
 };
 enum class TriggerMode : std::int8_t { normal = -2, one_shot = -1, glide = 0, release = 1 };
+struct GroupAmplitudeEnvelope {
+    std::uint8_t level1_attenuation{}, level2_attenuation{}, attack_rate{}, decay1_rate{}, decay2_rate{},
+        release_rate{};
+};
 struct Region {
     std::size_t reference{};
     std::uint8_t midi_low{}, midi_high{}, velocity_low{}, velocity_high{}, raw_key_scaling{};
     TriggerMode trigger{TriggerMode::normal};
     std::int8_t coarse_semitones{}, fine_steps{}; // Group pitch; 1024 fine steps per octave.
     std::uint8_t raw_group_volume{};              // 0 is loudest.
+    GroupAmplitudeEnvelope aeg{};
 };
 struct Part {
     std::size_t reference{};

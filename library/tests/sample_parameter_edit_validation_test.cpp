@@ -167,6 +167,26 @@ TEST_F(SampleParameterEditValidation, LevelEditPreservesRetainedFlagsAndDistinct
     expect_level_only_change();
 }
 
+TEST_F(SampleParameterEditValidation, FreshSampleUsesNativeAmplitudeEnvelopeDefaults) {
+    constexpr std::array expected{std::byte{127}, std::byte{127}, std::byte{126},
+                                  std::byte{8},   std::byte{127}, std::byte{127}};
+    EXPECT_TRUE(std::equal(expected.begin(), expected.end(), payload.begin() + 0x13c));
+}
+
+TEST_F(SampleParameterEditValidation, ExplicitDecayAndSustainEditsPreserveRetainedEnvelopeBytes) {
+    payload[0x13f] = std::byte{0x17};
+    payload[0x140] = std::byte{0x27};
+    auto expected = payload;
+    expected[0x13d] = std::byte{28};
+    expected[0x141] = std::byte{0};
+    axk::SampleParameters edits;
+    edits.aeg.decay_rate = 28U;
+    edits.aeg.sustain_level = 0U;
+    const auto changed = axk::detail::apply_sample_parameters_to_payload(payload, edits);
+    ASSERT_TRUE(changed) << changed.error().message;
+    EXPECT_EQ(payload, expected);
+}
+
 TEST_F(SampleParameterEditValidation, RetainedNamedChannelsAcceptOnlyRequestedLoopBytes) {
     set_retained_named_right_slot();
     ASSERT_FALSE(HasFatalFailure());

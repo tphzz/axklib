@@ -104,15 +104,10 @@ Result<std::vector<std::byte>> serialize_smpl(const WaveformSpec &spec, const Im
     auto loop = loop_window(spec.loop_mode, spec.loop_start_frame, spec.loop_length_frames, audio.output_frames);
     if (!loop)
         return std::unexpected{loop.error()};
-    std::vector<std::byte> stored;
-    stored.reserve(audio.pcm_channels[0].size() + 8U);
-    for (std::size_t offset = 0; offset < audio.pcm_channels[0].size(); offset += 2U) {
-        stored.push_back(audio.pcm_channels[0][offset + 1U]);
-        stored.push_back(audio.pcm_channels[0][offset]);
-    }
-    stored.insert(stored.end(), stored.begin(),
-                  stored.begin() + static_cast<std::ptrdiff_t>(std::min<std::size_t>(stored.size(), 8U)));
-    std::vector<std::byte> result(512U + stored.size());
+    constexpr std::size_t guard_frames = 4U;
+    const auto guard_bytes = std::min(pcm_bytes, guard_frames * 2U);
+    const auto stored_size = pcm_bytes + guard_bytes;
+    std::vector<std::byte> result(512U + stored_size);
     ObjectPayloadWriter writer{result};
     constexpr std::string_view magic{"FSFSDEV3SPLX"};
     std::ranges::transform(magic, result.begin(), [](char value) { return static_cast<std::byte>(value); });
@@ -121,8 +116,8 @@ Result<std::vector<std::byte>> serialize_smpl(const WaveformSpec &spec, const Im
     writer.be32(0x10, 512);
     writer.be32(0x14, 3);
     writer.be32(0x18, 0x7c);
-    writer.be32(0x1c, static_cast<std::uint32_t>(stored.size()));
-    writer.be32(0x20, static_cast<std::uint32_t>(stored.size()));
+    writer.be32(0x1c, static_cast<std::uint32_t>(stored_size));
+    writer.be32(0x20, static_cast<std::uint32_t>(stored_size));
     writer.be16(0x28, static_cast<std::uint16_t>(audio.output_sample_rate));
     writer.be16(0x2a, 2);
     result[0x30] = std::byte{0x02};
@@ -154,7 +149,16 @@ Result<std::vector<std::byte>> serialize_smpl(const WaveformSpec &spec, const Im
     writer.be32(0x9a, loop->length);
     if (auto written = writer.finish(); !written)
         return std::unexpected{written.error()};
-    std::ranges::copy(stored, result.begin() + 512);
+    auto stored = std::span{result}.subspan(512U);
+    for (std::size_t offset = 0; offset < pcm_bytes; offset += 2U) {
+        stored[offset] = audio.pcm_channels[0][offset + 1U];
+        stored[offset + 1U] = audio.pcm_channels[0][offset];
+    }
+    // A terminal forward loop continues from its own head in the four physical guard frames.
+    const bool loop_guard = spec.loop_mode == AudioSamplerLoopMode::forward_loop && loop->length >= guard_frames &&
+                            loop->length == audio.output_frames - loop->start;
+    const auto guard_offset = loop_guard ? static_cast<std::size_t>(loop->start) * 2U : 0U;
+    std::ranges::copy(stored.subspan(guard_offset, guard_bytes), stored.last(guard_bytes).begin());
     return result;
 }
 
@@ -189,6 +193,10 @@ Result<void> write_program_link_bitmap(std::span<std::byte> bytes, std::size_t o
 }
 
 std::array<std::byte, 0xe0> default_sbac_sample_parameters(SampleStorageFormat format);
+
+// Attack through sustain, including the two stored defaults needed for a falling decay.
+constexpr std::array default_amplitude_envelope{std::byte{127}, std::byte{127}, std::byte{126},
+                                                std::byte{8},   std::byte{127}, std::byte{127}};
 
 Result<std::vector<std::byte>> serialize_sbnk(const SampleSpec &sample, const LoadedWaveform &left,
                                               const LoadedWaveform *right, bool sample_bank_member,
@@ -375,10 +383,7 @@ Result<std::vector<std::byte>> serialize_sbnk(const SampleSpec &sample, const Lo
     result[0x132] = std::byte{127};
     result[0x133] = std::byte{127};
     result[0x13b] = std::byte{12};
-    result[0x13c] = std::byte{127};
-    result[0x13d] = std::byte{127};
-    result[0x13e] = std::byte{126};
-    result[0x141] = std::byte{127};
+    std::ranges::copy(default_amplitude_envelope, result.begin() + 0x13c);
     result[0x146] = std::byte{1};
     result[0x147] = std::byte{39};
     result[0x149] = std::byte{1};
@@ -445,12 +450,7 @@ std::array<std::byte, 0xe0> default_sbac_sample_parameters(SampleStorageFormat f
     result[0x8a] = std::byte{127};
     result[0x8b] = std::byte{127};
     result[0x93] = std::byte{12};
-    result[0x94] = std::byte{127};
-    result[0x95] = std::byte{127};
-    result[0x96] = std::byte{126};
-    result[0x97] = std::byte{8};
-    result[0x98] = std::byte{127};
-    result[0x99] = std::byte{127};
+    std::ranges::copy(default_amplitude_envelope, result.begin() + 0x94);
     result[0x9e] = std::byte{1};
     result[0x9f] = std::byte{39};
     result[0xa1] = std::byte{1};

@@ -769,6 +769,8 @@ TEST(AudioImport, SerializesTheCompleteCanonicalFreshSampleParameterBlock) {
     expected[0x94U] = std::byte{127};
     expected[0x95U] = std::byte{127};
     expected[0x96U] = std::byte{126};
+    expected[0x97U] = std::byte{8};
+    expected[0x98U] = std::byte{127};
     expected[0x99U] = std::byte{127};
     expected[0x9eU] = std::byte{1};
     expected[0x9fU] = std::byte{39};

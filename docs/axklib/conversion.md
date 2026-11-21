@@ -250,6 +250,19 @@ flags the three settings where the closest available level is more than 1 dB
 louder: raw 123 and 124 (Level 9) and raw 127 (Level 2). This mapping does
 not transfer Performance volume or the Group's velocity response.
 
+A normally triggered Group with a looped Wave can transfer its held
+amplitude decay to each split's Sample. This applies to the raw Group
+envelope L1=0 (full), L2=63 (minimum), At=127, D1=13 and Rl=45.
+For this shape the Sample sustain is zero and the decay rate is:
+
+| Typhoon D2 (raw) | 19 | 26 | 37 | 38 | 39 | 40 | 53 | 54 | 56 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| A-series Sample decay | 21 | 27 | 39 | 40 | 41 | 41 | 55 | 56 | 57 |
+
+Review lists **AEG Decay Rate** and **AEG Sustain Level** on affected Samples.
+Other rates and shapes keep the destination defaults; there is no
+interpolation. This approximation does not transfer release or modulation.
+
 Group octave/semitone and fine settings tune each split's Sample, not the
 shared Wave. A Group coarse setting of +12 raises playback one octave.
 Both fine controls use 1,024 steps per octave: with neutral Wave tuning,

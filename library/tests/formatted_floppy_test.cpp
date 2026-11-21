@@ -123,6 +123,6 @@ TEST(FormatGeneralization, W2ASeriesControl) {
     const auto out = root / "disk.ima";
     const auto result = axk::write_media_image(*manifest, out, true);
     ASSERT_TRUE(result) << result.error().message;
-    EXPECT_EQ(file_digest(out), "88ef3365d43db8aafd7d4805b21ceea6f97a4486b83a5b8a27873ee796c6fb20");
+    EXPECT_EQ(file_digest(out), "b1eb794990de7e9b84654050e7e1ac32b4279a270d5666122c69a11a319a8970");
     std::filesystem::remove_all(root);
 }

@@ -135,6 +135,47 @@ TEST(SmplWriter, DefaultsOnlyNonLoopingModesToTheFullLogicalWindow) {
     }
 }
 
+TEST(SmplWriter, StoresTheLoopHeadAfterPcmOnlyForForwardLoopsEndingAtTheWaveBoundary) {
+    const auto audio = source_audio();
+    struct Case {
+        unsigned mode;
+        std::uint32_t start, length;
+        std::size_t guard_frame;
+    };
+    for (const auto &[mode, start, length, guard_frame] : std::array<Case, 11>{{
+             {1, 3, 13, 3},
+             {1, 12, 4, 12},
+             {1, 0, 16, 0},
+             {1, 5, 10, 0},
+             {1, 13, 3, 0},
+             {1, 15, 1, 0},
+             {0, 3, 13, 0},
+             {2, 3, 13, 0},
+             {3, 3, 13, 0},
+             {4, 3, 13, 0},
+             {5, 3, 13, 0},
+         }}) {
+        SCOPED_TRACE(testing::Message() << "mode=" << mode << " start=" << start << " length=" << length);
+        auto spec = waveform_spec(mode);
+        spec.loop_start_frame = start;
+        spec.loop_length_frames = length;
+        const auto payload = axk::detail::prepare_smpl_payload(spec, audio, 1U, "Volume");
+        ASSERT_TRUE(payload) << payload.error().message;
+        const auto object = axk::decode_object(*payload);
+        ASSERT_TRUE(object);
+        expect_metadata(*object, spec, start, length);
+        const axk::ObjectSnapshot snapshot{"wave",  axk::PartitionIndex{0}, axk::SfsId{1}, "fixture",
+                                           *object, std::nullopt,           *payload};
+        const auto waveform = axk::decode_waveform(snapshot, "wave.obj");
+        ASSERT_TRUE(waveform);
+        const auto &source = audio.pcm_channels.front();
+        auto expected = source;
+        const auto guard = std::span{source}.subspan(guard_frame * 2U, 8U);
+        expected.insert(expected.end(), guard.begin(), guard.end());
+        EXPECT_EQ(waveform->pcm, expected);
+    }
+}
+
 TEST(SmplWriter, ValidatesLoopModeAndLogicalWindowBoundaries) {
     for (unsigned mode = 0U; mode < 6U; ++mode) {
         SCOPED_TRACE(mode);
