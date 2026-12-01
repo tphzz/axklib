@@ -2,8 +2,11 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cstddef>
 #include <cstdint>
+#include <map>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -96,6 +99,11 @@ Result<std::shared_ptr<const Document>> Document::open(std::shared_ptr<const nat
         return std::unexpected(verified.error());
     auto result = std::shared_ptr<Document>{new Document{std::move(sources)}};
     result->catalog_.nodes.push_back({"tx16w", std::nullopt, std::nullopt, "document", "TX16W"});
+    struct PendingVoices {
+        std::size_t file;
+        std::vector<VoiceFile::BlankVoice> candidates;
+    };
+    std::vector<PendingVoices> pending_voices;
     std::size_t native_files{};
     auto add = [&](const native::SourceLocation &location, const FileIdentity &file, ObjectValue value,
                    std::string type, std::string name) {
@@ -201,6 +209,8 @@ Result<std::shared_ptr<const Document>> Document::open(std::shared_ptr<const nat
                         auto name = timbre.name.empty() ? "Timbre " + std::to_string(timbre.slot + 1U) : timbre.name;
                         add(range, *identity, std::move(timbre), "timbre", std::move(name));
                     }
+                    if (!voices->blank_voices.empty())
+                        pending_voices.push_back({result->files_.size() - 1U, std::move(voices->blank_voices)});
                     result->files_.back().decoded = true;
                 } else {
                     auto performances = decode_performance_file(*bytes, entry.path);
@@ -222,6 +232,71 @@ Result<std::shared_ptr<const Document>> Document::open(std::shared_ptr<const nat
     if (native_files == 0U)
         return std::unexpected(make_error(ErrorCode::container_unrecognized, ErrorCategory::object,
                                           "Sources contain no recognized TX16W native files"));
+    if (!pending_voices.empty()) {
+        struct Group {
+            std::size_t setups{};
+            std::size_t voice_banks{};
+            std::optional<NativeSetupLayout> setup_layout;
+            std::bitset<64> empty_waves;
+            std::bitset<32> referenced;
+        };
+        std::map<std::string, Group> groups;
+        std::set<std::string> timbres;
+        for (const auto &file : result->files_) {
+            if (file.identity.kind == 'S')
+                ++groups[file.identity.set_key].setups;
+            if (file.identity.kind == 'V')
+                ++groups[file.identity.set_key].voice_banks;
+        }
+        for (const auto &object : result->objects_) {
+            if (const auto *setup = std::get_if<NativeSetup>(&object.value)) {
+                auto &group = groups[object.file.set_key];
+                group.setup_layout = setup->layout;
+                group.empty_waves = setup->empty_wave_slots;
+            } else if (std::holds_alternative<Timbre>(object.value)) {
+                timbres.insert(object.id);
+            }
+        }
+        for (const auto &object : result->objects_) {
+            const auto *perf = std::get_if<Performance>(&object.value);
+            if (!perf || !perf->bank_layout)
+                continue;
+            auto &group = groups[object.file.set_key];
+            if (group.setup_layout != perf->bank_layout)
+                continue;
+            for (const auto &assignment : perf->assignment_candidates(group.setup_layout))
+                if (assignment.voice_slot < group.referenced.size())
+                    group.referenced.set(assignment.voice_slot);
+        }
+        for (auto &pending : pending_voices) {
+            if (const auto active = cancellation.check(); !active)
+                return std::unexpected(active.error());
+            const auto &file = result->files_[pending.file];
+            const auto &group = groups.at(file.identity.set_key);
+            if (group.setups != 1U || group.voice_banks != 1U)
+                continue;
+            for (auto &candidate : pending.candidates) {
+                if (group.setup_layout != candidate.layout || !group.referenced.test(candidate.voice.slot) ||
+                    !std::ranges::all_of(candidate.timbres,
+                                         [&](const auto &timbre) { return group.empty_waves.test(timbre.wave_slot); }))
+                    continue;
+                if (candidate.timbres.size() + 1U > maximum_objects - result->objects_.size())
+                    return std::unexpected(document_error("TX16W document exceeds its native catalog limits"));
+                for (auto &timbre : candidate.timbres) {
+                    const auto timbre_slot = timbre.slot;
+                    const auto timbre_location = record_location(
+                        file.location, 0x1250U + static_cast<std::uint64_t>(timbre_slot) * 0x38U, 0x38U);
+                    if (timbres.insert(occurrence_id(timbre_location)).second)
+                        add(timbre_location, file.identity, std::move(timbre), "timbre",
+                            "Timbre " + std::to_string(timbre_slot + 1U));
+                }
+                const auto voice_location = record_location(
+                    file.location, 16U + static_cast<std::uint64_t>(candidate.voice.slot) * 0x92U, 0x92U);
+                auto name = candidate.voice.name;
+                add(voice_location, file.identity, std::move(candidate.voice), "voice", std::move(name));
+            }
+        }
+    }
     result->summary_.id = "tx16w-" + result->files_.front().location.member_id;
     if (auto linked = detail::build_relationships(result->objects_, result->files_, result->catalog_, cancellation);
         !linked)

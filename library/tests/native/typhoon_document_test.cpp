@@ -86,6 +86,10 @@ TEST(TyphoonDocument, KeepsVelocityLayersAndClosesTheLastRegionAtAnEmptySplit) {
     parm[1] = 90;
     parm[2] = 20;
     parm[3] = 100;
+    parm[10] = static_cast<char>(254);
+    parm[11] = 1;
+    parm[12] = 99;
+    parm[13] = 9;
     auto split = [](char key) { return chunk("Parm", std::string{key, 'x'}); };
     const auto group = chunk("Parm", parm) + chunk("Splt", split(88) + reference("Wave", "FIRST", 1, "DISK")) +
                        chunk("Splt", split(55) + reference("Wave", "NEXT", 2, "DISK")) + chunk("Splt", split(70));
@@ -100,6 +104,13 @@ TEST(TyphoonDocument, KeepsVelocityLayersAndClosesTheLastRegionAtAnEmptySplit) {
     EXPECT_EQ(voice->regions[1].midi_high, 81U);
     EXPECT_EQ(voice->regions[1].velocity_low, 20U);
     EXPECT_EQ(voice->regions[1].velocity_high, 100U);
+    for (const auto &region : voice->regions) {
+        EXPECT_TRUE(region.filter.assigned());
+        EXPECT_EQ(region.filter.slot, std::uint8_t{254});
+        EXPECT_EQ(region.filter.axis, std::uint8_t{1});
+        EXPECT_EQ(region.filter.dyn, std::uint8_t{99});
+        EXPECT_EQ(region.filter.fix, std::uint8_t{9});
+    }
     EXPECT_FALSE(voice->references[1].target);
 }
 

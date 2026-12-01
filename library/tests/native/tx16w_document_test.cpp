@@ -12,6 +12,7 @@
 
 #include <gtest/gtest.h>
 
+#include "axklib/formats/tx16w/codec.hpp"
 #include "axklib/formats/tx16w/dependencies.hpp"
 #include "axklib/formats/tx16w/document.hpp"
 
@@ -66,6 +67,40 @@ axk::filesystems::Entry entry(std::string name, std::vector<std::byte> bytes) {
 }
 
 } // namespace
+
+TEST(Tx16wDocument, OnlyAShiftedLegacyLeaderOwnsTheLinkedVoiceWhenFollowersAreNeutral) {
+    using Layout = axk::tx16w::NativeSetupLayout;
+    axk::tx16w::Performance p;
+    p.bank_layout = Layout::legacy;
+    p.native_controls = {35, 0, 0, 1, 0, 0};
+    p.voices.fill({16, 0, 0, 3, 99, 0, 0});
+    p.voices.front().voice_slot = 2;
+    for (const auto transpose : {std::int8_t{-12}, std::int8_t{12}}) {
+        p.voices.front().transpose = transpose;
+        const auto assignments = p.assignment_candidates(Layout::legacy);
+        ASSERT_EQ(assignments.size(), 1U);
+        EXPECT_EQ(assignments[0].voice_slot, 2U);
+        EXPECT_EQ(assignments[0].transpose, transpose);
+    }
+
+    const auto count = [](const auto &r) { return r.assignment_candidates(Layout::legacy).size(); };
+    auto cycling = p;
+    cycling.voices[1].transpose = -12;
+    EXPECT_EQ(count(cycling), 16U);
+    auto independent = p;
+    independent.voices[1].alternative_group = 1;
+    EXPECT_EQ(count(independent), 16U);
+    auto routed = p;
+    routed.native_multiple_output_switch = 1;
+    EXPECT_EQ(count(routed), 16U);
+    auto unmeasured = p;
+    unmeasured.voices.front().transpose = 5;
+    EXPECT_EQ(count(unmeasured), 16U);
+    auto other_controls = p;
+    other_controls.native_controls[3] = 0;
+    EXPECT_EQ(count(other_controls), 16U);
+    EXPECT_EQ(p.assignment_candidates(Layout::version_0200).size(), 16U);
+}
 
 TEST(Tx16wDocument, NearbyFollowsOnlyTheSelectedRequirementsUntilComplete) {
     auto setup = file(1536U);
@@ -326,6 +361,112 @@ TEST(Tx16wDocument, UnnamedReferencedTimbresKeepTheirRawNamesLocationsAndFileLoc
               1);
 }
 
+TEST(Tx16wDocument, ResolvesAnExtendedUnnamedVoiceOnlyAsAnExactSilentCopy) {
+    constexpr std::size_t first = 16U, second = first + 0x92U, root = 0x2e50U;
+    auto setup = file(1536U);
+    auto voices = file(15360U);
+    auto performances = file(5120U);
+    for (auto *bytes : {&setup, &voices, &performances})
+        text(*bytes, 7U, "0200");
+    text(setup, 0xf9U, "        ");
+    voices[first + 1U] = std::byte{0x2e};
+    voices[first + 2U] = std::byte{0x8e};
+    for (std::size_t i = 1U; i < 32U; ++i)
+        voices[first + 4U * i + 1U] = std::byte{0xff};
+    std::copy_n(voices.begin() + first, 0x92U, voices.begin() + second);
+    text(voices, first + 0x86U, "Timp.     ");
+    text(voices, second + 0x86U, "          ");
+    for (const auto off : {root, root + 64U}) {
+        voices[off] = std::byte{0x13};
+        voices[off + 1U] = std::byte{0xaa};
+    }
+    text(voices, 0x1250U + 46U, "Timbre");
+    voices[0x1251U] = std::byte{0x36};
+    text(performances, first + 0x78U, "Performance");
+    std::fill_n(performances.begin() + first + 18U, 16U, std::byte{1U});
+
+    for (const auto *case_name :
+         {"exact", "named-wave", "damaged-empty", "other-root", "other-region", "legacy-performance", "not-selected",
+          "ambiguous-setup", "multi-exact", "multi-named-wave", "multi-damaged-empty", "multi-faded", "multi-overlap",
+          "multi-other-root", "multi-unpopulated"}) {
+        SCOPED_TRACE(case_name);
+        const std::string_view scenario{case_name};
+        auto s = setup;
+        auto v = voices;
+        auto u = performances;
+        const bool multi = scenario.starts_with("multi-");
+        if (multi) {
+            v[first + 2U] = v[second + 2U] = std::byte{0x3e};
+            for (std::size_t i = 1U; i <= 6U; ++i) {
+                const auto low = 0x40U + (i - 1U) * 4U;
+                for (const auto voice : {first, second}) {
+                    v[voice + 4U * i] = static_cast<std::byte>(i);
+                    v[voice + 4U * i + 1U] = static_cast<std::byte>(low);
+                    v[voice + 4U * i + 2U] = static_cast<std::byte>(low + 2U);
+                    v[root + (voice == second ? 64U : 0U) + 2U * i + 1U] = static_cast<std::byte>(i);
+                }
+                v[0x1250U + 56U * i] = static_cast<std::byte>(i);
+                text(s, 0xf9U + 16U * i, "        ");
+            }
+        }
+        if (scenario == "multi-named-wave")
+            text(s, 0xf9U + 16U * 6U, "TONE");
+        if (scenario == "multi-damaged-empty")
+            s[0xf9U + 16U * 6U + 8U] = std::byte{1U};
+        if (scenario == "multi-faded")
+            v[first + 27U] = v[second + 27U] = std::byte{1U};
+        if (scenario == "multi-overlap")
+            v[first + 25U] = v[second + 25U] = std::byte{0x50};
+        if (scenario == "multi-other-root")
+            v[root + 64U + 13U] = std::byte{0xf0};
+        if (scenario == "multi-unpopulated")
+            v[0x1250U + 56U * 6U] = std::byte{};
+        if (scenario == "named-wave")
+            text(s, 0xf9U, "TONE");
+        if (scenario == "damaged-empty")
+            s[0xf9U + 8U] = std::byte{1U};
+        if (scenario == "other-root")
+            v[root + 65U] = std::byte{0xa9};
+        if (scenario == "other-region")
+            v[second + 1U] = std::byte{0x30};
+        if (scenario == "legacy-performance")
+            std::fill_n(u.begin() + 7U, 4U, std::byte{});
+        if (scenario == "not-selected")
+            std::fill_n(u.begin() + first + 18U, 16U, std::byte{});
+        std::vector<axk::native::SourceMember> disks{
+            member("one", {entry("SET.S01", std::move(s)), entry("SET.V01", std::move(v)),
+                           entry("SET.U01", std::move(u)), entry("TONE.W01", wave())})};
+        if (scenario == "ambiguous-setup")
+            disks.push_back(member("two", {entry("SET.S01", setup)}));
+        const auto sources = axk::native::SourceSet::create(std::move(disks));
+        ASSERT_TRUE(sources);
+        const auto opened = axk::tx16w::Document::open(*sources);
+        ASSERT_TRUE(opened);
+        const auto &doc = **opened;
+        const auto blank = std::ranges::find_if(doc.native_objects(), [](const auto &object) {
+            const auto *voice = std::get_if<axk::tx16w::Voice>(&object.value);
+            return voice && voice->slot == 1U;
+        });
+        const auto expected = scenario == "exact" || scenario == "multi-exact";
+        EXPECT_EQ(blank != doc.native_objects().end(), expected);
+        if (expected && blank != doc.native_objects().end()) {
+            const auto &regions = std::get<axk::tx16w::Voice>(blank->value).regions;
+            ASSERT_EQ(regions.size(), multi ? 7U : 1U);
+            if (multi) {
+                EXPECT_EQ(regions.back().timbre_slot, 6U);
+                EXPECT_EQ(regions.back().original_pitch, std::optional<std::uint16_t>{6U});
+            }
+            const auto &region = std::get<axk::tx16w::Voice>(blank->value).regions.front();
+            EXPECT_EQ(region.original_pitch, std::optional<std::uint16_t>{0x13aaU});
+            EXPECT_EQ(blank->location.offset, second);
+            EXPECT_EQ(std::ranges::count_if(
+                          doc.catalog().relationships,
+                          [&](const auto &r) { return r.type == "performance-voice" && r.target_id == blank->id; }),
+                      16);
+        }
+    }
+}
+
 TEST(Tx16wDocument, WarningsAndInternalReferencesDoNotImplyMissingMedia) {
     auto voices = file(8704U);
     text(voices, 0x1250U + 46U, "Timbre");
@@ -514,4 +655,38 @@ TEST(Tx16wDocument, DoesNotDiscardAnEmptyAlternativeVoiceFileWhenResolvingAPerfo
     EXPECT_EQ(target->resolution, axk::native::Resolution::ambiguous);
     EXPECT_FALSE(target->target_id);
     EXPECT_EQ(target->candidates.size(), 1U);
+}
+
+TEST(Tx16wDocument, IgnoresRetainedVoiceSelectorsOnlyForQualifiedLinkedPolyphony) {
+    auto p = file(5120U);
+    constexpr std::size_t base = 16U;
+    text(p, base + 120U, "Viola");
+    for (std::size_t i = 0; i < 16; ++i) {
+        p[base + 2 + i] = std::byte{16};
+        p[base + 50 + i] = std::byte{3};
+        p[base + 66 + i] = std::byte{99};
+    }
+    p[base + 18] = std::byte{1};
+    const auto check = [&](const auto &bytes, std::size_t expected) {
+        auto voices = file(8704U);
+        text(voices, 0x10U + 0x86U, "Stored follower");
+        text(voices, 0x10U + 0x92U + 0x86U, "Leader");
+        auto sources = axk::native::SourceSet::create({member(
+            "one", {entry("SET.S01", file(1536U)), entry("SET.V01", std::move(voices)), entry("SET.U01", bytes)})});
+        ASSERT_TRUE(sources);
+        const auto opened = axk::tx16w::Document::open(*sources);
+        ASSERT_TRUE(opened);
+        const auto &edges = (*opened)->catalog().relationships;
+        EXPECT_EQ(
+            static_cast<std::size_t>(std::ranges::count(edges, "performance-voice", &axk::native::Relationship::type)),
+            expected);
+    };
+    check(p, 1U);
+    for (const std::size_t offset : {0U, 42U, 20U, 6U, 56U, 70U, 83U, 102U}) {
+        auto changed = p;
+        changed[base + offset] ^= std::byte{1};
+        check(changed, 16U);
+    }
+    text(p, 7U, "0200");
+    check(p, 16U);
 }

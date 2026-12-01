@@ -31,6 +31,7 @@ def source_disk(cli, root):
     pcm = struct.pack("<h", 4096) * 22050 + struct.pack("<h", -8192) * 22050
     add("LOOP", pcm, loop_mode=1, loop_start_frame=22050, loop_length_frames=22050)
     add("TAIL", pcm, loop_mode=1, loop_start_frame=22050, loop_length_frames=1000)
+    add("GATED", pcm, loop_mode=0)
     manifest = root / "manifest.json"
     manifest.write_text(
         json.dumps(
@@ -111,6 +112,21 @@ def exercise(cli, client, root):
         i = 32 + 3 * (frame // 2)
         high = blob[i + (2 if frame % 2 else 0)]
         assert (high >= 128) == (sign < 0), frame
+
+    gated = root / "gated.img"
+    result = convert(
+        client, source, doc, [ids["GATED"]], "--output", gated, confirmation="APPLY\n"
+    )
+    assert any(
+        row["code"] == "tx16w.note-off" and row["impact"] == "LOSS"
+        for row in result["issues"]
+    )
+    blob = gated.read_bytes()[7168:]
+    assert blob[22] == 0xC9
+    assert (
+        sum(int.from_bytes(blob[i : i + 3], "little") & 0x1FFFF for i in (24, 27))
+        == 33333
+    )
 
 
 if __name__ == "__main__":

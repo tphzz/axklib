@@ -1,7 +1,11 @@
 #include <algorithm>
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -15,6 +19,91 @@
 #include "axklib/writer.hpp"
 
 namespace {
+TEST(Tx16wASeries, QualifiesStockPerformanceGainWithoutChangingSharedSampleLevel) {
+    using namespace axk::tx16w;
+    Inspection input;
+    input.waves.push_back({{"TONE.W01", 32'000U, 2U, 0U, false, {}, {}, {}, {}, {}}, {0, 16}, {}});
+    auto &setup = input.setups.emplace_back();
+    setup.waves = {{0, "TONE"}};
+    setup.timbres = {{0, "TONE", 0, 0x4e, 90}};
+    setup.voices = {{0, "MAIN", {{0, 0x4e, 0x4e, 0, {}}}}, {1, "OTHER", {{0, 0x4e, 0x4e, 0, {}}}}};
+    auto &p = setup.performances.emplace_back();
+    p.name = "GAIN";
+    p.bank_layout = setup.layout;
+    p.voices.fill({16, 0, 0, 3, 99, 0, 0});
+    const auto neutral = a_series::plan_import(input);
+    ASSERT_TRUE(neutral);
+    ASSERT_EQ(neutral->programs.front().assignments.size(), 1U);
+    EXPECT_FALSE(neutral->programs.front().assignments.front().parameters.output1_level_offset);
+    for (const auto [volume, offset] :
+         std::array<std::array<int, 2>, 5>{{{75, -61}, {90, -20}, {92, -15}, {95, -8}, {98, 0}}}) {
+        p.voices[0].volume = static_cast<std::uint8_t>(volume);
+        const auto plan = a_series::plan_import(input);
+        ASSERT_TRUE(plan);
+        ASSERT_EQ(plan->programs.front().assignments.size(), 1U);
+        const auto &row = plan->programs.front().assignments.front().parameters;
+        EXPECT_EQ(row.output1_level_offset, offset) << volume;
+        EXPECT_FALSE(row.level_offset);
+        EXPECT_EQ(plan->samples.front().parameters.level, neutral->samples.front().parameters.level);
+        EXPECT_EQ(plan->wave_data.size(), neutral->wave_data.size());
+    }
+
+    p.voices[0].volume = 95U;
+    const auto linked = p.voices;
+    const auto expect_omitted = [&] {
+        const auto r = a_series::plan_import(input);
+        ASSERT_TRUE(r);
+        EXPECT_FALSE(r->programs.front().assignments.front().parameters.output1_level_offset);
+    };
+    p.voices[1].voice_slot = 1U;
+    expect_omitted();
+    p.voices = linked;
+    p.voices[1].volume = 90U;
+    expect_omitted();
+    p.voices = linked;
+    p.voices[0].volume = 89U;
+    expect_omitted();
+    p.voices = linked;
+    p.voices[0].audio_output = 1U;
+    expect_omitted();
+    p.voices = linked;
+    p.native_multiple_output_switch = 1U;
+    expect_omitted();
+    p.native_multiple_output_switch = 0U;
+
+    p.voices.fill({16, 255, 255, 3, 99, 0, 0});
+    p.voices[0] = linked[0];
+    p.voices[1] = {16, 1, 1, 3, 92, 0, 0};
+    const auto independent = a_series::plan_import(input);
+    ASSERT_TRUE(independent);
+    ASSERT_EQ(independent->programs.front().assignments.size(), 2U);
+    EXPECT_EQ(independent->programs.front().assignments[0].parameters.output1_level_offset, -8);
+    EXPECT_EQ(independent->programs.front().assignments[1].parameters.output1_level_offset, -15);
+
+    p.voices.fill({16, 0, 0, 3, 99, 0, 0});
+    for (auto &voice : std::span{p.voices}.subspan(8U))
+        voice.alternative_group = 1U;
+    p.voices[0].volume = 92U;
+    p.voices[8].voice_slot = 1U;
+    p.voices[8].volume = 92U;
+    const auto expect_pair = [&](std::optional<int> lower, std::optional<int> upper) {
+        const auto r = a_series::plan_import(input);
+        ASSERT_TRUE(r);
+        const auto &rows = r->programs.front().assignments;
+        ASSERT_EQ(rows.size(), 2U);
+        EXPECT_EQ(rows[0].parameters.output1_level_offset, lower);
+        EXPECT_EQ(rows[1].parameters.output1_level_offset, upper);
+    };
+    expect_pair(std::nullopt, std::nullopt); // Both banks currently trigger on the same key.
+    setup.voices[1].regions.front().low_key_number = 0x50U;
+    setup.voices[1].regions.front().high_key_number = 0x50U;
+    expect_pair(-17, -17);
+    p.voices[8].volume = 85U; // No factory qualification for this linked level.
+    expect_pair(-17, std::nullopt);
+    p.native_multiple_output_switch = 1U;
+    expect_pair(std::nullopt, std::nullopt);
+}
+
 std::vector<std::byte> file(std::size_t size) {
     std::vector<std::byte> bytes(size);
     std::size_t offset{};
@@ -76,7 +165,8 @@ class Tx16wSourceSelection : public ::testing::Test {
         request.source = *document;
     }
     void open_hierarchy(bool has_performances, bool named_missing_wave = true, bool shared_timbre = false,
-                        bool confirmed_empty = false) {
+                        bool confirmed_empty = false, std::vector<axk::filesystems::Entry> banks = {},
+                        std::uint8_t filter_slot = 0U) {
         auto setup = file(1536U), voices = file(8704U), performances = file(5120U);
         put_name(setup, 0xf7U, "PIANO");
         if (named_missing_wave)
@@ -94,6 +184,7 @@ class Tx16wSourceSelection : public ::testing::Test {
             const auto timbre = 0x1250U + 56U * slot;
             voices[timbre] = static_cast<std::byte>(slot);
             voices[timbre + 1U] = std::byte{76};
+            voices[timbre + 2U] = static_cast<std::byte>(filter_slot);
             put_name(voices, timbre + 46U, slot == 0U ? "Pno Mid" : "Str Mid");
         }
         const auto orphan = 0x1250U + 56U * 2U;
@@ -108,6 +199,8 @@ class Tx16wSourceSelection : public ::testing::Test {
         }
         std::vector<axk::filesystems::Entry> entries{entry("SET.S01", std::move(setup)),
                                                      entry("SET.V01", std::move(voices))};
+        for (auto &bank : banks)
+            entries.push_back(std::move(bank));
         if (has_performances) {
             for (std::size_t slot = 0U; slot < (shared_timbre ? 4U : 3U); ++slot) {
                 const auto base = 16U + 146U * slot;
@@ -115,6 +208,8 @@ class Tx16wSourceSelection : public ::testing::Test {
                 put_name(performances, base + 0x78U, names[slot]);
                 std::fill_n(performances.begin() + static_cast<std::ptrdiff_t>(base + 18U), 16U, std::byte{0xff});
                 performances[base + 18U] = slot < 2U ? std::byte{} : static_cast<std::byte>(slot - 1U);
+                if (slot == 1U)
+                    performances[base + 119U] = std::byte{2};
             }
             entries.push_back(entry("SET.U01", std::move(performances)));
         }
@@ -131,6 +226,74 @@ class Tx16wSourceSelection : public ::testing::Test {
     std::filesystem::path path;
 };
 } // namespace
+
+TEST_F(Tx16wSourceSelection, FilterZeroUsesOnlyItsMatchingBankInBothHierarchyRoutes) {
+    const std::array<std::uint8_t, 31> reference{127, 0, 99, 9,  9, 99, 99, 99, 99, 99, 50, 50, 50, 50, 30, 0,
+                                                 0,   4, 0,  60, 0, 0,  0,  0,  0,  0,  0,  0,  0,  0,  0};
+    auto bank = file(2048U);
+    std::ranges::transform(reference, bank.begin() + 16, [](auto b) { return static_cast<std::byte>(b); });
+    auto different = bank;
+    different[16] = std::byte{12};
+    different[17] = std::byte{1};
+    different[18] = std::byte{60};
+    different[20] = std::byte{7};
+    different[21] = std::byte{50};
+    const auto check = [&](std::vector<axk::filesystems::Entry> banks, bool loss, std::uint8_t selector = 0U) {
+        ASSERT_NO_FATAL_FAILURE(open_hierarchy(true, false, false, true, std::move(banks), selector));
+        request.options = {{"mode", "HIERARCHY"}, {"sourceObjectIds", {object_id("Piano")}}};
+        const auto prepared = prepare();
+        ASSERT_TRUE(prepared);
+        const auto &issues = (*prepared)->report().issues;
+        EXPECT_EQ(std::ranges::count_if(issues,
+                                        [&](const auto &i) {
+                                            return i.code == "tx16w.timbre_filter_slot" &&
+                                                   i.source_object == object_id("Pno Mid") &&
+                                                   i.target_object == "Pno Mid" &&
+                                                   i.impact == axk::conversion::Impact::loss;
+                                        }),
+                  loss ? 1 : 0);
+        const auto &doc = dynamic_cast<const axk::tx16w::Document &>(*request.source);
+        std::vector<axk::tx16w::SourceFile> files;
+        for (const auto &f : doc.native_files()) {
+            const auto bytes = doc.sources()->read(f.location);
+            ASSERT_TRUE(bytes);
+            files.push_back({f.location.entry_id, *bytes, f.location.member_id});
+        }
+        const auto inspection = axk::tx16w::inspect_files(files);
+        ASSERT_TRUE(inspection) << inspection.error().message;
+        const auto plan = axk::tx16w::a_series::plan_import(*inspection);
+        ASSERT_TRUE(plan);
+        EXPECT_EQ(std::ranges::count_if(plan->notices,
+                                        [](const auto &n) {
+                                            return n.source_parameter == "timbre_filter_slot" &&
+                                                   n.source_object == "Pno Mid" && n.target_object == "Pno Mid" &&
+                                                   n.disposition == axk::tx16w::a_series::MappingDisposition::omitted;
+                                        }),
+                  loss ? 1 : 0);
+    };
+    check({}, false);
+    check({entry("OTHER.F01", different), entry("SET.F02", different)}, false);
+    check({entry("set.f01", bank), entry("OTHER.F01", different)}, false);
+    check({entry("set.f01", different)}, true);
+    auto unfamiliar = bank;
+    unfamiliar[18] = std::byte{0};
+    check({entry("SET.F01", unfamiliar)}, true); // Type 127 alone does not establish the reference.
+    bank.resize(1536);
+    different.resize(1536);
+    check({entry("set.f01", bank)}, false);
+    check({entry("set.f01", different)}, true);
+    check({entry("SET.F01", file(16U))}, true);
+    check({entry("SET.F01", bank), entry("set.f01", different)}, true);
+    std::copy_n(bank.begin() + 16, 31, different.begin() + 16 + 2 * 31);
+    check({entry("SET.F01", different)}, false, 2U);
+    check({entry("SET.F01", different), entry("set.f01", different)}, true, 2U);
+    check({entry("SET.F02", different)}, true, 2U);
+    auto altered = different;
+    altered[16 + 2 * 31 + 4] = std::byte{};
+    check({entry("SET.F01", altered)}, true, 2U);
+    std::copy_n(bank.begin() + 16, 31, different.begin() + 16 + 4 * 31);
+    check({entry("SET.F01", different)}, true, 4U); // This slot was not qualified in playback.
+}
 
 TEST_F(Tx16wSourceSelection, SelectAllUsesPlayableRootClosureAndKeepsUnreferencedTimbresBrowsable) {
     for (const bool named : {false, true}) {
@@ -204,6 +367,61 @@ TEST_F(Tx16wSourceSelection, ExactEmptySlotsOmitOnlyAffectedRootsAndNeverAuthori
     }
 }
 
+TEST_F(Tx16wSourceSelection, BlankLegacyVoiceOnlyResolvesToAConfirmedEmptyWave) {
+    const auto run = [&](bool exact_empty, bool printable_name, bool duplicate) {
+        auto setup = file(1536U), voices = file(8704U), performances = file(5120U);
+        put_name(setup, 0xf7U, "PIANO");
+        put_name(setup, 0x107U, exact_empty ? "        " : "TONE    ");
+        constexpr std::size_t voice0 = 16U, voice5 = voice0 + 5U * 0x92U;
+        put_name(voices, voice0 + 0x86U, "Audible");
+        put_name(voices, voice5 + 0x86U, "          ");
+        if (!printable_name)
+            voices[voice5 + 0x86U] = std::byte{0x9c};
+        for (const auto base : {voice0, voice5}) {
+            voices[base] = base == voice0 ? std::byte{} : std::byte{39};
+            voices[base + 1U] = std::byte{0x10};
+            voices[base + 2U] = std::byte{0x8e};
+            for (std::size_t region = 1U; region < 32U; ++region)
+                voices[base + region * 4U + 1U] = std::byte{0xff};
+        }
+        voices[0x1250U + 1U] = std::byte{76};
+        voices[0x1250U + 39U * 56U] = std::byte{1};
+        put_name(voices, 0x1250U + 39U * 56U + 46U, "          ");
+        put_name(performances, 16U + 0x78U, "Playable");
+        std::fill_n(performances.begin() + 16U + 18U, 16U, std::byte{0xff});
+        performances[16U + 18U] = std::byte{};
+        performances[16U + 19U] = std::byte{5U};
+        performances[16U + 2U] = std::byte{16U};
+        std::vector members{member("one", {entry("SET.S01", std::move(setup)), entry("SET.V01", voices),
+                                           entry("SET.U01", std::move(performances)), entry("PIANO.W01", wave()),
+                                           entry("TONE.W02", wave())})};
+        if (duplicate)
+            members.push_back(member("two", {entry("SET.V01", voices)}));
+        ASSERT_NO_FATAL_FAILURE(open(std::move(members)));
+        request.fidelity = axk::conversion::Fidelity::best;
+        request.options = {{"mode", "HIERARCHY"}, {"sourceObjectIds", {object_id("Playable")}}};
+        const auto prepared = prepare();
+        ASSERT_TRUE(prepared) << prepared.error().message;
+        const auto &report = (*prepared)->report();
+        const bool qualifies = exact_empty && printable_name && !duplicate;
+        EXPECT_EQ(report.executable, qualifies);
+        if (qualifies) {
+            EXPECT_EQ(std::ranges::count_if(report.actions, [](const auto &a) { return a.kind == "sample"; }), 1);
+            EXPECT_EQ(std::ranges::count_if(report.actions, [](const auto &a) { return a.kind == "sample-bank"; }), 1);
+            EXPECT_EQ(std::ranges::count_if(report.issues,
+                                            [](const auto &i) {
+                                                return i.code == "tx16w.empty_wave_region" &&
+                                                       i.impact == axk::conversion::Impact::loss;
+                                            }),
+                      1);
+        }
+    };
+    run(true, true, false);
+    run(false, true, false);
+    run(true, false, false);
+    run(true, true, true);
+}
+
 TEST_F(Tx16wSourceSelection, SelectedPerformancesShareDependenciesAndExcludeAnUnrelatedMissingWave) {
     ASSERT_NO_FATAL_FAILURE(open_hierarchy(true));
     const auto piano = object_id("Piano"), layered = object_id("Piano 2"), strings = object_id("Strings");
@@ -251,6 +469,90 @@ TEST_F(Tx16wSourceSelection, SelectedPerformancesShareDependenciesAndExcludeAnUn
     EXPECT_TRUE(std::get<axk::conversion::ExistingImagePatches>((*blocked)->output()).patches.empty());
 }
 
+TEST_F(Tx16wSourceSelection, TrailingUnusedLegacyAssignmentsCannotBlockAnAudibleProgram) {
+    const auto run = [&](std::byte tail, bool active_after_first_unused, bool invalid_prefix, bool qualifies) {
+        auto setup = file(1536U), voices = file(8704U), performances = file(5120U);
+        put_name(setup, 0xf7U, "PIANO");
+        put_name(voices, 16U + 0x86U, "Audible Voice");
+        voices[17U] = std::byte{16};
+        voices[18U] = std::byte{142};
+        for (std::size_t region = 1U; region < 32U; ++region)
+            voices[16U + region * 4U + 1U] = std::byte{0xff};
+        voices[0x1251U] = std::byte{76};
+        put_name(performances, 16U + 0x78U, "Layered");
+        performances[16U] = std::byte{0x0f};
+        performances[17U] = std::byte{0xfe};
+        performances[16U + 18U + 13U] = std::byte{5};
+        performances[16U + 34U] = invalid_prefix ? std::byte{254} : std::byte{};
+        std::fill_n(performances.begin() + 16U + 34U + 12U, 4U, tail);
+        if (active_after_first_unused)
+            performances[16U + 34U + 13U] = std::byte{1};
+        ASSERT_NO_FATAL_FAILURE(
+            open({member("one", {entry("SET.S01", std::move(setup)), entry("SET.V01", std::move(voices)),
+                                 entry("SET.U01", std::move(performances)), entry("PIANO.W01", wave())})}));
+        request.fidelity = axk::conversion::Fidelity::best;
+        request.options = {{"mode", "HIERARCHY"}, {"sourceObjectIds", {object_id("Layered")}}};
+        const auto prepared = prepare();
+        ASSERT_TRUE(prepared) << prepared.error().message;
+        const auto &report = (*prepared)->report();
+        EXPECT_EQ(report.executable, qualifies);
+        if (qualifies) {
+            EXPECT_EQ(std::ranges::count_if(report.actions, [](const auto &a) { return a.kind == "program"; }), 1);
+            EXPECT_EQ(std::ranges::count_if(report.actions, [](const auto &a) { return a.kind == "sample-bank"; }), 1);
+        }
+    };
+    run(std::byte{255}, false, false, true);
+    run(std::byte{255}, true, false, false);
+    run(std::byte{255}, false, true, false);
+    run(std::byte{254}, false, false, false);
+}
+
+TEST_F(Tx16wSourceSelection, LinkedCenteredPairsUseOnlyTheTwoNativeLeaderSlots) {
+    const auto run = [&](std::size_t altered, std::byte byte, bool qualified) {
+        auto setup = file(1536U), voices = file(8704U), performances = file(5120U);
+        put_name(setup, 0xf7U, "PIANO");
+        put_name(performances, 16U + 120U, "Split");
+        for (std::size_t i = 0; i < 16U; ++i) {
+            performances[16U + 2U + i] = std::byte{16};
+            performances[16U + 18U + i] = std::byte{5}; // Unloaded follower.
+            performances[16U + 34U + i] = static_cast<std::byte>(i / 8U);
+            performances[16U + 50U + i] = std::byte{3};
+            performances[16U + 66U + i] = std::byte{99};
+        }
+        performances[16U + 18U] = std::byte{0};
+        performances[16U + 26U] = std::byte{1};
+        performances[16U + 66U] = std::byte{92};
+        performances[16U + altered] = byte;
+        for (std::size_t slot = 0; slot < 2U; ++slot) {
+            const auto base = 16U + 146U * slot;
+            put_name(voices, base + 0x86U, slot == 0U ? "Lower" : "Upper");
+            voices[base + 1U] = slot == 0U ? std::byte{16} : std::byte{78};
+            voices[base + 2U] = slot == 0U ? std::byte{77} : std::byte{142};
+            for (std::size_t region = 1; region < 32U; ++region)
+                voices[base + region * 4U + 1U] = std::byte{0xff};
+        }
+        put_name(voices, 0x1250U + 46U, "Carrier");
+        voices[0x1251U] = std::byte{76};
+        ASSERT_NO_FATAL_FAILURE(
+            open({member("one", {entry("SET.S01", std::move(setup)), entry("SET.V01", std::move(voices)),
+                                 entry("SET.U01", std::move(performances)), entry("PIANO.W01", wave())})}));
+        std::vector<std::string> refs;
+        for (const auto &r : request.source->catalog().relationships)
+            if (r.type == "performance-voice")
+                refs.push_back(r.native_reference);
+        request.options = {{"mode", "HIERARCHY"}, {"sourceObjectIds", {object_id("Split")}}};
+        const auto prepared = prepare();
+        ASSERT_TRUE(prepared) << prepared.error().message;
+        EXPECT_EQ((*prepared)->report().executable, qualified);
+        if (qualified)
+            EXPECT_EQ(refs, (std::vector<std::string>{"0", "8"}));
+    };
+    run(0U, std::byte{}, true);
+    run(19U, std::byte{6}, false);
+    run(50U, std::byte{1}, false);
+    run(119U, std::byte{1}, false);
+}
+
 TEST_F(Tx16wSourceSelection, SharedBrokenTimbreNamesOneActualSelectedVoiceOccurrenceAndRegion) {
     ASSERT_NO_FATAL_FAILURE(open_hierarchy(true, false, true));
     for (bool both : {true, false}) {
@@ -271,6 +573,27 @@ TEST_F(Tx16wSourceSelection, SharedBrokenTimbreNamesOneActualSelectedVoiceOccurr
                   std::string::npos)
             << message;
         EXPECT_EQ(message.find(both ? "97..120" : "36..96"), std::string::npos);
+    }
+}
+
+TEST_F(Tx16wSourceSelection, ReportsOmittedPitchModulationOnlyForItsSelectedPerformance) {
+    ASSERT_NO_FATAL_FAILURE(open_hierarchy(true));
+    for (const bool active : {false, true}) {
+        const auto selected = object_id(active ? "Piano 2" : "Piano");
+        request.options = {{"mode", "HIERARCHY"}, {"sourceObjectIds", {selected}}};
+        const auto plan = prepare();
+        ASSERT_TRUE(plan);
+        const auto &report = (*plan)->report();
+        EXPECT_TRUE(report.executable);
+        const auto is_pmd = [](const auto &i) { return i.code == "tx16w.performance_pitch_modulation"; };
+        EXPECT_EQ(std::ranges::count_if(report.issues, is_pmd), active ? 1 : 0);
+        if (active) {
+            const auto issue = std::ranges::find_if(report.issues, is_pmd);
+            ASSERT_NE(issue, report.issues.end());
+            EXPECT_EQ(issue->source_object, selected);
+            EXPECT_EQ(issue->impact, axk::conversion::Impact::loss);
+            EXPECT_NE(issue->message.find("PMD 2"), std::string::npos);
+        }
     }
 }
 

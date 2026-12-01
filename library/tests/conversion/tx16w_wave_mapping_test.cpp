@@ -59,4 +59,17 @@ TEST(Tx16wWaveMapping, OneShotNeverPadsTruncatesOrWrapsNativePartLengths) {
     EXPECT_EQ(wave_filename("long name 1", 1U), "LONG_NAM.W01");
     EXPECT_EQ(wave_filename("long name 2", 64U), "LONG_NAM.W64");
 }
+
+TEST(Tx16wWaveMapping, GatedForwardAudioUsesTheUnloopedWaveEncoding) {
+    WaveTransfer source{};
+    source.rate = 33333;
+    source.frame_count = 1000;
+    source.loop_mode = WavePlayback::forward;
+    const auto mapped = map_playback(source);
+    ASSERT_TRUE(mapped);
+    EXPECT_FALSE(mapped->looped);
+    EXPECT_EQ(mapped->attack_frames + mapped->repeat_frames, source.frame_count);
+    source.loop_mode = WavePlayback::reverse;
+    EXPECT_FALSE(map_playback(source));
+}
 } // namespace

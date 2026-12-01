@@ -187,6 +187,10 @@ TEST(Tx16wSetup, DecodesWaveReferencesVoiceRegionsAndTimbres) {
     constexpr std::size_t timbre_base = 0x1250U;
     voices[timbre_base] = std::byte{0x00};
     voices[timbre_base + 1U] = std::byte{0x3c};
+    voices[timbre_base + 10U] = std::byte{0xff};
+    voices[timbre_base + 11U] = std::byte{0x9c};
+    voices[timbre_base + 26U] = std::byte{72};
+    voices[timbre_base + 27U] = std::byte{1};
     put_text(voices, timbre_base + 46U, "Piano Low", 10U);
     voices[timbre_base + 0x38U] = std::byte{0x00};
     voices[timbre_base + 0x38U + 1U] = std::byte{0x48};
@@ -217,6 +221,9 @@ TEST(Tx16wSetup, DecodesWaveReferencesVoiceRegionsAndTimbres) {
     ASSERT_EQ(decoded->timbres.size(), 2U);
     EXPECT_EQ(decoded->timbres[0].name, "Piano Low");
     EXPECT_EQ(decoded->timbres[0].root_key_number, 0x3cU);
+    EXPECT_EQ(decoded->timbres[0].tune, -100);
+    EXPECT_EQ(decoded->timbres[0].volume, 72U);
+    EXPECT_EQ(decoded->timbres[0].velocity_curve_switch, 1U);
     EXPECT_EQ(decoded->timbres[1].name, "Piano High");
 }
 
@@ -302,7 +309,7 @@ TEST(Tx16wSetup, RecognizesProtectedLegacyLayoutAndRejectsUnknownLayouts) {
     EXPECT_EQ(unsupported.error().code, axk::ErrorCode::unsupported_profile);
 }
 
-TEST(Tx16wInspection, MarksCycloneAuxiliaryFilesAsOmittedWithoutRejectingNativeData) {
+TEST(Tx16wInspection, MarksAuxiliaryFilesAsOmittedWithoutRejectingNativeData) {
     std::vector<axk::tx16w::SourceFile> files;
     files.push_back({"KIT.S01", tx_file(1536U), {}});
     files.push_back({"KIT.V01", tx_file(8704U), {}});
@@ -427,6 +434,129 @@ TEST(Tx16wASeries, Version0200UsesPackedSplitKeysAndPerRegionOriginalPitch) {
         return issue.source_parameter == "key_number" &&
                issue.disposition == axk::tx16w::a_series::MappingDisposition::omitted;
     }));
+}
+
+TEST(Tx16wASeries, Version0200NeutralPlaybackUsesStockEnvelopeAndGateWithoutChangingTheRoot) {
+    auto voice_file = tx_file(15360U);
+    put_text(voice_file, 7U, "0200", 4U);
+    put_text(voice_file, 0x96U, "Extended", 10U);
+    voice_file[0x10] = std::byte{65};
+    voice_file[0x11] = std::byte{0x4d};
+    voice_file[0x12] = std::byte{0x50};
+    for (std::size_t j = 1; j < 32; ++j)
+        voice_file[0x11 + 4 * j] = std::byte{0xff};
+    voice_file[0x2e50] = std::byte{0x13};
+    voice_file[0x2e51] = std::byte{0xaa};
+    constexpr auto timbre = 0x1250U + 65U * 56U;
+    put_text(voice_file, timbre + 46, "Touch", 10U);
+    voice_file[timbre + 1] = std::byte{0x40}; // Not the separate region root.
+    for (std::size_t j = 12; j <= 17; ++j)
+        voice_file[timbre + j] = std::byte{99};
+    voice_file[timbre + 14] = std::byte{32};
+    voice_file[timbre + 17] = std::byte{48};
+    const std::array touch{99, 1, 0, 25, 50, 87, 99, 0};
+    for (std::size_t j = 0; j < touch.size(); ++j)
+        voice_file[timbre + 26 + j] = static_cast<std::byte>(touch[j]);
+    axk::tx16w::Inspection inspection;
+    inspection.waves.push_back({{"TONE.W01", 32'000U, 2U, 0U, false, {}, {}, {}, {}, {}}, {0, 16}, {}});
+    auto &setup = inspection.setups.emplace_back();
+    setup.layout = axk::tx16w::NativeSetupLayout::version_0200;
+    setup.waves = {{0U, "TONE"}};
+    const auto plan = [&] {
+        const auto voices = axk::tx16w::decode_voice_file(voice_file).value();
+        setup.voices = voices.voices;
+        setup.timbres = voices.timbres;
+        return axk::tx16w::a_series::plan_import(inspection).value();
+    };
+    constexpr auto extension = 0x3650U + 65U * 8U;
+    voice_file[extension] = std::byte{0x7f};
+    voice_file[extension + 1] = std::byte{0xff};
+    const auto neutral = plan();
+    const auto &p = neutral.samples.at(0).parameters;
+    EXPECT_EQ(p.root_key, 60U);
+    EXPECT_EQ(p.loop_mode, axk::AudioSamplerLoopMode::forward);
+    EXPECT_EQ(p.aeg.attack_rate, 40U);
+    EXPECT_EQ(p.aeg.release_rate, 64U);
+    EXPECT_EQ(p.velocity_sensitivity, 127);
+    voice_file[timbre + 9] = std::byte{1};
+    const auto velocity_fade = plan();
+    EXPECT_FALSE(velocity_fade.samples.at(0).parameters.velocity_sensitivity);
+    EXPECT_EQ(velocity_fade.samples.at(0).parameters.aeg.release_rate, 64U);
+    EXPECT_TRUE(std::ranges::any_of(velocity_fade.notices, [](const auto &issue) {
+        return issue.source_parameter == "timbre_velocity_mode" &&
+               issue.disposition == axk::tx16w::a_series::MappingDisposition::omitted;
+    }));
+    voice_file[timbre + 27] = std::byte{};
+    const auto disabled_curve = plan();
+    EXPECT_EQ(disabled_curve.samples.at(0).parameters.velocity_sensitivity, 0);
+    EXPECT_FALSE(std::ranges::any_of(
+        disabled_curve.notices, [](const auto &issue) { return issue.source_parameter == "timbre_velocity_mode"; }));
+    voice_file[timbre + 9] = std::byte{};
+    voice_file[timbre + 27] = std::byte{1};
+    for (auto offset : {0U, 2U, 7U}) {
+        auto changed = voice_file[extension + offset];
+        voice_file[extension + offset] ^= std::byte{1};
+        const auto unqualified = plan();
+        const auto &skipped = unqualified.samples.at(0).parameters;
+        EXPECT_EQ(skipped.loop_mode, axk::AudioSamplerLoopMode::forward_one_shot);
+        EXPECT_FALSE(skipped.aeg.attack_rate);
+        EXPECT_FALSE(skipped.velocity_sensitivity);
+        voice_file[extension + offset] = changed;
+    }
+    for (const auto [word, tune, coarse, fine] : std::array<std::array<int, 4>, 5>{
+             {{0, 0, 0, 0}, {-4096, 0, -12, 0}, {6144, 0, 18, 0}, {1024, 100, 4, 15}, {-14, 0, 0, -4}}}) {
+        voice_file[extension] = static_cast<std::byte>((static_cast<unsigned>(word) >> 8U) & 0xffU);
+        voice_file[extension + 1] = static_cast<std::byte>(static_cast<unsigned>(word) & 0xffU);
+        voice_file[timbre + 11] = static_cast<std::byte>(tune);
+        const auto fixed = plan();
+        const auto &q = fixed.samples.at(0).parameters;
+        EXPECT_EQ(q.root_key, 60U);
+        EXPECT_EQ(q.fixed_pitch, true);
+        EXPECT_EQ(q.coarse_tune, coarse);
+        EXPECT_EQ(q.fine_tune_cents, fine);
+        EXPECT_EQ(q.loop_mode, axk::AudioSamplerLoopMode::forward);
+        EXPECT_FALSE(std::ranges::any_of(
+            fixed.notices, [](const auto &issue) { return issue.source_parameter == "timbre_playback_extension"; }));
+        voice_file[extension + 3] = std::byte{0xc4}; // Active or unknown timer must not use this route.
+        const auto timed = plan();
+        EXPECT_FALSE(timed.samples.at(0).parameters.fixed_pitch.value_or(false));
+        EXPECT_TRUE(std::ranges::any_of(
+            timed.notices, [](const auto &issue) { return issue.source_parameter == "timbre_playback_extension"; }));
+        voice_file[extension + 3] = std::byte{};
+    }
+}
+
+TEST(Tx16wASeries, LegacyTimbresSetIndependentLevelsTuningAndNoteOffOnSharedAudio) {
+    axk::tx16w::Inspection inspection;
+    inspection.waves.push_back({{"TONE.W01", 32'000U, 2U, 0U, false, {}, {}, {}, {}, {}}, {0, 16}, {}});
+    auto &setup = inspection.setups.emplace_back();
+    setup.waves = {{0U, "TONE"}};
+    setup.timbres = {{0U, "Quiet", 0U, 76U, 0U, 0U, -200},
+                     {1U, "Mid", 0U, 76U, 50U, 0U, 50},
+                     {2U, "Loud", 0U, 76U, 99U, 0U, 200},
+                     {3U, "Touch", 0U, 76U, 72U, 1U, 0},
+                     {4U, "Unknown", 0U, 76U, 100U, 0U, 201}};
+    setup.voices = {{0U, "Voice", {{0U, 36U, 96U}, {1U, 36U, 96U}, {2U, 36U, 96U}, {3U, 36U, 96U}, {4U, 36U, 96U}}}};
+    const auto plan = axk::tx16w::a_series::plan_import(inspection);
+    ASSERT_TRUE(plan);
+    ASSERT_EQ(plan->samples.size(), 5U);
+    EXPECT_EQ(plan->wave_data.size(), 1U);
+    const auto &samples = plan->samples;
+    EXPECT_EQ(samples[0].parameters.level, 8U);
+    EXPECT_EQ(samples[1].parameters.level, 33U);
+    EXPECT_EQ(samples[2].parameters.level, 127U);
+    EXPECT_EQ(samples[0].parameters.velocity_sensitivity, 0);
+    EXPECT_EQ(samples[0].parameters.coarse_tune, -2);
+    EXPECT_EQ(samples[0].parameters.fine_tune_cents, -29);
+    EXPECT_EQ(samples[1].parameters.coarse_tune, 0);
+    EXPECT_EQ(samples[1].parameters.fine_tune_cents, 50);
+    EXPECT_EQ(samples[2].parameters.coarse_tune, 2);
+    EXPECT_EQ(samples[2].parameters.fine_tune_cents, 29);
+    EXPECT_EQ(samples[2].parameters.loop_mode, axk::AudioSamplerLoopMode::forward);
+    EXPECT_FALSE(samples[3].parameters.level.has_value());
+    EXPECT_FALSE(samples[3].parameters.velocity_sensitivity.has_value());
+    EXPECT_FALSE(samples[4].parameters.level.has_value());
+    EXPECT_FALSE(samples[4].parameters.coarse_tune.has_value());
 }
 
 TEST(Tx16wASeries, PlansRelationshipsAndReportsLossyParameterMappings) {

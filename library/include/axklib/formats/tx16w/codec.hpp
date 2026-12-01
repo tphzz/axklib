@@ -5,9 +5,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "axklib/error.hpp"
@@ -21,6 +23,8 @@ namespace tx16w {
 enum class Profile : std::uint8_t { yamaha_native, yamaha_native_with_auxiliary_files };
 enum class SampleRateSource : std::uint8_t { explicit_header, length_markers, defaulted_33333 };
 enum class NativeSetupLayout : std::uint8_t { legacy, version_0200 };
+enum class FilterEntry : std::uint8_t { not_supplied, reference, non_reference, unresolved };
+using FilterEntries = std::array<FilterEntry, 4>;
 
 struct WaveHeader {
     std::string name;
@@ -61,11 +65,25 @@ struct Voice {
     std::vector<VoiceRegion> regions;
 };
 
+struct TimbreAmplitudeEnvelope {
+    std::uint8_t level1{99}, level2{99}, attack_rate{99}, decay1_rate{99}, decay2_rate{99}, release_rate{99};
+};
+
 struct Timbre {
     std::uint8_t slot{};
     std::string name;
     std::uint8_t wave_slot{};
     std::uint8_t root_key_number{};
+    std::uint8_t volume{99}, velocity_curve_switch{};
+    std::int16_t tune{}; // Signed pitch offset in 1/1024 octave units.
+    TimbreAmplitudeEnvelope aeg{};
+    // Breakpoint, level and depth for each of the two native velocity segments.
+    std::array<std::uint8_t, 6U> velocity_curve{};
+    // Intrinsic Timbre LFO speed, pitch depth and amplitude depth (separate from the Performance LFO).
+    std::array<std::uint8_t, 3U> native_lfo{};
+    std::uint8_t filter_slot{};
+    std::optional<std::array<std::uint8_t, 8U>> native_playback_extension{};
+    std::uint8_t native_velocity_bias_mode{}; // Version-0200 Timbre byte +9.
 };
 
 struct PerformanceVoice {
@@ -84,6 +102,23 @@ struct Performance {
     std::array<PerformanceVoice, 16U> voices{};
     std::array<std::uint8_t, 2U> native_header{};
     std::array<std::uint8_t, 6U> native_controls{};
+    std::optional<NativeSetupLayout> bank_layout{};
+    std::uint8_t native_multiple_output_switch{};
+    [[nodiscard]] auto assignment_candidates(std::optional<NativeSetupLayout> setup_layout) const & {
+        const auto [count, stride] = assignment_layout(setup_layout);
+        return std::views::iota(std::size_t{}, count) |
+               std::views::transform(
+                   [slots = std::span{voices}, stride](std::size_t index) -> const PerformanceVoice & {
+                       return slots[index * stride];
+                   });
+    }
+    auto assignment_candidates(std::optional<NativeSetupLayout>) const && = delete;
+    [[nodiscard]] AXK_API bool stereo_octave_layers(std::optional<NativeSetupLayout> setup_layout) const;
+    [[nodiscard]] std::uint8_t lfo_pitch_modulation_depth() const noexcept { return native_controls[5]; }
+
+  private:
+    [[nodiscard]] AXK_API std::pair<std::size_t, std::size_t>
+    assignment_layout(std::optional<NativeSetupLayout> setup_layout) const;
 };
 
 struct NativeSetup {
@@ -95,11 +130,20 @@ struct NativeSetup {
     NativeSetupLayout layout{NativeSetupLayout::legacy};
     bool write_protected{};
     std::bitset<64> empty_wave_slots{};
+    FilterEntries filter_entries{};
 };
 
 struct VoiceFile {
     std::vector<Voice> voices;
     std::vector<Timbre> timbres;
+    // Blank names alone say nothing about playback. Admit these candidates
+    // only when a same-layout Performance uses the Voice and every Wave is explicitly empty.
+    struct BlankVoice {
+        Voice voice;
+        std::vector<Timbre> timbres;
+        NativeSetupLayout layout;
+    };
+    std::vector<BlankVoice> blank_voices;
 };
 
 struct FileIdentity {

@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -166,12 +167,16 @@ Result<void> build_relationships(std::span<const NativeObject> objects, std::spa
                 !added)
                 return added;
         } else if (const auto *performance = std::get_if<Performance>(&object.value)) {
-            for (std::size_t index = 0U; index < performance->voices.size(); ++index) {
-                const auto &assignment = performance->voices[index];
+            std::optional<NativeSetupLayout> layout;
+            const auto owner = setups.find(object.file.set_key);
+            if (owner != setups.end() && owner->second.size() == 1U)
+                layout = std::get<NativeSetup>(owner->second.front()->value).layout;
+            const auto assignments = performance->assignment_candidates(layout);
+            for (const auto &assignment : assignments) {
                 if (assignment.voice_slot == 0xffU)
                     continue;
                 if (auto added =
-                        link(object, "performance-voice", std::to_string(index),
+                        link(object, "performance-voice", std::to_string(&assignment - performance->voices.data()),
                              lookup(voices, Slot{object.file.set_key, assignment.voice_slot}),
                              voice_groups.contains(object.file.set_key) && voice_groups.at(object.file.set_key) > 1U);
                     !added)

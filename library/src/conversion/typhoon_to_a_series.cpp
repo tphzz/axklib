@@ -1,6 +1,9 @@
 #include "axklib/conversion/typhoon_to_a_series/profile.hpp"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -22,8 +25,9 @@ std::string folded(std::string name) {
             c = static_cast<char>(c - 'a' + 'A');
     return name;
 }
-Result<std::shared_ptr<const PreparedPlan>> prepare(const Request &request, const CancellationToken &token,
-                                                    ProgressSink *progress, const FreshVolume *fresh) {
+Result<std::shared_ptr<const PreparedPlan>> prepare_touch(const Request &request, const CancellationToken &token,
+                                                          ProgressSink *progress, const FreshVolume *fresh,
+                                                          bool allow_touch_bands) {
     const auto doc = std::dynamic_pointer_cast<const typhoon::Document>(request.source);
     if (!doc || (!fresh && !request.destination.reader))
         return std::unexpected(invalid("Select a native Typhoon document and an A-series image"));
@@ -129,12 +133,36 @@ Result<std::shared_ptr<const PreparedPlan>> prepare(const Request &request, cons
         auto pcm = doc->pcm(item->id, 0, wave.frames, token);
         if (!pcm)
             return std::unexpected(pcm.error());
-        auto audio = import_mono_pcm16(*pcm, wave.sample_rate, rate);
-        if (!audio)
-            return std::unexpected(audio.error());
+        const auto terminal_loop = wave.loop && wave.loop->second + 1U == wave.frames
+                                       ? std::optional<std::size_t>{wave.loop->first}
+                                       : std::nullopt;
+        auto imported = import_mono_pcm16_with_loop(*pcm, wave.sample_rate, rate, terminal_loop);
+        if (!imported)
+            return std::unexpected(imported.error());
+        auto &audio = imported->audio;
+        const auto projected_frames = scaled(wave.frames);
+        if (audio.output_frames > projected_frames) {
+            const auto extra_bytes = (audio.output_frames - projected_frames) * sizeof(std::int16_t);
+            if (extra_bytes > audio_budget)
+                return std::unexpected(invalid("Typhoon PCM exceeds the preparation memory limit"));
+            audio_budget -= extra_bytes;
+        }
         if (wave.loop) {
-            const auto first = scaled(wave.loop->first);
-            const auto end = std::min<std::uint64_t>(scaled(wave.loop->second + 1U), audio->output_frames);
+            std::uint64_t first{};
+            std::uint64_t end{};
+            if (imported->terminal_loop && imported->terminal_loop->outcome == TerminalLoopRepairOutcome::repaired) {
+                first = imported->terminal_loop->loop_start_frame;
+                end = first + imported->terminal_loop->loop_length_frames;
+            } else {
+                first = scaled(wave.loop->first);
+                end = std::min<std::uint64_t>(scaled(wave.loop->second + 1U), audio.output_frames);
+            }
+            if (imported->terminal_loop &&
+                imported->terminal_loop->outcome == TerminalLoopRepairOutcome::skipped_clipping) {
+                issue(Impact::loss, "typhoon.loop-period-clipping", item->id,
+                      "Short terminal loop period preservation would exceed 16-bit headroom; kept baseline resampled "
+                      "loop");
+            }
             if (first >= end || end > UINT32_MAX) {
                 issue(Impact::blocker, "typhoon.loop", item->id,
                       "The loop cannot be represented at the target sample rate");
@@ -145,19 +173,32 @@ Result<std::shared_ptr<const PreparedPlan>> prepare(const Request &request, cons
             spec.loop_length_frames = static_cast<std::uint32_t>(end - first);
         }
         waves.at(item->id) = spec;
-        bundle.wave_data.push_back({std::move(spec), std::move(*audio)});
+        bundle.wave_data.push_back({std::move(spec), std::move(audio)});
     }
-    if (hierarchy)
-        map_instruments(*doc, chosen, waves, *inventory, bundle, report, issue);
+    const bool banded =
+        hierarchy && map_instruments(*doc, chosen, waves, *inventory, bundle, report, issue, allow_touch_bands);
+    const auto compact = [&] { return prepare_touch(request, token, progress, fresh, false); };
     if (report.actions.empty())
         issue(Impact::blocker, "conversion.empty", {}, "No Typhoon Waves selected");
     const auto retained = report_bytes(report);
     if (report.actions.size() > request.limits.maximum_actions ||
-        report.issues.size() > request.limits.maximum_issues || retained > request.limits.maximum_bytes)
+        report.issues.size() > request.limits.maximum_issues || retained > request.limits.maximum_bytes) {
+        if (banded && report.executable) {
+            bundle = {};
+            return compact();
+        }
         return std::unexpected(invalid("Typhoon conversion exceeds the review limit"));
+    }
     if (!report.executable)
         return blocked_volume_plan(request, std::move(report));
-    return finish_volume_plan(request, *destination, std::move(bundle), std::move(report), token, progress, fresh);
+    auto plan = finish_volume_plan(request, *destination, std::move(bundle), std::move(report), token, progress, fresh);
+    if (banded && retry_compact_volume(plan))
+        return compact();
+    return plan;
+}
+Result<std::shared_ptr<const PreparedPlan>> prepare(const Request &request, const CancellationToken &token,
+                                                    ProgressSink *progress, const FreshVolume *fresh) {
+    return prepare_touch(request, token, progress, fresh, !fresh || fresh->media.format == BuildManifestKind::hds);
 }
 } // namespace
 Profile profile() {

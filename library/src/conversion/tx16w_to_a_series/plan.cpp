@@ -1,4 +1,11 @@
 #include "axklib/conversion/tx16w_to_a_series/plan.hpp"
+#include "filter_entry.hpp"
+#include "full_range_touch.hpp"
+#include "performance_routing.hpp"
+#include "timbre_envelope.hpp"
+#include "timbre_gain.hpp"
+#include "timbre_playback.hpp"
+#include "voice_variants.hpp"
 
 #include <algorithm>
 #include <array>
@@ -130,9 +137,51 @@ void notice(ImportPlan &plan, MappingDisposition disposition, std::string source
 struct SetupMaps {
     std::map<std::uint8_t, const Timbre *> timbres;
     std::map<std::uint8_t, std::string> banks;
+    std::map<std::uint8_t, std::string> modulated_banks;
+    detail::VoiceBanks touch_banks;
     std::map<std::uint8_t, std::size_t> waves;
     std::map<std::uint8_t, std::string> wave_names;
 };
+
+void map_timbre(const Timbre &timbre, std::string_view id, SampleSpec &sample, ImportPlan &plan, bool legacy,
+                bool neutral_region, int fixed_tune, const std::optional<detail::TimbreGain> &full_touch, bool banded) {
+    if (const auto gain = full_touch ? full_touch
+                                     : detail::timbre_gain(timbre, legacy, neutral_region, *sample.parameters.key_low,
+                                                           *sample.parameters.root_key, *sample.parameters.key_high)) {
+        detail::set_timbre_gain(sample.parameters, *gain);
+        if (const auto &touch = gain->touch)
+            notice(plan, MappingDisposition::approximated, std::string{id},
+                   full_touch ? (banded ? "timbre_touch_bands" : "timbre_touch_compact") : "timbre_velocity_curve",
+                   sample.name, "Sample velocity response", std::string{touch->message});
+        if (timbre.volume == 1)
+            notice(plan, MappingDisposition::approximated, std::string{id}, "timbre_volume", sample.name,
+                   "Sample Level", "The closest available Sample Level is about 1.2 dB louder than Timbre Volume 1");
+    } else if (timbre.native_velocity_bias_mode != 0 && timbre.velocity_curve_switch != 0) {
+        notice(plan, MappingDisposition::omitted, std::string{id}, "timbre_velocity_mode", sample.name,
+               "Sample velocity response",
+               timbre.native_velocity_bias_mode == 1 && timbre.velocity_curve_switch == 1
+                   ? "The Timbre's velocity-dependent fade is not transferred; held notes can remain louder"
+                   : "Unsupported Timbre velocity-bias mode; its velocity response is not transferred");
+    } else {
+        notice(plan, MappingDisposition::omitted, std::string{id}, "timbre_volume", sample.name, "Sample Level",
+               "Timbre Volume outside 0..99 or with an active velocity curve is not transferred");
+    }
+    if (timbre.tune < -200 || timbre.tune > 200) {
+        notice(plan, MappingDisposition::omitted, std::string{id}, "timbre_tune", sample.name, "Sample tuning",
+               "Timbre tuning is outside the supported signed range");
+        return;
+    }
+    // Both samplers use 1024 units per octave. Carry whole semitones only if the native offset exceeds Fine.
+    int coarse = 0;
+    const int tune = timbre.tune + fixed_tune;
+    int fine = tune;
+    while (fine < -63 || fine > 63) {
+        coarse += fine < 0 ? -1 : 1;
+        fine = tune - (coarse * 256 + (coarse < 0 ? -1 : 1)) / 3;
+    }
+    sample.parameters.coarse_tune = static_cast<std::int8_t>(coarse);
+    sample.parameters.fine_tune_cents = static_cast<std::int8_t>(fine);
+}
 
 std::optional<std::uint8_t> next_program_slot(const std::set<std::uint8_t> &occupied) {
     for (std::uint16_t slot = 1U; slot <= 128U; ++slot) {
@@ -144,7 +193,8 @@ std::optional<std::uint8_t> next_program_slot(const std::set<std::uint8_t> &occu
 
 } // namespace
 
-Result<ImportPlan> plan_import(const Inspection &inspection, const TargetInventory &target, ImportMode mode) {
+Result<ImportPlan> detail::plan_touch_import(const Inspection &inspection, const TargetInventory &target,
+                                             ImportMode mode, bool allow_bands) {
     ImportPlan plan;
     for (const auto &source_notice : inspection.notices) {
         const auto disposition =
@@ -205,6 +255,11 @@ Result<ImportPlan> plan_import(const Inspection &inspection, const TargetInvento
 
     for (std::size_t setup_index = 0U; setup_index < inspection.setups.size(); ++setup_index) {
         const auto &setup = inspection.setups[setup_index];
+        const auto report_filter = [&](std::uint8_t slot, const std::string &id, const std::string &name) {
+            if (auto loss = tx16w::detail::filter_loss(slot, setup.filter_entries))
+                notice(plan, MappingDisposition::omitted, id, "timbre_filter_slot", name, "Sample filter",
+                       std::move(*loss));
+        };
         const auto identity = [&](const auto &object, auto field) {
             if (inspection.setup_object_ids.empty())
                 return object.name;
@@ -251,10 +306,20 @@ Result<ImportPlan> plan_import(const Inspection &inspection, const TargetInvento
             maps.wave_names.emplace(reference.slot, reference.name);
         }
 
+        const auto lfo_owners = detail::pitch_lfo_owners(setup, maps.timbres);
         std::set<std::uint8_t> empty_voices;
         for (const auto &voice : setup.voices) {
             const auto voice_id = identity(voice, &Inspection::SetupIdentities::voices);
+            const bool dry_owners = detail::neutral_release_owners(setup, voice);
+            const auto touch_owners = detail::touch_owners(setup, voice);
+            const bool full_range = touch_owners.centered && detail::full_range_touch_regions(setup, voice);
+            const bool allow_voice_bands = allow_bands && voice.regions.size() <= maximum_sample_bank_members / 2U;
+            const bool split_full_range = full_range && touch_owners.other && allow_voice_bands;
+            const bool split_piano = !dry_owners && touch_owners.centered;
             SampleBankSpec bank;
+            const auto first_sample = plan.samples.size();
+            std::vector<std::uint8_t> filter_slots;
+            std::vector<detail::TouchMember> touch_members;
             std::size_t empty_regions{};
             for (const auto &region : voice.regions) {
                 const auto timbre = maps.timbres.find(region.timbre_slot);
@@ -337,15 +402,54 @@ Result<ImportPlan> plan_import(const Inspection &inspection, const TargetInvento
                 sample.parameters.root_key = *root;
                 sample.parameters.key_low = *low;
                 sample.parameters.key_high = *high;
-                sample.parameters.loop_mode = wave_plan->loop_mode;
+                const auto playback = detail::timbre_playback(*timbre->second, region.original_pitch.has_value());
+                const bool stock_gate = playback.tracked || playback.fixed_tune.has_value();
+                if (playback.fixed_tune)
+                    sample.parameters.fixed_pitch = true;
+                sample.parameters.loop_mode =
+                    stock_gate && wave_plan->loop_mode == AudioSamplerLoopMode::forward_one_shot
+                        ? AudioSamplerLoopMode::forward
+                        : wave_plan->loop_mode;
                 sample.parameters.loop_start_frame = wave_plan->loop_start_frame;
                 sample.parameters.loop_length_frames = wave_plan->loop_length_frames;
+                const auto timbre_id = identity(*timbre->second, &Inspection::SetupIdentities::timbres);
+                const auto first_notice = plan.notices.size();
+                if (region.original_pitch && timbre->second->native_playback_extension && !stock_gate)
+                    notice(plan, MappingDisposition::omitted, timbre_id, "timbre_playback_extension", sample.name,
+                           "Sample playback", "Non-neutral TX16W fixed-pitch or trigger extension is not transferred");
+                const bool dry_region = !region.original_pitch && region.fade == 0 &&
+                                        tx16w::detail::qualified_filter_zero(setup.filter_entries.front());
+                const bool calibrated_region = dry_region && dry_owners;
+                filter_slots.push_back(timbre->second->filter_slot);
+                report_filter(filter_slots.back(), timbre_id, sample.name);
+                const auto full_touch = detail::full_range_gain(*timbre->second, sample,
+                                                                full_range && !touch_owners.other, allow_voice_bands);
+                const bool banded = full_touch.has_value() && allow_voice_bands;
+                map_timbre(*timbre->second, timbre_id, sample, plan, playback.tracked, calibrated_region,
+                           playback.fixed_tune.value_or(0), full_touch, banded);
+                if (playback.tracked)
+                    detail::map_stock_envelope(*timbre->second, timbre_id, sample, plan, calibrated_region);
+                if (banded)
+                    detail::set_full_range_band(sample, detail::soft_touch);
                 bank.member_samples.push_back(sample.name);
                 plan.samples.push_back(std::move(sample));
+                if (banded) {
+                    auto hard = plan.samples.back();
+                    hard.name = unique_name("HARD " + hard.name, 16U, sample_names);
+                    detail::set_full_range_band(hard, detail::hard_touch);
+                    plan.source_objects.emplace("sample:" + hard.name, timbre_id);
+                    bank.member_samples.push_back(hard.name);
+                    plan.samples.push_back(std::move(hard));
+                    filter_slots.push_back(timbre->second->filter_slot);
+                }
                 if (region.fade != 0U) {
                     notice(plan, MappingDisposition::omitted, voice_id, "fade", plan.samples.back().name,
                            "key crossfade", "TX16W Voice Fade is preserved in the preview but is not authored");
                 }
+                if (split_piano || split_full_range)
+                    touch_members.push_back(detail::touch_member(*timbre->second, plan.samples.back(), split_full_range,
+                                                                 split_piano && dry_region, first_notice,
+                                                                 plan.notices.size()));
             }
             if (empty_regions && empty_regions == voice.regions.size()) {
                 empty_voices.insert(voice.slot);
@@ -355,16 +459,48 @@ Result<ImportPlan> plan_import(const Inspection &inspection, const TargetInvento
             }
             if (!bank.member_samples.empty()) {
                 maps.banks.emplace(voice.slot, bank.name);
+                if (lfo_owners.modulated_voices.contains(voice.slot)) {
+                    if (lfo_owners.dry_voices.contains(voice.slot)) {
+                        // Sample modulation is not Program-local. Clone only the Bank and its
+                        // descriptors; the original and the variant use the same Wave Data.
+                        SampleBankSpec variant;
+                        variant.name = unique_name("LFO " + bank.name, 16U, bank_names);
+                        const auto end = plan.samples.size();
+                        for (auto i = first_sample; i < end; ++i) {
+                            auto sample = plan.samples[i];
+                            const auto id = plan.source_objects.at("sample:" + sample.name);
+                            sample.name = unique_name("LFO " + sample.name, 16U, sample_names);
+                            report_filter(filter_slots.at(i - first_sample), id, sample.name);
+                            detail::set_performance_vibrato(sample);
+                            plan.source_objects.emplace("sample:" + sample.name, id);
+                            variant.member_samples.push_back(sample.name);
+                            plan.samples.push_back(std::move(sample));
+                        }
+                        maps.modulated_banks.emplace(voice.slot, variant.name);
+                        plan.source_objects.emplace("sample-bank:" + variant.name, voice_id);
+                        plan.sample_banks.push_back(std::move(variant));
+                    } else {
+                        for (auto i = first_sample; i < plan.samples.size(); ++i)
+                            detail::set_performance_vibrato(plan.samples[i]);
+                        maps.modulated_banks.emplace(voice.slot, bank.name);
+                    }
+                }
+                if (const auto variant = detail::append_touch_bank(
+                        plan, bank, voice_id, first_sample, touch_members, [&](const std::string &label, bool is_bank) {
+                            return unique_name(label, 16U, is_bank ? bank_names : sample_names);
+                        }))
+                    maps.touch_banks.emplace(voice.slot, *variant);
                 plan.source_objects.emplace("sample-bank:" + bank.name, voice_id);
                 plan.sample_banks.push_back(std::move(bank));
             }
         }
 
+        std::map<std::string, std::string> secondary_banks;
         for (const auto &performance : setup.performances) {
             const auto performance_id = identity(performance, &Inspection::SetupIdentities::performances);
-            if (std::ranges::any_of(performance.voices,
-                                    [&](const auto &a) { return empty_voices.contains(a.voice_slot); }) &&
-                std::ranges::all_of(performance.voices, [&](const auto &a) {
+            const auto assignments = performance.assignment_candidates(setup.layout);
+            if (std::ranges::any_of(assignments, [&](const auto &a) { return empty_voices.contains(a.voice_slot); }) &&
+                std::ranges::all_of(assignments, [&](const auto &a) {
                     return a.voice_slot == 0xffU || empty_voices.contains(a.voice_slot);
                 })) {
                 notice(plan, MappingDisposition::omitted, performance_id, "empty_performance", {}, "Program",
@@ -379,31 +515,20 @@ Result<ImportPlan> plan_import(const Inspection &inspection, const TargetInvento
                 continue;
             }
             ProgramSpec program;
+            const bool modulated = lfo_owners.performances.contains(performance.slot);
             program.number = *number;
             program.name = unique_name(performance.name, 8U, program_names);
             plan.source_objects.emplace("program:" + program.name, performance_id);
-            std::set<std::uint8_t> assigned_voices;
-            for (const auto &source_assignment : performance.voices) {
-                if (!assigned_voices.emplace(source_assignment.voice_slot).second)
-                    continue;
-                const auto bank = maps.banks.find(source_assignment.voice_slot);
-                if (bank == maps.banks.end())
-                    continue;
-                ProgramAssignmentSpec assignment;
-                assignment.target_kind = "SBAC";
-                assignment.target_name = bank->second;
-                if (source_assignment.receive_channel == 16U) {
-                    assignment.parameters.receive = ProgramReceiveInherit{};
-                } else if (source_assignment.receive_channel < 16U) {
-                    assignment.parameters.receive = ProgramReceiveChannel{
-                        MidiPort::a, static_cast<std::uint8_t>(source_assignment.receive_channel + 1U)};
-                } else {
-                    notice(plan, MappingDisposition::omitted, performance_id, "receive_channel", program.name,
-                           "receive channel", "TX16W receive channel is outside its native 0..16 range");
-                    continue;
-                }
-                program.assignments.push_back(std::move(assignment));
-            }
+            const auto touch = detail::select_touch_bank(performance, setup.layout, maps.banks, maps.touch_banks);
+            const auto &banks = touch ? *touch : modulated ? maps.modulated_banks : maps.banks;
+            const bool layered = !modulated && detail::append_layered_routes(
+                                                   plan, program, performance, setup.layout, performance_id, banks,
+                                                   secondary_banks, [&](const std::string &label, bool bank) {
+                                                       return unique_name(label, 16U, bank ? bank_names : sample_names);
+                                                   });
+            const bool gain_mapped =
+                !layered && detail::append_distinct_voices(plan, program, performance, setup.layout, assignments, banks,
+                                                           performance_id);
             if (program.assignments.size() > maximum_program_assignments) {
                 notice(plan, MappingDisposition::blocked, performance_id, "voice_assignments", program.name,
                        "Program assignments", "TX16W Performance exceeds its native 16-Voice assignment capacity");
@@ -411,10 +536,25 @@ Result<ImportPlan> plan_import(const Inspection &inspection, const TargetInvento
             }
             if (!program.assignments.empty()) {
                 occupied.insert(*number);
-                notice(plan, MappingDisposition::omitted, performance_id, "performance_voice_controls", program.name,
-                       "Program assignment controls",
-                       "TX16W per-Voice volume, detune, transpose, output, and alternative-group controls are "
-                       "reported but are not authored by the current A-series adapter");
+                if (modulated)
+                    notice(
+                        plan, MappingDisposition::approximated, performance_id, "performance_pitch_modulation",
+                        program.name, "Sample pitch LFO",
+                        performance.name +
+                            ": Performance vibrato is approximated with a triangle Sample LFO; "
+                            "shared oscillator phase, retrigger behavior and controller response are not reproduced");
+                else if (const auto depth = performance.lfo_pitch_modulation_depth(); depth != 0U)
+                    notice(plan, MappingDisposition::omitted, performance_id, "performance_pitch_modulation",
+                           program.name, "pitch modulation",
+                           performance.name + ": Performance LFO pitch modulation (PMD " + std::to_string(depth) +
+                               ") is not reproduced by the converted Program");
+                if (!layered)
+                    notice(plan, MappingDisposition::omitted, performance_id, "performance_voice_controls",
+                           program.name, "Program assignment controls",
+                           gain_mapped
+                               ? "TX16W per-Voice controls outside the explicitly mapped cases are not reproduced"
+                               : "TX16W per-Voice volume, detune, output, and alternative-group controls are "
+                                 "reported but are not authored by the current A-series adapter");
                 plan.programs.push_back(std::move(program));
             }
         }
@@ -443,6 +583,10 @@ Result<ImportPlan> plan_import(const Inspection &inspection, const TargetInvento
         }
     }
     return plan;
+}
+
+Result<ImportPlan> plan_import(const Inspection &inspection, const TargetInventory &target, ImportMode mode) {
+    return detail::plan_touch_import(inspection, target, mode, false);
 }
 
 } // namespace axk::tx16w::a_series

@@ -84,8 +84,11 @@ Result<std::shared_ptr<const PreparedPlan>> prepare(Media media, std::string_vie
             action.details.push_back({"Native bytes", std::to_string(size.native_bytes)});
             action.details.push_back({"Wave file bytes", std::to_string(size.padded_bytes)});
             action.details.push_back({"Data clusters", std::to_string(used)});
-            action.details.push_back({"Playback", mapped->looped ? "Forward loop" : "One-shot"});
+            action.details.push_back({"Playback", mapped->looped ? "Forward loop" : "Unlooped"});
             action.details.push_back({"Output precision", "12-bit signed PCM"});
+            if (wave.loop_mode == WavePlayback::forward)
+                issue(action, "note-off", Impact::loss,
+                      "Unlooped audio is preserved; a Wave-only disk does not store the source note-off behavior");
             if (mapped->sample_rate != wave.rate)
                 issue(action, "sample-rate", Impact::loss,
                       "Resample " + std::to_string(wave.rate) + " Hz to " + std::to_string(mapped->sample_rate) +
@@ -101,7 +104,7 @@ Result<std::shared_ptr<const PreparedPlan>> prepare(Media media, std::string_vie
                       "Map source name " + wave.name + " to " + action.name);
             issue(action, "pitch-metadata", Impact::loss,
                   "A Wave-only disk does not store the source root key " + std::to_string(wave.root_key) +
-                      " or fine tune (" + std::to_string(wave.fine_tune) + " cents)");
+                      " or fine tune (raw " + std::to_string(wave.fine_tune) + ")");
         }
     }
     const auto clusters = slices.front().clusters;

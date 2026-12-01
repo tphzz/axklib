@@ -178,4 +178,12 @@ Result<std::shared_ptr<const PreparedPlan>> finish_volume_plan(const Request &re
     return std::make_shared<const PreparedPlan>(std::move(report), std::move(patches), authored->image_size_bytes,
                                                 retained_bytes);
 }
+bool retry_compact_volume(const Result<std::shared_ptr<const PreparedPlan>> &plan) {
+    if (!plan)
+        return plan.error().code == ErrorCode::transaction_rejected ||
+               plan.error().code == ErrorCode::io_unsupported_size;
+    return !(*plan)->report().executable && std::ranges::any_of((*plan)->report().issues, [](const auto &issue) {
+        return issue.code == "conversion.capacity" || issue.code == "a-series.media-admission";
+    });
+}
 } // namespace axk::conversion

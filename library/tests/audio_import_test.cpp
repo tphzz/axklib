@@ -5,9 +5,11 @@
 #include <cstdint>
 #include <fstream>
 #include <limits>
+#include <numbers>
 #include <ranges>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -46,6 +48,242 @@ TEST(NativePcmImport, RejectsEmptyInputInvalidRatesAndOversizedProjectedOutput) 
     const auto oversized = axk::import_mono_pcm16(frames, 1U, 48000U);
     ASSERT_FALSE(oversized);
     EXPECT_EQ(oversized.error().code, axk::ErrorCode::audio_wave_data_too_large);
+}
+
+TEST(NativePcmImport, TerminalLoopResamplingDoesNotRingAgainstEndOfFileSilence) {
+    constexpr std::size_t start = 2000U, repeat = 125U;
+    const auto tone = [](double phase) { return 6000.0 + 5000.0 * std::cos(2.0 * std::numbers::pi * phase); };
+    std::vector<std::int16_t> frames(start + repeat);
+    for (std::size_t i = 0U; i < frames.size(); ++i)
+        frames[i] = static_cast<std::int16_t>(std::lround(tone(static_cast<double>(i % repeat) / repeat)));
+
+    const auto finite = axk::import_mono_pcm16(frames, 50000U, 48000U);
+    const auto loop = axk::import_mono_pcm16(frames, 50000U, 48000U, start);
+    ASSERT_TRUE(finite);
+    ASSERT_TRUE(loop);
+    ASSERT_EQ(loop->output_frames, 2040U);
+    EXPECT_EQ(loop->output_frames, finite->output_frames);
+    EXPECT_EQ(loop->dither_algorithm, finite->dither_algorithm);
+    EXPECT_EQ(loop->clipped_samples, 0U);
+    EXPECT_TRUE(std::ranges::equal(std::span{loop->pcm_channels[0]}.first(1800U),
+                                   std::span{finite->pcm_channels[0]}.first(1800U)));
+    const auto numeric_sample = [](const auto &pcm, std::size_t frame) {
+        const auto lo = std::to_integer<int>(pcm[2U * frame]);
+        const auto hi = std::to_integer<int>(pcm[2U * frame + 1U]);
+        return lo + (hi >= 128 ? hi - 256 : hi) * 256;
+    };
+    double finite_error{};
+    for (std::size_t i = 1920U; i < loop->output_frames; ++i) {
+        const auto expected = tone(static_cast<double>(i % 120U) / 120.0);
+        EXPECT_NEAR(numeric_sample(loop->pcm_channels[0], i), expected, 4.0) << i;
+        finite_error = std::max(finite_error, std::abs(numeric_sample(finite->pcm_channels[0], i) - expected));
+    }
+    EXPECT_GT(finite_error, 50.0);
+    EXPECT_FALSE(axk::import_mono_pcm16(frames, 50000U, 48000U, frames.size()));
+
+    const auto same_rate_loop = axk::import_mono_pcm16(frames, 48000U, 48000U, start);
+    const auto same_rate = axk::import_mono_pcm16(frames, 48000U, 48000U);
+    ASSERT_TRUE(same_rate_loop);
+    ASSERT_TRUE(same_rate);
+    EXPECT_EQ(same_rate_loop->pcm_channels, same_rate->pcm_channels);
+}
+
+TEST(NativePcmImport, TerminalLoopContextAgreesWithLongerReferenceAtNativeRates) {
+    constexpr std::size_t count = 1171U, start = 1081U;
+    std::array<std::int16_t, count> input{};
+    for (std::size_t i = 0U; i < input.size(); ++i)
+        input[i] = static_cast<std::int16_t>(static_cast<int>(i * 137U % 203U) * 97 - 10130);
+    std::vector<std::int16_t> extended(input.begin(), input.end());
+    for (std::size_t i = 0U; i < 8192U; ++i)
+        extended.push_back(input[start + i % (count - start)]);
+
+    for (const auto &[source, target] : std::array<std::pair<unsigned, unsigned>, 4>{
+             {{16667U, 16000U}, {33333U, 32000U}, {50000U, 48000U}, {33310U, 32000U}}}) {
+        SCOPED_TRACE(source);
+        const auto old = axk::import_mono_pcm16(input, source, target);
+        const auto contextual = axk::import_mono_pcm16(input, source, target, start);
+        const auto reference = axk::import_mono_pcm16(extended, source, target);
+        ASSERT_TRUE(old);
+        ASSERT_TRUE(contextual);
+        ASSERT_TRUE(reference);
+        EXPECT_EQ(contextual->output_frames, old->output_frames);
+        EXPECT_TRUE(std::ranges::equal(contextual->pcm_channels[0], std::span{reference->pcm_channels[0]}.first(
+                                                                        contextual->pcm_channels[0].size())));
+    }
+}
+
+TEST(NativePcmImport, ShortTerminalLoopPreservesPitchAndAttackEntry) {
+    constexpr std::size_t attack = 1013U, period = 71U;
+    constexpr std::uint32_t source_rate = 33333U, target_rate = 32000U;
+    const auto tone = [](double phase) {
+        return 12000.0 * std::sin(2.0 * std::numbers::pi * phase) + 4000.0 * std::cos(4.0 * std::numbers::pi * phase);
+    };
+    std::vector<std::int16_t> frames(attack + period);
+    for (std::size_t i = 0U; i < attack; ++i)
+        frames[i] = static_cast<std::int16_t>(std::lround(0.5 * tone(static_cast<double>(i) / period)));
+    for (std::size_t i = 0U; i < period; ++i)
+        frames[attack + i] = static_cast<std::int16_t>(std::lround(tone(static_cast<double>(i) / period)));
+
+    const auto baseline = axk::import_mono_pcm16(frames, source_rate, target_rate, attack);
+    const auto repaired = axk::import_mono_pcm16_with_loop(frames, source_rate, target_rate, attack);
+    ASSERT_TRUE(baseline) << baseline.error().message;
+    ASSERT_TRUE(repaired) << repaired.error().message;
+    ASSERT_TRUE(repaired->terminal_loop);
+    const auto &loop = *repaired->terminal_loop;
+    EXPECT_EQ(loop.outcome, axk::TerminalLoopRepairOutcome::repaired);
+    EXPECT_EQ(loop.source_period_frames, period);
+    EXPECT_EQ(loop.copies, 5U);
+    EXPECT_EQ(loop.loop_length_frames, 341U);
+    EXPECT_EQ(loop.bridge_frames, 341U);
+    EXPECT_EQ(loop.loop_start_frame, 972U + 341U);
+    EXPECT_EQ(repaired->audio.output_frames, 972U + 2U * 341U);
+    const double residual_cents =
+        1200.0 * std::log2(static_cast<double>(loop.copies * period) * target_rate /
+                           (static_cast<double>(source_rate) * static_cast<double>(loop.loop_length_frames)));
+    EXPECT_LE(std::abs(residual_cents), 1.0);
+    // Attack history and the first four frames of the loop entry bridge match baseline bit-for-bit.
+    const std::size_t preserved_bytes = (972U + 4U) * sizeof(std::int16_t);
+    EXPECT_TRUE(std::ranges::equal(std::span{repaired->audio.pcm_channels[0]}.first(preserved_bytes),
+                                   std::span{baseline->pcm_channels[0]}.first(preserved_bytes)));
+    // Sustained loop samples match the exact band-limited periodic waveform.
+    const auto numeric_sample = [](const auto &pcm, std::size_t frame) {
+        const auto lo = std::to_integer<int>(pcm[2U * frame]);
+        const auto hi = std::to_integer<int>(pcm[2U * frame + 1U]);
+        return lo + (hi >= 128 ? hi - 256 : hi) * 256;
+    };
+    const double ratio = static_cast<double>(source_rate) / target_rate;
+    const double phase = 972.0 * ratio - static_cast<double>(attack);
+    const double step = static_cast<double>(loop.copies * period) / static_cast<double>(loop.loop_length_frames);
+    for (std::size_t n = 0U; n < loop.loop_length_frames; ++n) {
+        const double expected = tone((phase + static_cast<double>(n) * step) / static_cast<double>(period));
+        EXPECT_NEAR(
+            numeric_sample(repaired->audio.pcm_channels[0], static_cast<std::size_t>(loop.loop_start_frame) + n),
+            expected, 1.5)
+            << n;
+    }
+}
+
+TEST(NativePcmImport, ShortTerminalLoopSkipsRepairWhenReconstructionWouldClip) {
+    constexpr std::size_t attack = 1013U, period = 71U;
+    std::vector<std::int16_t> frames(attack + period, 0);
+    for (std::size_t i = 0U; i < period; ++i)
+        frames[attack + i] = i < period / 2U ? 32767 : -32768;
+
+    const auto baseline = axk::import_mono_pcm16(frames, 33333U, 32000U, attack);
+    const auto repaired = axk::import_mono_pcm16_with_loop(frames, 33333U, 32000U, attack);
+    ASSERT_TRUE(baseline) << baseline.error().message;
+    ASSERT_TRUE(repaired) << repaired.error().message;
+    ASSERT_TRUE(repaired->terminal_loop);
+    EXPECT_EQ(repaired->terminal_loop->outcome, axk::TerminalLoopRepairOutcome::skipped_clipping);
+    EXPECT_EQ(repaired->audio.output_frames, baseline->output_frames);
+    EXPECT_EQ(repaired->audio.pcm_channels, baseline->pcm_channels);
+}
+
+TEST(NativePcmImport, ShortTerminalLoopLeavesLongEqualRateAndLowErrorLoopsUntouched) {
+    // Equal-rate short loop stays untouched without dither.
+    std::vector<std::int16_t> short_wave(1084U, 1000);
+    const auto equal_rate = axk::import_mono_pcm16_with_loop(short_wave, 32000U, 32000U, 1013U);
+    ASSERT_TRUE(equal_rate);
+    ASSERT_TRUE(equal_rate->terminal_loop);
+    EXPECT_EQ(equal_rate->terminal_loop->outcome, axk::TerminalLoopRepairOutcome::not_applicable);
+    EXPECT_EQ(equal_rate->audio.output_frames, short_wave.size());
+    EXPECT_FALSE(equal_rate->audio.quantized);
+
+    // Period > 512 frames is outside the short-loop bound.
+    std::vector<std::int16_t> long_wave(1600U, 1000);
+    const auto long_base = axk::import_mono_pcm16(long_wave, 33333U, 32000U, 1000U);
+    const auto long_loop = axk::import_mono_pcm16_with_loop(long_wave, 33333U, 32000U, 1000U);
+    ASSERT_TRUE(long_base);
+    ASSERT_TRUE(long_loop);
+    ASSERT_TRUE(long_loop->terminal_loop);
+    EXPECT_EQ(long_loop->terminal_loop->outcome, axk::TerminalLoopRepairOutcome::not_applicable);
+    EXPECT_EQ(long_loop->audio.pcm_channels, long_base->pcm_channels);
+
+    // Exact 125-frame period at 50000 -> 48000 Hz has 0 cents error (< 5 cents threshold).
+    std::vector<std::int16_t> exact_wave(2125U, 1000);
+    const auto exact_base = axk::import_mono_pcm16(exact_wave, 50000U, 48000U, 2000U);
+    const auto exact_loop = axk::import_mono_pcm16_with_loop(exact_wave, 50000U, 48000U, 2000U);
+    ASSERT_TRUE(exact_base);
+    ASSERT_TRUE(exact_loop);
+    ASSERT_TRUE(exact_loop->terminal_loop);
+    EXPECT_EQ(exact_loop->terminal_loop->outcome, axk::TerminalLoopRepairOutcome::not_applicable);
+    EXPECT_EQ(exact_loop->audio.pcm_channels, exact_base->pcm_channels);
+
+    // Period 13 at 33333 -> 32000 Hz has >= 5 cents error, but no 1..8 copy reaches <= 1 cent.
+    std::vector<std::int16_t> unbounded_wave(1013U, 1000);
+    const auto unbounded_base = axk::import_mono_pcm16(unbounded_wave, 33333U, 32000U, 1000U);
+    const auto unbounded_loop = axk::import_mono_pcm16_with_loop(unbounded_wave, 33333U, 32000U, 1000U);
+    ASSERT_TRUE(unbounded_base);
+    ASSERT_TRUE(unbounded_loop);
+    ASSERT_TRUE(unbounded_loop->terminal_loop);
+    EXPECT_EQ(unbounded_loop->terminal_loop->outcome, axk::TerminalLoopRepairOutcome::not_applicable);
+    EXPECT_EQ(unbounded_loop->audio.pcm_channels, unbounded_base->pcm_channels);
+
+    // Period 10 at 50000 -> 48000 Hz achieves 0 cents at 5 copies, but baseline_len/2 == 5 is too short for the bridge.
+    std::vector<std::int16_t> short_bridge_wave(1010U, 1000);
+    const auto short_bridge_base = axk::import_mono_pcm16(short_bridge_wave, 50000U, 48000U, 1000U);
+    const auto short_bridge_loop = axk::import_mono_pcm16_with_loop(short_bridge_wave, 50000U, 48000U, 1000U);
+    ASSERT_TRUE(short_bridge_base);
+    ASSERT_TRUE(short_bridge_loop);
+    ASSERT_TRUE(short_bridge_loop->terminal_loop);
+    EXPECT_EQ(short_bridge_loop->terminal_loop->outcome, axk::TerminalLoopRepairOutcome::not_applicable);
+    EXPECT_EQ(short_bridge_loop->audio.pcm_channels, short_bridge_base->pcm_channels);
+}
+
+TEST(NativePcmImport, ShortTerminalLoopHandlesZeroAttackAndUpsampledEvenNyquistBin) {
+    const auto numeric_sample = [](const auto &pcm, std::size_t frame) {
+        const auto lo = std::to_integer<int>(pcm[2U * frame]);
+        const auto hi = std::to_integer<int>(pcm[2U * frame + 1U]);
+        return lo + (hi >= 128 ? hi - 256 : hi) * 256;
+    };
+
+    // 1. Zero-attack terminal loop (loop_start == 0), period 20 at 33333 -> 32000 Hz (5 copies -> 96 frames).
+    constexpr std::size_t period = 20U;
+    std::vector<std::int16_t> zero_attack(period);
+    for (std::size_t i = 0U; i < period; ++i)
+        zero_attack[i] = static_cast<std::int16_t>(
+            std::lround(10000.0 * std::sin(2.0 * std::numbers::pi * static_cast<double>(i) / period)));
+    const auto za_base = axk::import_mono_pcm16(zero_attack, 33333U, 32000U, 0U);
+    const auto za_rep = axk::import_mono_pcm16_with_loop(zero_attack, 33333U, 32000U, 0U);
+    ASSERT_TRUE(za_base);
+    ASSERT_TRUE(za_rep);
+    ASSERT_TRUE(za_rep->terminal_loop);
+    EXPECT_EQ(za_rep->terminal_loop->outcome, axk::TerminalLoopRepairOutcome::repaired);
+    EXPECT_EQ(za_rep->terminal_loop->copies, 5U);
+    EXPECT_EQ(za_rep->terminal_loop->loop_start_frame, 96U);
+    EXPECT_EQ(za_rep->terminal_loop->loop_length_frames, 96U);
+    EXPECT_EQ(za_rep->audio.output_frames, 192U);
+    EXPECT_TRUE(std::ranges::equal(std::span{za_rep->audio.pcm_channels[0]}.first(4U * sizeof(std::int16_t)),
+                                   std::span{za_base->pcm_channels[0]}.first(4U * sizeof(std::int16_t))));
+
+    // 2. Upsampling (30000 -> 32000 Hz) with even period 20 exercises the Nyquist bin (k == period/2, weight 1.0).
+    constexpr std::size_t attack = 1000U;
+    std::vector<std::int16_t> up_frames(attack + period);
+    for (std::size_t i = 0U; i < attack + period; ++i) {
+        const double nyquist = (i % 2U == 0U) ? 4000.0 : -4000.0;
+        const double value =
+            6000.0 * std::sin(2.0 * std::numbers::pi * static_cast<double>(i % period) / period) + nyquist;
+        up_frames[i] = static_cast<std::int16_t>(std::lround(value));
+    }
+    const auto up_rep = axk::import_mono_pcm16_with_loop(up_frames, 30000U, 32000U, attack);
+    ASSERT_TRUE(up_rep) << up_rep.error().message;
+    ASSERT_TRUE(up_rep->terminal_loop);
+    EXPECT_EQ(up_rep->terminal_loop->outcome, axk::TerminalLoopRepairOutcome::repaired);
+    EXPECT_EQ(up_rep->terminal_loop->copies, 3U);
+    EXPECT_EQ(up_rep->terminal_loop->loop_length_frames, 64U);
+    const std::uint64_t out_start = (attack * 32000ULL + 15000ULL) / 30000ULL;
+    EXPECT_EQ(up_rep->terminal_loop->loop_start_frame, out_start + 64U);
+    const double phase = static_cast<double>(out_start) * (30000.0 / 32000.0) - static_cast<double>(attack);
+    const double step = 60.0 / 64.0;
+    for (std::size_t n = 0U; n < 64U; ++n) {
+        const double pos = phase + static_cast<double>(n) * step;
+        const double expected =
+            6000.0 * std::sin(2.0 * std::numbers::pi * pos / period) + 4000.0 * std::cos(std::numbers::pi * pos);
+        EXPECT_NEAR(numeric_sample(up_rep->audio.pcm_channels[0],
+                                   static_cast<std::size_t>(up_rep->terminal_loop->loop_start_frame) + n),
+                    expected, 1.5)
+            << n;
+    }
 }
 
 namespace {

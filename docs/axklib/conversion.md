@@ -209,6 +209,49 @@ in the prompt. Ordinary losses do not change the confirmation. Without `--output
 only prepares and prints the report. `--strict` disallows loss and uncertainty.
 No serialized report can later be submitted as an executable plan.
 
+On rate conversion, a terminal forward loop is resampled against its own periodic continuation so the loop tail does not ring against end-of-file silence. When a resampled terminal forward loop has a short source period (2 to 512 frames) whose integer output length would shift sustained pitch by at least 5 cents, the converter preserves sustained pitch within 1 cent by synthesizing the shortest bounded repetition (1 to 8 periods) preceded by an entry-preserving crossfade bridge, and updates the Wave Data and referencing Sample loop bounds together. If periodic reconstruction would exceed 16-bit headroom, the converter keeps the baseline resampled loop rather than clipping and reports a loss (`tx16w.loop_period_clipping` or `typhoon.loop-period-clipping`).
+
+For a Yamaha OS instrument import, each Timbre's signed tuning moves its
+Sample, not the shared Wave Data. Offsets outside -200..200 are omitted.
+With its velocity curve switched off, Timbre Volume (0..99) sets Sample Level
+and velocity sensitivity stays zero. Volume 0 is quiet, not mute; raw 0, 50,
+72 and 99 map to Levels 8, 33, 61 and 127. For a legacy Voice bank with
+Timbre Volume 75..99 and velocity segments (0,25,50) and (87,99,0), the
+active curve sets Sample Velocity Sensitivity to 127, Low Limit to 18 and
+Offset to -1. This is not a velocity gate: soft strikes still sound. A single
+Sample does not reproduce the source curve exactly; soft and middle strikes
+can differ by several dB. A separate legacy curve,
+(0,50,50) and (87,99,0), can use Sensitivity 102, Low Limit 19 and Offset +4
+at Timbre Volume 95 or 99. This preserves a soft strike as a sounding note;
+the low limit is not a velocity zone boundary. This approximation applies
+only to dry, narrow regions with both decay stages full and the supported
+attack/release settings (99/99 or 30/37). The soft response may still differ
+by about 4 dB. Other active curves are not replaced with static gain.
+
+Unlooped Samples from legacy Voice banks use forward playback that responds
+to note-off. For tracked Timbres without local amplitude modulation, Timbre
+Release 30 through 64 maps monotonically to Sample AEG Release 40 through 78
+(for example 30/32/35/37/40/42/48/56/64 map to 40/42/47/48/52/56/64/72/78).
+These approximate note-off at the Wave root, not envelope key scaling across
+the whole keyboard. Rates outside 30..64 keep the destination default.
+For one slow envelope (Attack 30, both levels and decay rates 99, Release 37),
+Best can write mode 0 Attack 37 and Release 48. It applies only to neutral,
+unfaded legacy regions with the matching velocity and volume settings and
+narrow key ranges. The attack is a modeled approximation. Lower and higher
+notes can take different amounts of time to reach full level and to release;
+the source's envelope key scaling is not transferred.
+With both decay levels at full, Attack 32/48
+approximates mode 0, Attack 40/56. The onset shape can still differ. With an
+immediate attack, an isolated D1 or D2 fade to zero
+at rate 32/40 maps to Decay 42/54 and Sustain 0. With immediate D1, equal
+levels of 75/80/90/95 map to Sustain 32/48/80/112. These are approximations at
+the original pitch, not the source envelope's key scaling. Other envelopes
+retain destination defaults for the unmapped stages. Tracked version-0200 Voice
+banks with the neutral playback extension (`7f ff 00 00 00 00 00 00`) use these
+root-note attack, decay, sustain, and release approximations; the legacy-only
+slow-attack (`30/37`) and release key-scaling rules do not apply to
+version-0200 banks.
+
 ## Import a Typhoon sound disk
 
 You can inspect the disks without converting them. Pass the members together.
@@ -236,6 +279,14 @@ and the assigned Wave.
 Group and split ranges are reported in MIDI notes: native keys 0 through
 108 correspond to MIDI 12 through 120 before Performance transpose. Empty
 splits stay silent, and the projection does not shift the Wave root.
+Performance entry limits apply to the incoming key. Its semitone transpose
+changes which split plays as well as the pitch of a normally tracked Sample.
+The importer uses Program assignment key limits and Key Range Shift, so one
+Performance can transpose a Voice without changing another. When a transposed
+Voice mixes fixed and tracked Groups, separate Banks preserve the fixed pitch
+without duplicating Samples or Wave Data.
+Entry fine detune is applied per Bank assignment, separately from the Sample
+fine tune. A source offset of -128 is rounded to -127 and reported in Review.
 For an unlooped Wave, a Normal Group uses forward playback (`-->`), which
 honors note-off; a One-shot Group uses `One ->`, which plays to the end.
 A sustain loop is kept. A looped One-shot, Glide or Release trigger cannot
@@ -247,8 +298,75 @@ a Wave can therefore play it at different levels without altering its audio.
 Raw Group values 0, 32, 64 and 96 map to Sample Levels 127, 64, 32 and 16,
 respectively. The quietest setting (127) maps to Level 2, not mute. Review
 flags the three settings where the closest available level is more than 1 dB
-louder: raw 123 and 124 (Level 9) and raw 127 (Level 2). This mapping does
-not transfer Performance volume or the Group's velocity response.
+louder: raw 123 and 124 (Level 9) and raw 127 (Level 2).
+
+A Performance entry adds attenuation to its Groups before the level is
+rounded. The importer keeps the shared Samples at their own Group levels and
+applies the difference on each Program's Bank assignments. Members that
+need different offsets go into separate Banks, without making extra Samples
+or copies of the Wave. For example, adding entry attenuation 1 changes a
+full-level Group from Sample Level 127 to 122, but leaves a Group at raw
+25 at Sample Level 71. Applying one fixed dB offset would miss that distinction.
+Combined attenuation at or above 127 uses the same quietest Level 2.
+
+Normally triggered, full-level Groups spanning all playable velocities, with
+no additional active velocity or amplitude modulation, use these Sample controls:
+
+| Group sensitivity / endpoint | Sample velocity sensitivity | Velocity low limit | Velocity offset |
+|---|---:|---:|---:|
+| 31 / 96 | +127 | 15 | +22 |
+| 32 / 96 | +116 | 13 | +17 |
+| 63 / 109 | +127 | 23 | -12 |
+
+This preserves substantially more of the quiet-strike response without adding
+Samples. The source changes level in steps; a single destination Sample does
+not reproduce every step or its exact boundary. Review reports that loss.
+For full-range Groups the same settings also apply at these raw Group
+attenuations: 7, 8, 9, 25 and 50 for 31/96; 5, 6, 7, 8, 12, 14, 25 and 50
+for 32/96. The Sample keeps its independently mapped Level. This improves
+soft strikes; loud strikes can be slightly less accurate.
+The low limit adjusts playing response, not the copied velocity gate. Narrower
+full-level layers keep their original gate and use +80/0/0 for the otherwise eligible
+31/96 and 32/96 responses.
+
+Best mode uses nine exclusive velocity bands for the full-level 63/127
+touch response on the supported single-entry centered routing in SFS volumes.
+The bands share each original Wave. Only one Sample in a region can sound
+for a given strike. If expansion cannot fit or the output is not SFS, the
+single-Sample fallback +127/6/+3 keeps velocities 124–127 at full level,
+but middle velocities can still differ by about 14.5 dB. The Voice must have
+separate key regions, full velocity gates, bypassed filters and the matching
+normal playback, envelope and modulation routing. Every selected Performance
+using the Voice must have the same unattenuated, unshifted A01 entry and
+output routing. Standalone Voices, shared layered entries and other routes
+retain the default sensitivity. The approximation addresses gain, not
+filter sound, pitch modulation or release timing. Review reports it as a
+loss; Strict mode does not apply it.
+
+Best mode also approximates Group touch 63/96 and 63/103 on dry, centered
+single-entry Performances. All selected owners
+of a Voice must use an unattenuated A01 entry across its normal key range,
+with zero detune and a transpose of zero or +12. Its Groups must select
+non-overlapping keys, cover all playable velocities, use normal tracking and
+triggering, bypass filters and add no active velocity or amplitude modulation.
+On SFS, ten or nine exclusive velocity bands share each original Wave, so
+only one Sample per Group can sound for a given key and strike. If the Bank,
+load or destination budget cannot admit expansion, or the output is floppy
+or CD-ROM, a compact +127/14/-4 response uses one Sample per source region.
+The compact response can differ by several dB at the loud end. Review
+identifies the representation as an approximation; Strict does not use it.
+Other response pairs and unsupported layouts retain the destination default.
+
+A single active, non-frozen PBend-to-Pitch route on a Normal Group with a
+positive whole range of 1, 2, 4 or 12 semitones sets the normal Sample bend
+range. A second active bend route or an unknown row prevents this mapping.
+The destination bend response between center and endpoints is not matched
+exactly. Modulation-wheel vibrato is a separate mapping: for the supported
+normal Group LFO and routing combination, the Sample uses a triangle LFO at
+speed 74 with zero delay and zero initial pitch modulation. CC1 controls
+pitch modulation depth at range +11, leaving the sound dry with the wheel
+down. Review reports an approximation, not an exact match of phase, timing,
+or wheel travel. Other LFO settings and routing combinations do not inherit it.
 
 A normally triggered Group with a looped Wave can transfer its held
 amplitude decay to each split's Sample. This applies to the raw Group
@@ -260,8 +378,40 @@ For this shape the Sample sustain is zero and the decay rate is:
 | A-series Sample decay | 21 | 27 | 39 | 40 | 41 | 41 | 55 | 56 | 57 |
 
 Review lists **AEG Decay Rate** and **AEG Sustain Level** on affected Samples.
-Other rates and shapes keep the destination defaults; there is no
-interpolation. This approximation does not transfer release or modulation.
+For a second, two-stage looped shape (Normal, At=127, L1=25, L2=63, Rl=64,
+no active amplitude modulation), the following D1/D2 pairs instead use one
+decay to silence:
+
+| Raw D1/D2 | 22/36, 22/38, 23/45, 23/51 | 24/38 | 26/38, 27/38, 28/127 | 31/127, 33/127 |
+| --- | --- | --- | --- | --- |
+| A-series Sample decay | 24 | 26 | 28 | 36 |
+
+This approximation loses the transition between the two source stages.
+Held notes can differ by several dB.
+
+A different Normal, looped shape (L1=0, L2=63, At=127, D1=127, D2=37,
+Rl=41) uses Sample decay 39, sustain 0 and release 42. This preserves the
+fall while the key is held and the tail when it is released during that fall.
+It requires understood modulation with no active amplitude or envelope route.
+Other held rates and shapes keep the destination defaults; these tables are not
+interpolated.
+
+On normally triggered looped Groups with understood modulation and no active
+amplitude or envelope route, raw Release 32 through 80 maps monotonically to
+Sample AEG Release 33 through 77 (for example 32/40/45/50/56/64/72/80 map to
+33/42/46/52/56/64/72/77). Normal Groups with unlooped Waves use the same
+bounded table when Attack, D1 and D2 are all 127, both levels are full, and
+there is no active or undecoded amplitude or envelope modulation. Playback
+still ends when the Wave runs out. An unmapped release outside 32..80 (or on a
+modulated Group) retains the Sample's default release and is identified in the
+loss report. Raw Attack 24 with
+both Group decay levels at full sets mode 0 and Sample AEG Attack 24.
+A normal looped Group with both levels at full, D1=D2=127 and Rl=51
+uses mode 0 and Release 52 at two additional attack settings: Group Attack 32
+sets Sample Attack 32; Group Attack 58 sets Sample Attack 56. These pairs
+require understood modulation with no active amplitude or envelope route.
+The rise and tail are both approximations, especially when a short keypress interrupts the rise. Other
+settings outside the listed combinations do not gain an attack or release mapping.
 
 Group octave/semitone and fine settings tune each split's Sample, not the
 shared Wave. A Group coarse setting of +12 raises playback one octave.
@@ -285,6 +435,13 @@ explicitly empty Wave map is different from a missing Wave: Best can omit
 the former, never substitute for the latter. Select an unaffected instrument
 or supply the required disk and version before retrying.
 
+Each planned Sample lists its **Source Group filter**: the native slot,
+Axis, Dyn and Fix values. Slot 255 is bypass. Any other slot is an
+assignment in the source filter bank, not a portable filter type. The
+converter leaves the destination filter bypassed and reports one
+`typhoon.filter-unmapped` loss per affected Voice, even when several of
+its Samples use assigned filters.
+
 ## Create a TX16W Wave disk
 
 First inspect the source and choose the Wave by its volume and occurrence,
@@ -304,7 +461,9 @@ assigns slots `.W01` through `.W64`, so two Waves with the same name remain
 distinct. The base name is uppercased and shortened to eight ASCII characters;
 unsupported characters become underscores. Review shows both names.
 
-A forward one-shot maps to 33,333 Hz. A forward loop uses the nearer of
+An unlooped forward or forward one-shot Wave maps to 33,333 Hz. A Wave-only
+disk cannot store the distinction between gated and one-shot playback; for
+a gated source, the review reports loss of note-off behavior. A forward loop uses the nearer of
 33,333 and 50,000 Hz and must end at the playback boundary. Attack and repeat
 must each fit 64 through 131,071 frames. A one-shot still uses two native
 parts, without looping. Pitch metadata is reported as a loss: a Wave-only

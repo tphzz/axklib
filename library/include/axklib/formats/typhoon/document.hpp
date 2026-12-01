@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -24,6 +25,18 @@ struct GroupAmplitudeEnvelope {
     std::uint8_t level1_attenuation{}, level2_attenuation{}, attack_rate{}, decay1_rate{}, decay2_rate{},
         release_rate{};
 };
+struct GroupFilter {
+    static constexpr std::uint8_t bypass = 0xFF;
+    std::uint8_t slot{bypass}, axis{}, dyn{}, fix{};
+    [[nodiscard]] bool assigned() const noexcept { return slot != bypass; }
+};
+struct GroupModulationRow {
+    std::uint8_t source{}, target{};
+    std::uint8_t flags{}, qualifier{}, amount_high{}, amount_low{};
+    [[nodiscard]] bool frozen() const noexcept { return (flags & 1U) != 0; }
+    [[nodiscard]] bool active() const noexcept { return amount_high != 0 || amount_low != 0; }
+    bool operator==(const GroupModulationRow &) const = default;
+};
 struct Region {
     std::size_t reference{};
     std::uint8_t midi_low{}, midi_high{}, velocity_low{}, velocity_high{}, raw_key_scaling{};
@@ -31,12 +44,20 @@ struct Region {
     std::int8_t coarse_semitones{}, fine_steps{}; // Group pitch; 1024 fine steps per octave.
     std::uint8_t raw_group_volume{};              // 0 is loudest.
     GroupAmplitudeEnvelope aeg{};
+    std::int8_t velocity_sensitivity{};
+    std::uint8_t velocity_endpoint{};
+    std::vector<GroupModulationRow> modulation{};
+    bool modulation_understood{true};
+    std::array<std::uint8_t, 6> lfo1{};
+    GroupFilter filter{};
+    std::array<std::uint8_t, 8> trigger_and_output{};
+    bool plain_wave_split{};
 };
 struct Part {
     std::size_t reference{};
-    std::uint8_t channel{};
-    std::int8_t transpose{};
-    std::uint16_t volume{};
+    std::uint8_t channel{}, volume_attenuation{}, native_key_low{}, native_key_high{};
+    std::int8_t transpose{}, fine_steps{};
+    std::array<std::uint8_t, 6> routing{};
 };
 struct Item {
     native::SourceLocation location;
@@ -49,6 +70,8 @@ struct Item {
     std::string mapping_error{};
     bool has_split_table{};
     std::string occurrence{};
+    std::optional<std::array<std::uint8_t, 4>> performance_parameters{};
+    bool additional_instrument_settings{};
 };
 class Document final : public native::Document {
   public:

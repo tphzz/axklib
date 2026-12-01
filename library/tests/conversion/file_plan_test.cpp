@@ -1,10 +1,17 @@
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <numbers>
+#include <span>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -14,6 +21,7 @@
 #include "axklib/conversion/image_set_publication.hpp"
 #include "axklib/conversion/tx16w_to_a_series/profile.hpp"
 #include "axklib/media.hpp"
+#include "axklib/object.hpp"
 #include "axklib/relationship.hpp"
 #include "axklib/writer.hpp"
 #ifdef AXK_TEST_SHARED_SDK
@@ -487,3 +495,264 @@ TEST_F(ConversionFiles, InstalledFacadeRetainsReportAndExecutesTheReviewedPlan) 
     EXPECT_FALSE(plan->apply((root / "retry.hds").string(), {}, context));
 }
 #endif
+
+namespace {
+std::vector<std::byte> pack_tx16w_wave(std::uint32_t attack, std::uint32_t repeat, bool clipping_square) {
+    std::vector<std::byte> out(32U, std::byte{0});
+    const std::string_view magic = "LM8953";
+    for (std::size_t i = 0U; i < magic.size(); ++i)
+        out[i] = static_cast<std::byte>(magic[i]);
+    out[22U] = std::byte{0x49}; // looped forward
+    out[23U] = std::byte{0x01}; // 33,333 Hz
+    out[24U] = static_cast<std::byte>(attack & 0xffU);
+    out[25U] = static_cast<std::byte>((attack >> 8U) & 0xffU);
+    out[26U] = static_cast<std::byte>((attack >> 16U) & 0x01U);
+    out[27U] = static_cast<std::byte>(repeat & 0xffU);
+    out[28U] = static_cast<std::byte>((repeat >> 8U) & 0xffU);
+    out[29U] = static_cast<std::byte>((repeat >> 16U) & 0x01U);
+    const std::size_t total = attack + repeat;
+    const auto sample_at = [&](std::size_t idx) -> std::int16_t {
+        if (idx < attack)
+            return static_cast<std::int16_t>(
+                std::lround(4000.0 * std::sin(2.0 * std::numbers::pi * static_cast<double>(idx) / repeat)));
+        const std::size_t p = idx - attack;
+        if (clipping_square)
+            return p < repeat / 2U ? 32752 : -32768;
+        return static_cast<std::int16_t>(
+            std::lround(12000.0 * std::sin(2.0 * std::numbers::pi * static_cast<double>(p) / repeat)));
+    };
+    for (std::size_t i = 0U; i < total; i += 2U) {
+        const auto s0 = static_cast<unsigned>(static_cast<std::uint16_t>(sample_at(i))) >> 4U;
+        const auto s1 = static_cast<unsigned>(static_cast<std::uint16_t>(i + 1U < total ? sample_at(i + 1U) : 0)) >> 4U;
+        out.push_back(static_cast<std::byte>(s0 >> 4U));
+        out.push_back(static_cast<std::byte>(((s0 & 0x0fU) << 4U) | (s1 & 0x0fU)));
+        out.push_back(static_cast<std::byte>(s1 >> 4U));
+    }
+    return out;
+}
+
+std::vector<std::byte> iff_chunk(std::string_view tag, std::span<const std::byte> body) {
+    std::vector<std::byte> out;
+    for (char c : tag)
+        out.push_back(static_cast<std::byte>(c));
+    const auto sz = static_cast<std::uint32_t>(body.size());
+    for (int shift = 24; shift >= 0; shift -= 8)
+        out.push_back(static_cast<std::byte>((sz >> shift) & 0xffU));
+    out.insert(out.end(), body.begin(), body.end());
+    if (body.size() % 2U != 0U)
+        out.push_back(std::byte{0});
+    return out;
+}
+
+std::vector<std::byte> pack_typhoon_wave(std::uint32_t attack, std::uint32_t repeat, bool clipping_square) {
+    const std::uint32_t total = attack + repeat;
+    auto push_be16 = [](std::vector<std::byte> &v, std::uint16_t x) {
+        v.push_back(static_cast<std::byte>(x >> 8U));
+        v.push_back(static_cast<std::byte>(x & 0xffU));
+    };
+    auto push_be32 = [](std::vector<std::byte> &v, std::uint32_t x) {
+        for (int s = 24; s >= 0; s -= 8)
+            v.push_back(static_cast<std::byte>((x >> s) & 0xffU));
+    };
+    // COMM: 1 ch, total frames, 16-bit, 80-bit IEEE 754 float for 33333.0 Hz (exp=16398, mant=33333<<48)
+    std::vector<std::byte> comm;
+    push_be16(comm, 1U);
+    push_be32(comm, total);
+    push_be16(comm, 16U);
+    push_be16(comm, 0x400eU);
+    const std::uint64_t mantissa = std::uint64_t{33333U} << 48U;
+    for (int s = 56; s >= 0; s -= 8)
+        comm.push_back(static_cast<std::byte>((mantissa >> s) & 0xffU));
+    // APPL: Typhoon VInf version 1
+    std::vector<std::byte> vinf(16U, std::byte{0});
+    vinf[15U] = std::byte{1};
+    const std::string_view appl_hdr{"stoc\x07Typhoon", 12U};
+    std::vector<std::byte> appl;
+    for (char c : appl_hdr)
+        appl.push_back(static_cast<std::byte>(c));
+    const auto vinf_chunk = iff_chunk("VInf", vinf);
+    appl.insert(appl.end(), vinf_chunk.begin(), vinf_chunk.end());
+    // MARK: marker 1 = attack, marker 2 = total (AIFF exclusive end); empty Pascal string + even pad = 2 zero bytes
+    std::vector<std::byte> mark;
+    push_be16(mark, 2U);
+    push_be16(mark, 1U);
+    push_be32(mark, attack);
+    push_be16(mark, 0U);
+    push_be16(mark, 2U);
+    push_be32(mark, total);
+    push_be16(mark, 0U);
+    // INST: root=60, detune=0, low=0, high=127, vel=1..127, gain=0, sustainLoop=(1, 1, 2), releaseLoop=(0, 0, 0)
+    std::vector<std::byte> inst(20U, std::byte{0});
+    inst[0] = std::byte{60};
+    inst[3] = std::byte{127};
+    inst[4] = std::byte{1};
+    inst[5] = std::byte{127};
+    inst[9] = std::byte{1};
+    inst[11] = std::byte{1};
+    inst[13] = std::byte{2};
+    // SSND: 8 bytes offset/block + big-endian PCM16
+    std::vector<std::byte> ssnd(8U, std::byte{0});
+    for (std::size_t i = 0U; i < total; ++i) {
+        std::int16_t s = 0;
+        if (i < attack)
+            s = static_cast<std::int16_t>(
+                std::lround(4000.0 * std::sin(2.0 * std::numbers::pi * static_cast<double>(i) / repeat)));
+        else if (clipping_square)
+            s = (i - attack) < repeat / 2U ? 32767 : -32768;
+        else
+            s = static_cast<std::int16_t>(
+                std::lround(12000.0 * std::sin(2.0 * std::numbers::pi * static_cast<double>(i - attack) / repeat)));
+        push_be16(ssnd, static_cast<std::uint16_t>(s));
+    }
+    std::vector<std::byte> form{std::byte{'A'}, std::byte{'I'}, std::byte{'F'}, std::byte{'F'}};
+    for (const auto &c : {iff_chunk("APPL", appl), iff_chunk("COMM", comm), iff_chunk("MARK", mark),
+                          iff_chunk("INST", inst), iff_chunk("SSND", ssnd)})
+        form.insert(form.end(), c.begin(), c.end());
+    return iff_chunk("FORM", form);
+}
+
+std::vector<std::byte> pack_typhoon_voice(std::string_view wave_name) {
+    std::vector<std::byte> vinf(16U, std::byte{0});
+    vinf[15U] = std::byte{1};
+    std::vector<std::byte> parm(64U, std::byte{0});
+    parm[1U] = std::byte{108};
+    parm[3U] = std::byte{127};
+    parm[14U] = std::byte{254}; // Normal trigger
+    parm[24U] = parm[25U] = parm[26U] = parm[27U] = std::byte{127};
+    std::vector<std::byte> wref(20U, std::byte{0});
+    for (std::size_t i = 0U; i < std::min<std::size_t>(wave_name.size(), 8U); ++i)
+        wref[i] = static_cast<std::byte>(wave_name[i]);
+    wref[11U] = std::byte{1};
+    const auto splt = iff_chunk("Splt", iff_chunk("Wave", wref));
+    auto grop_body = iff_chunk("Parm", parm);
+    grop_body.insert(grop_body.end(), splt.begin(), splt.end());
+    std::vector<std::byte> body{std::byte{'T'}, std::byte{'Y'}, std::byte{'P'}, std::byte{'V'}};
+    const auto vinf_chunk = iff_chunk("VInf", vinf);
+    const auto grop_chunk = iff_chunk("Grop", grop_body);
+    body.insert(body.end(), vinf_chunk.begin(), vinf_chunk.end());
+    body.insert(body.end(), grop_chunk.begin(), grop_chunk.end());
+    return iff_chunk("FORM", body);
+}
+
+void write_bytes(const std::filesystem::path &path, std::span<const std::byte> data) {
+    std::ofstream file{path, std::ios::binary | std::ios::trunc};
+    file.write(reinterpret_cast<const char *>(data.data()), static_cast<std::streamsize>(data.size()));
+    ASSERT_TRUE(file.good());
+}
+} // namespace
+
+TEST_F(ConversionFiles, ShortTerminalLoopSynchronizesWaveAndSampleAndReportsClippingFallback) {
+    constexpr std::uint32_t attack = 1013U, period = 71U;
+    for (const bool clipping : {false, true}) {
+        const std::uint32_t expected_start = clipping ? 972U : 1313U;
+        const std::uint32_t expected_len = clipping ? 69U : 341U;
+        const std::string tag = clipping ? "clip" : "clean";
+
+        // 1. Stock Yamaha OS TX16W HIERARCHY conversion
+        const auto stock_dir = root / ("stock-" + tag);
+        std::filesystem::create_directories(stock_dir);
+        write_bytes(stock_dir / "OBOE.W01", pack_tx16w_wave(attack, period, clipping));
+        std::vector<std::byte> setup(1536U, std::byte{0}), voices(8704U, std::byte{0}), perf(5120U, std::byte{0});
+        for (auto *buf : {&setup, &voices, &perf})
+            for (std::size_t i = 0U; i < 6U; ++i)
+                (*buf)[i] = static_cast<std::byte>("LM8953"[i]);
+        for (std::size_t i = 0U; i < 4U; ++i)
+            setup[0xF7U + i] = static_cast<std::byte>("OBOE"[i]);
+        for (std::size_t i = 0U; i < 5U; ++i)
+            voices[0x96U + i] = static_cast<std::byte>("Voice"[i]);
+        voices[0x11U] = std::byte{36};
+        voices[0x12U] = std::byte{96};
+        for (std::size_t i = 1U; i < 32U; ++i)
+            voices[0x11U + 4U * i] = voices[0x12U + 4U * i] = std::byte{0xff};
+        voices[0x1251U] = std::byte{76};
+        for (std::size_t i = 0U; i < 6U; ++i)
+            voices[0x127EU + i] = static_cast<std::byte>("Timbre"[i]);
+        for (std::size_t i = 0U; i < 4U; ++i)
+            perf[0x88U + i] = static_cast<std::byte>("Perf"[i]);
+        write_bytes(stock_dir / "SET.S01", setup);
+        write_bytes(stock_dir / "SET.V01", voices);
+        write_bytes(stock_dir / "SET.U01", perf);
+
+        axk::conversion::FileRequest stock_req = request;
+        stock_req.sources = {stock_dir};
+        stock_req.options = {{"mode", "HIERARCHY"}};
+        auto stock_plan = axk::conversion::FilePlan::prepare(stock_req);
+        ASSERT_TRUE(stock_plan) << stock_plan.error().message;
+        ASSERT_TRUE(stock_plan->report().executable);
+        const bool has_stock_clip = std::ranges::any_of(stock_plan->report().issues, [](const auto &i) {
+            return i.code == "tx16w.loop_period_clipping" && i.impact == axk::conversion::Impact::loss;
+        });
+        EXPECT_EQ(has_stock_clip, clipping);
+        const auto wave_action =
+            std::ranges::find_if(stock_plan->report().actions, [](const auto &a) { return a.kind == "wave-data"; });
+        ASSERT_NE(wave_action, stock_plan->report().actions.end());
+        auto detail_value = [&](std::string_view label) -> std::string {
+            const auto it = std::ranges::find_if(wave_action->details, [&](const auto &d) { return d.label == label; });
+            return it == wave_action->details.end() ? std::string{} : it->value;
+        };
+        EXPECT_EQ(detail_value("Loop start"), std::to_string(expected_start)) << tag;
+        EXPECT_EQ(detail_value("Loop frames"), std::to_string(expected_len)) << tag;
+        const auto stock_out = root / ("stock-" + tag + ".hds");
+        ASSERT_TRUE(stock_plan->apply(stock_out, acknowledgements(stock_plan->report())));
+
+        auto stock_media = axk::open_media(stock_out);
+        ASSERT_TRUE(stock_media);
+        auto stock_inv = axk::build_media_inventory(*stock_media);
+        ASSERT_TRUE(stock_inv);
+        bool saw_smpl = false, saw_sbnk = false;
+        for (const auto &entry : stock_inv->objects) {
+            auto obj = axk::load_media_object(*stock_media, entry);
+            ASSERT_TRUE(obj);
+            if (const auto *smpl = std::get_if<axk::CurrentSmpl>(&obj->decoded.payload)) {
+                saw_smpl = true;
+                EXPECT_EQ(smpl->loop_start_frame.value, expected_start) << tag;
+                EXPECT_EQ(smpl->loop_length_frames.value, expected_len) << tag;
+            } else if (const auto *sbnk = std::get_if<axk::CurrentSbnk>(&obj->decoded.payload)) {
+                saw_sbnk = true;
+                EXPECT_EQ(sbnk->left.loop_start_frame, expected_start) << tag;
+                EXPECT_EQ(sbnk->left.loop_length_frames, expected_len) << tag;
+            }
+        }
+        EXPECT_TRUE(saw_smpl && saw_sbnk);
+
+        // 2. Typhoon HIERARCHY conversion
+        const auto typ_dir = root / ("typhoon-" + tag);
+        std::filesystem::create_directories(typ_dir);
+        write_bytes(typ_dir / "OBOE.A01", pack_typhoon_wave(attack, period, clipping));
+        write_bytes(typ_dir / "OBOE.O01", pack_typhoon_voice("OBOE"));
+
+        axk::conversion::FileRequest typ_req = request;
+        typ_req.profile_id = "nuedge.typhoon-to-a-series";
+        typ_req.sources = {typ_dir};
+        typ_req.options = {{"mode", "HIERARCHY"}};
+        auto typ_plan = axk::conversion::FilePlan::prepare(typ_req);
+        ASSERT_TRUE(typ_plan) << typ_plan.error().message;
+        ASSERT_TRUE(typ_plan->report().executable);
+        const bool has_typ_clip = std::ranges::any_of(typ_plan->report().issues, [](const auto &i) {
+            return i.code == "typhoon.loop-period-clipping" && i.impact == axk::conversion::Impact::loss;
+        });
+        EXPECT_EQ(has_typ_clip, clipping);
+        const auto typ_out = root / ("typhoon-" + tag + ".hds");
+        ASSERT_TRUE(typ_plan->apply(typ_out, acknowledgements(typ_plan->report())));
+
+        auto typ_media = axk::open_media(typ_out);
+        ASSERT_TRUE(typ_media);
+        auto typ_inv = axk::build_media_inventory(*typ_media);
+        ASSERT_TRUE(typ_inv);
+        saw_smpl = saw_sbnk = false;
+        for (const auto &entry : typ_inv->objects) {
+            auto obj = axk::load_media_object(*typ_media, entry);
+            ASSERT_TRUE(obj);
+            if (const auto *smpl = std::get_if<axk::CurrentSmpl>(&obj->decoded.payload)) {
+                saw_smpl = true;
+                EXPECT_EQ(smpl->loop_start_frame.value, expected_start) << tag;
+                EXPECT_EQ(smpl->loop_length_frames.value, expected_len) << tag;
+            } else if (const auto *sbnk = std::get_if<axk::CurrentSbnk>(&obj->decoded.payload)) {
+                saw_sbnk = true;
+                EXPECT_EQ(sbnk->left.loop_start_frame, expected_start) << tag;
+                EXPECT_EQ(sbnk->left.loop_length_frames, expected_len) << tag;
+            }
+        }
+        EXPECT_TRUE(saw_smpl && saw_sbnk);
+    }
+}

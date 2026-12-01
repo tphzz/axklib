@@ -320,6 +320,21 @@ if(BUILD_TESTING)
   add_test(NAME FormatGeneralization.TyphoonHeldDecay COMMAND "${Python3_EXECUTABLE}"
            "${CMAKE_CURRENT_SOURCE_DIR}/tests/typhoon_held_decay_test.py" "$<TARGET_FILE:axklib_cli>")
   axk_configure_server_process_test(FormatGeneralization.TyphoonHeldDecay 90 server)
+  add_test(NAME FormatGeneralization.TyphoonExpression COMMAND "${Python3_EXECUTABLE}"
+           "${CMAKE_CURRENT_SOURCE_DIR}/tests/typhoon_expression_test.py" "$<TARGET_FILE:axklib_cli>")
+  axk_configure_server_process_test(FormatGeneralization.TyphoonExpression 90 server)
+  add_test(NAME FormatGeneralization.TyphoonSteepTouch COMMAND "${Python3_EXECUTABLE}"
+           "${CMAKE_CURRENT_SOURCE_DIR}/tests/typhoon_steep_touch_test.py" "$<TARGET_FILE:axklib_cli>")
+  axk_configure_server_process_test(FormatGeneralization.TyphoonSteepTouch 90 server)
+  add_test(NAME FormatGeneralization.Tx16wFullRangeTouch COMMAND "${Python3_EXECUTABLE}"
+           "${CMAKE_CURRENT_SOURCE_DIR}/tests/tx16w_full_range_touch_test.py" "$<TARGET_FILE:axklib_cli>")
+  axk_configure_server_process_test(FormatGeneralization.Tx16wFullRangeTouch 90 server)
+  add_test(NAME FormatGeneralization.TyphoonGroupFilter COMMAND "${Python3_EXECUTABLE}"
+           "${CMAKE_CURRENT_SOURCE_DIR}/tests/typhoon_filter_test.py" "$<TARGET_FILE:axklib_cli>")
+  axk_configure_server_process_test(FormatGeneralization.TyphoonGroupFilter 90 server)
+  add_test(NAME FormatGeneralization.TyphoonPerformanceKeys COMMAND "${Python3_EXECUTABLE}"
+           "${CMAKE_CURRENT_SOURCE_DIR}/tests/typhoon_performance_keys_test.py" "$<TARGET_FILE:axklib_cli>")
+  axk_configure_server_process_test(FormatGeneralization.TyphoonPerformanceKeys 90 server)
   add_test(NAME FormatGeneralization.R1
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/server_format_reader_test.py"
             "$<TARGET_FILE:axk_server_fixture>")

@@ -25,4 +25,5 @@ using VolumePrepare = std::function<Result<std::shared_ptr<const PreparedPlan>>(
 [[nodiscard]] Result<std::shared_ptr<const PreparedPlan>>
 finish_volume_plan(const Request &, const a_series::authoring::Destination &, a_series::authoring::Bundle, Report,
                    const CancellationToken &, ProgressSink *, const FreshVolume *);
+[[nodiscard]] bool retry_compact_volume(const Result<std::shared_ptr<const PreparedPlan>> &);
 } // namespace axk::conversion

@@ -14,8 +14,9 @@ Result<tx16w::WaveEncoding> map_playback(const WaveTransfer &wave) {
         return std::unexpected(make_error(ErrorCode::unsupported_profile, ErrorCategory::audio, reason));
     };
     const bool looped = wave.loop_mode == WavePlayback::forward_loop;
-    if (!wave.rate || (!looped && wave.loop_mode != WavePlayback::forward_one_shot))
-        return fail("Only forward one-shot and forward loop playback can be written");
+    if (!wave.rate ||
+        (!looped && wave.loop_mode != WavePlayback::forward_one_shot && wave.loop_mode != WavePlayback::forward))
+        return fail("Only unlooped forward playback and terminal forward loops can be written");
     // Of the proven encodings, 50 kHz is available only for looped Waves.
     const std::uint32_t rate = looped && wave.rate >= 41667U ? 50000U : 33333U;
     const auto scaled = [&](std::uint32_t frames) {

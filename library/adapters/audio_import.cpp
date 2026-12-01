@@ -4,8 +4,10 @@
 
 #include "audio_import_internal.hpp"
 #include "axklib/resample.hpp"
+#include "terminal_loop_resample.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -198,11 +200,34 @@ namespace {
 using audio_import_detail::SourceAudioInfo;
 
 Result<audio_import_detail::QuantizedPcm16> quantize_at_rate(std::vector<double> samples, const SourceAudioInfo &source,
-                                                             std::uint32_t output_rate, bool dither) {
+                                                             std::uint32_t output_rate, bool dither,
+                                                             std::optional<std::size_t> terminal_loop_start) {
     if (output_rate != source.sample_rate) {
+        std::optional<std::size_t> playable;
+        if (terminal_loop_start) {
+            constexpr std::uint64_t context_output_frames = 2048U;
+            const auto context = std::max(
+                context_output_frames, (context_output_frames * source.sample_rate + output_rate - 1U) / output_rate);
+            if (context > 65536U)
+                return std::unexpected(audio_import_error("Terminal loop resampling ratio exceeds the context limit"));
+            const auto count = samples.size();
+            const auto period = count - *terminal_loop_start;
+            // Match the finite soxr stream length. The repeated right context is
+            // used by the filter only, never emitted or included in dither stats.
+            const auto ratio = static_cast<double>(source.sample_rate) / output_rate;
+            playable = static_cast<std::size_t>(std::floor(static_cast<double>(count) / ratio + 0.5));
+            samples.reserve(count + static_cast<std::size_t>(context));
+            for (std::size_t i = 0; i < static_cast<std::size_t>(context); ++i)
+                samples.push_back(samples[*terminal_loop_start + i % period]);
+        }
         auto converted = audio::resample_vhq(samples, source.channels, source.sample_rate, output_rate);
         if (!converted)
             return std::unexpected(converted.error());
+        if (playable) {
+            if (*playable > converted->size())
+                return std::unexpected(audio_import_error("Terminal loop resampling produced incomplete PCM"));
+            converted->resize(*playable);
+        }
         samples = std::move(*converted);
     }
     return audio_import_detail::quantize_pcm16(samples, dither);
@@ -254,7 +279,7 @@ Result<ImportedAudio> import_frames(const SourceAudioInfo &source, std::optional
     auto decoded = read_floating();
     if (!decoded)
         return std::unexpected(decoded.error());
-    auto converted = quantize_at_rate(std::move(*decoded), source, *output_rate, dither);
+    auto converted = quantize_at_rate(std::move(*decoded), source, *output_rate, dither, std::nullopt);
     if (!converted)
         return std::unexpected(converted.error());
     return finish(converted->samples, converted->clipped_samples);
@@ -284,10 +309,15 @@ Result<ImportedAudio> import_sampler_audio(const RandomAccessReader &reader, con
     return import_container(reader, options);
 }
 
-Result<ImportedAudio> import_mono_pcm16(std::span<const std::int16_t> frames, std::uint32_t source_rate,
-                                        std::uint32_t target_rate) {
+namespace {
+Result<MonoPcmImportResult> import_mono_pcm16_impl(std::span<const std::int16_t> frames, std::uint32_t source_rate,
+                                                   std::uint32_t target_rate,
+                                                   std::optional<std::size_t> terminal_loop_start,
+                                                   bool repair_short_loop) {
     if (frames.empty())
         return std::unexpected(audio_import_error("PCM source has no frames"));
+    if (terminal_loop_start && *terminal_loop_start >= frames.size())
+        return std::unexpected(audio_import_error("Terminal PCM loop must start inside the playable frames"));
     const SourceAudioInfo source{.format = "PCM",
                                  .subtype = "PCM_16",
                                  .channels = 1U,
@@ -299,16 +329,87 @@ Result<ImportedAudio> import_mono_pcm16(std::span<const std::int16_t> frames, st
             source, source_rate == target_rate ? sizeof(std::int16_t) : sizeof(double));
         !bounded)
         return std::unexpected(bounded.error());
-    return import_frames(
-        source, target_rate, [&]() -> Result<std::span<const std::int16_t>> { return frames; },
-        [&]() -> Result<std::vector<double>> {
-            // libsndfile normalizes signed PCM16 to [-1, 32767/32768] on float reads.
-            std::vector<double> normalized;
-            normalized.reserve(frames.size());
-            for (const auto sample : frames)
-                normalized.push_back(static_cast<double>(sample) / 32768.0);
-            return normalized;
-        });
+    const auto output_rate = choose_sampler_sample_rate(source.sample_rate, target_rate);
+    if (!output_rate)
+        return std::unexpected(output_rate.error());
+    const auto projected = audio_import_detail::project_sampler_audio_size(source.frames, source.channels,
+                                                                           source.sample_rate, *output_rate);
+    if (!projected)
+        return std::unexpected(projected.error());
+    if (!projected->valid)
+        return std::unexpected(wave_data_too_large_error(projected->bytes_per_channel));
+    const bool resampled = *output_rate != source.sample_rate;
+    const auto finish = [&](std::span<const std::int16_t> samples, std::uint64_t clipped,
+                            std::optional<TerminalLoopGeometry> geometry) -> Result<MonoPcmImportResult> {
+        const auto count = samples.size();
+        if (count > maximum_wave_data_frames_per_channel)
+            return std::unexpected(wave_data_too_large_error(count * sizeof(std::int16_t)));
+        ImportedAudio result;
+        result.source_format = source.format;
+        result.source_subtype = source.subtype;
+        result.source_channels = 1U;
+        result.source_sample_rate = source.sample_rate;
+        result.output_sample_rate = *output_rate;
+        result.source_sample_width_bits = source.sample_width_bits;
+        result.output_sample_width_bits = sampler_output_sample_width_bits;
+        result.output_frames = count;
+        result.pcm_channels = audio_import_detail::split_pcm16(samples, 1U);
+        result.resampled = resampled;
+        result.quantized = resampled;
+        result.sample_width_converted = false;
+        if (resampled)
+            result.dither_algorithm = std::string{audio_import_detail::dither_algorithm};
+        result.clipped_samples = clipped;
+        return MonoPcmImportResult{std::move(result), geometry};
+    };
+    if (!resampled) {
+        std::optional<TerminalLoopGeometry> geometry;
+        if (repair_short_loop && terminal_loop_start) {
+            const auto period = frames.size() - *terminal_loop_start;
+            geometry = TerminalLoopGeometry{
+                .loop_start_frame = *terminal_loop_start,
+                .loop_length_frames = period,
+                .source_period_frames = static_cast<std::uint32_t>(
+                    std::min<std::size_t>(period, std::numeric_limits<std::uint32_t>::max())),
+                .copies = 0U,
+                .bridge_frames = 0U,
+                .outcome = TerminalLoopRepairOutcome::not_applicable,
+            };
+        }
+        return finish(frames, 0U, geometry);
+    }
+    // libsndfile normalizes signed PCM16 to [-1, 32767/32768] on float reads.
+    std::vector<double> normalized;
+    normalized.reserve(frames.size());
+    for (const auto sample : frames)
+        normalized.push_back(static_cast<double>(sample) / 32768.0);
+    auto converted = quantize_at_rate(std::move(normalized), source, *output_rate, true, terminal_loop_start);
+    if (!converted)
+        return std::unexpected(converted.error());
+    std::optional<TerminalLoopGeometry> geometry;
+    if (repair_short_loop && terminal_loop_start) {
+        auto repaired = audio_import_detail::repair_terminal_loop(frames, converted->samples, *terminal_loop_start,
+                                                                  source.sample_rate, *output_rate);
+        if (repaired.geometry.outcome == TerminalLoopRepairOutcome::repaired)
+            converted->samples = std::move(repaired.pcm);
+        geometry = repaired.geometry;
+    }
+    return finish(converted->samples, converted->clipped_samples, geometry);
+}
+} // namespace
+
+Result<ImportedAudio> import_mono_pcm16(std::span<const std::int16_t> frames, std::uint32_t source_rate,
+                                        std::uint32_t target_rate, std::optional<std::size_t> terminal_loop_start) {
+    auto imported = import_mono_pcm16_impl(frames, source_rate, target_rate, terminal_loop_start, false);
+    if (!imported)
+        return std::unexpected(imported.error());
+    return std::move(imported->audio);
+}
+
+Result<MonoPcmImportResult> import_mono_pcm16_with_loop(std::span<const std::int16_t> frames, std::uint32_t source_rate,
+                                                        std::uint32_t target_rate,
+                                                        std::optional<std::size_t> terminal_loop_start) {
+    return import_mono_pcm16_impl(frames, source_rate, target_rate, terminal_loop_start, true);
 }
 
 } // namespace axk

@@ -1,6 +1,8 @@
 #include "axklib/conversion/tx16w_to_a_series/source.hpp"
+#include "filter_entry.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <map>
 #include <string>
 #include <utility>
@@ -49,6 +51,16 @@ Result<Inspection> inspect_document(const Document &document, ImportMode mode, c
     std::map<std::string, std::size_t, std::less<>> setups;
     std::map<std::string, const NativeSetup *> setup_by_group;
     std::map<std::string, native::DependencyState> requirements;
+    // The playable closure excludes opaque filter files. Resolve them by companion
+    // set identity within this already-admitted document, not by Timbre name or slot.
+    std::map<std::string, const NativeFile *> banks;
+    if (mode != ImportMode::wave_data_only)
+        for (const auto &file : document.native_files())
+            if (file.identity.kind == 'F') {
+                const auto [it, inserted] = banks.emplace(file.identity.set_key, &file);
+                if (!inserted)
+                    it->second = nullptr;
+            }
     for (const auto &requirement : document.summary().source_requirements)
         requirements.emplace(requirement.name, requirement.state);
     for (const auto &object : document.native_objects()) {
@@ -68,6 +80,19 @@ Result<Inspection> inspect_document(const Document &document, ImportMode mode, c
         } else if (const auto *setup = std::get_if<NativeSetup>(&object.value)) {
             setups.emplace(object.id, result.setups.size());
             result.setups.push_back(*setup);
+            if (const auto found = banks.find(object.file.set_key); found != banks.end()) {
+                auto &state = result.setups.back().filter_entries;
+                state = detail::unresolved_filter_entries;
+                if (found->second) {
+                    auto location = found->second->location;
+                    const auto size = location.length;
+                    location.length = std::min<std::uint64_t>(size, detail::filter_prefix_size);
+                    auto bytes = document.sources()->read(location, cancellation);
+                    if (!bytes)
+                        return std::unexpected(bytes.error());
+                    state = detail::classify_filter_entries(*bytes, size);
+                }
+            }
             result.resolved_setup_waves.emplace_back();
             result.setup_object_ids.push_back({object.id, {}, {}, {}});
         } else if (std::holds_alternative<OpaqueFile>(object.value)) {

@@ -10,9 +10,13 @@ using namespace iff;
 struct Split {
     std::optional<std::uint8_t> first;
     std::optional<std::size_t> ref;
+    bool additional_settings{};
 };
 Result<void> group(Item &item, Bytes body, std::size_t &index) {
     std::vector<Split> splits;
+    std::vector<GroupModulationRow> modulation;
+    bool modulation_understood = true;
+    bool extra_group_settings = false;
     Bytes parm;
     auto ok = chunks(body, [&](std::string_view tag, Bytes field) -> Result<void> {
         if (tag == "Parm") {
@@ -20,12 +24,24 @@ Result<void> group(Item &item, Bytes body, std::size_t &index) {
                 return std::unexpected(invalid("Unsupported group parameter layout"));
             parm = field;
         }
-        if (tag != "Splt")
+        if (tag == "Mod ") {
+            if (field.size() == 6 && modulation.size() < 8) {
+                auto byte = [&](unsigned i) { return std::to_integer<std::uint8_t>(field[i]); };
+                modulation.push_back({byte(0), byte(1), byte(2), byte(3), byte(4), byte(5)});
+                if (byte(0) > 14 || byte(1) > 12)
+                    modulation_understood = false;
+            } else
+                modulation_understood = false;
+        }
+        if (tag != "Splt") {
+            extra_group_settings |= tag != "Parm" && tag != "Mod ";
             return {};
+        }
         if (splits.size() >= 256)
             return std::unexpected(invalid("Too many splits in one group"));
         auto &split = splits.emplace_back();
         return chunks(field, [&](std::string_view key, Bytes data) -> Result<void> {
+            split.additional_settings |= key != "Wave";
             if (key == "Parm") {
                 if (splits.size() == 1)
                     return {}; // The first split always starts at native key zero.
@@ -67,10 +83,25 @@ Result<void> group(Item &item, Bytes body, std::size_t &index) {
         const auto low = std::max<unsigned>(first, byte(0));
         const auto high = std::min<unsigned>({next - 1U, byte(1), voice_keys - 1U});
         if (low <= high)
-            item.regions.push_back({*s.ref, static_cast<std::uint8_t>(low + midi_origin),
-                                    static_cast<std::uint8_t>(high + midi_origin), byte(2), byte(3), byte(6), trigger,
-                                    std::bit_cast<std::int8_t>(byte(4)), std::bit_cast<std::int8_t>(byte(5)), byte(7),
-                                    aeg});
+            item.regions.push_back({*s.ref,
+                                    static_cast<std::uint8_t>(low + midi_origin),
+                                    static_cast<std::uint8_t>(high + midi_origin),
+                                    byte(2),
+                                    byte(3),
+                                    byte(6),
+                                    trigger,
+                                    std::bit_cast<std::int8_t>(byte(4)),
+                                    std::bit_cast<std::int8_t>(byte(5)),
+                                    byte(7),
+                                    aeg,
+                                    std::bit_cast<std::int8_t>(byte(8)),
+                                    byte(9),
+                                    modulation,
+                                    modulation_understood,
+                                    {byte(28), byte(29), byte(30), byte(31), byte(32), byte(33)},
+                                    {byte(10), byte(11), byte(12), byte(13)},
+                                    {byte(14), byte(15), byte(16), byte(17), byte(18), byte(19), byte(20), byte(21)},
+                                    !extra_group_settings && splits.size() == 1 && !s.additional_settings});
     }
     return {};
 }
@@ -82,13 +113,27 @@ Result<void> instrument_layout(Item &item, iff::Bytes body) {
     auto ok = iff::chunks(body, [&](std::string_view tag, iff::Bytes field) -> Result<void> {
         if (item.type == "voice" && tag == "Grop")
             return group(item, field, index);
+        if (item.type == "performance" && tag == "Parm") {
+            if (field.size() != 4 || item.performance_parameters)
+                item.additional_instrument_settings = true;
+            else {
+                auto &p = item.performance_parameters.emplace();
+                std::ranges::transform(field, p.begin(), [](std::byte b) { return std::to_integer<std::uint8_t>(b); });
+            }
+            return {};
+        }
+        if (tag != "VInf" && !(item.type == "performance" && tag == "Entr"))
+            item.additional_instrument_settings = true;
         if (item.type != "performance" || (tag != "Entr" && tag != "PChg"))
             return {};
         iff::Bytes parm;
         std::optional<std::size_t> target;
         auto result = iff::chunks(field, [&](std::string_view inner, iff::Bytes value) -> Result<void> {
-            if (inner == "Parm")
+            if (inner == "Parm") {
+                item.additional_instrument_settings |= !parm.empty();
                 parm = value;
+            } else if (inner != "Voic")
+                item.additional_instrument_settings = true;
             if (inner == "Voic") {
                 if (target || index >= item.references.size())
                     return std::unexpected(iff::invalid("Invalid Voice reference"));
@@ -100,8 +145,19 @@ Result<void> instrument_layout(Item &item, iff::Bytes body) {
             return result;
         if (parm.size() != 12)
             return std::unexpected(iff::invalid("Unknown Performance entry layout"));
-        item.parts.push_back(
-            {*target, std::to_integer<std::uint8_t>(parm[0]), std::bit_cast<std::int8_t>(parm[1]), iff::u16(parm, 2)});
+        const auto byte = [&](unsigned offset) { return std::to_integer<std::uint8_t>(parm[offset]); };
+        if (byte(1) > 127)
+            return std::unexpected(iff::invalid("Unsupported Performance entry volume"));
+        if (byte(2) > byte(3) || byte(3) > 108)
+            return std::unexpected(iff::invalid("Unsupported Performance entry key limits"));
+        item.parts.push_back({*target,
+                              byte(0),
+                              byte(1),
+                              byte(2),
+                              byte(3),
+                              std::bit_cast<std::int8_t>(parm[4]),
+                              std::bit_cast<std::int8_t>(parm[5]),
+                              {byte(6), byte(7), byte(8), byte(9), byte(10), byte(11)}});
         return {};
     });
     if (!ok)

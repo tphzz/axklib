@@ -328,6 +328,7 @@ add_library(
   adapters/audio_import.cpp
   adapters/audio_resample_soxr.cpp
   adapters/pcm16_quantizer.cpp
+  adapters/terminal_loop_resample.cpp
   adapters/wav_sampler_metadata.cpp
   src/alteration.cpp
   src/formats/a_series/authoring/prepare.cpp
@@ -862,7 +863,7 @@ if(BUILD_TESTING)
   axk_enable_sanitizers(axk_core_tests)
   axk_enable_coverage(axk_core_tests)
   gtest_discover_tests(axk_core_tests DISCOVERY_TIMEOUT 30)
-  add_executable(axk_conversion_tests tests/tx16w_test.cpp tests/tx16w_wave_writer_test.cpp tests/conversion/plan_test.cpp tests/conversion/tx16w_document_test.cpp tests/conversion/file_plan_test.cpp tests/conversion/tx16w_wave_mapping_test.cpp)
+  add_executable(axk_conversion_tests tests/tx16w_test.cpp tests/tx16w_wave_writer_test.cpp tests/conversion/plan_test.cpp tests/conversion/tx16w_document_test.cpp tests/conversion/file_plan_test.cpp tests/conversion/tx16w_wave_mapping_test.cpp tests/conversion/tx16w_timbre_mapping_test.cpp tests/conversion/tx16w_piano_touch_test.cpp tests/conversion/tx16w_stereo_octave_test.cpp)
   target_include_directories(axk_conversion_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/internal")
   target_link_libraries(axk_conversion_tests PRIVATE axklib::profile_tx16w_to_a_series axklib::conversion_files axklib::audio GTest::gtest_main)
   if(TARGET axklib::axklib)
@@ -886,7 +887,8 @@ if(BUILD_TESTING)
   gtest_discover_tests(axk_core_reader_tests DISCOVERY_TIMEOUT 30)
   add_executable(axk_native_tests tests/native/source_test.cpp tests/native/registry_test.cpp tests/native/disk_inspection_test.cpp
                                  tests/native/a_series_document_test.cpp
-                                  tests/native/tx16w_document_test.cpp tests/typhoon_wave_test.cpp tests/native/typhoon_document_test.cpp)
+                                 tests/native/tx16w_document_test.cpp tests/native/tx16w_performance_test.cpp
+                                 tests/typhoon_wave_test.cpp tests/native/typhoon_document_test.cpp)
   target_compile_features(axk_native_tests PRIVATE cxx_std_23)
   target_link_libraries(axk_native_tests PRIVATE axklib::native axklib::disk_inspection axklib::format_tx16w axklib::format_a_series GTest::gtest_main)
   axk_set_project_warnings(axk_native_tests)

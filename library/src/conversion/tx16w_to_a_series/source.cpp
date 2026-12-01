@@ -1,4 +1,5 @@
 #include "axklib/conversion/tx16w_to_a_series/source.hpp"
+#include "filter_entry.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -42,6 +43,7 @@ struct NativeFileGroup {
     const SourceFile *setup{};
     const SourceFile *voices{};
     const SourceFile *performances{};
+    FilterEntries filter_entries{};
 };
 
 } // namespace
@@ -91,10 +93,13 @@ Result<Inspection> inspect_files(std::span<const SourceFile> files, const Cancel
                 !assigned) {
                 return std::unexpected{assigned.error()};
             }
-        } else if (identity->kind == 'F')
+        } else if (identity->kind == 'F') {
+            group.filter_entries = group.filter_entries.front() == FilterEntry::not_supplied
+                                       ? detail::classify_filter_entries(file.bytes, file.bytes.size())
+                                       : detail::unresolved_filter_entries;
             result.unsupported_files.push_back(file.name);
-        else if (identity->kind == 'P' || identity->kind == 'O' || identity->kind == 'C' || identity->kind == 'R' ||
-                 identity->kind == 'X')
+        } else if (identity->kind == 'P' || identity->kind == 'O' || identity->kind == 'C' || identity->kind == 'R' ||
+                   identity->kind == 'X')
             result.unsupported_files.push_back(file.name);
     }
     if (!result.unsupported_files.empty())
@@ -113,6 +118,7 @@ Result<Inspection> inspect_files(std::span<const SourceFile> files, const Cancel
         auto setup = decode_native_setup(group.setup->bytes, group.voices->bytes, performance_bytes, group.name);
         if (!setup)
             return std::unexpected{setup.error()};
+        setup->filter_entries = group.filter_entries;
         result.setups.push_back(std::move(*setup));
     }
     if (result.setups.empty() && result.waves.empty()) {

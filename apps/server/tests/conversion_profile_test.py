@@ -33,6 +33,9 @@ def source_disk(*, with_performance=True):
     for i in range(1, 32):
         voices[0x11 + 4 * i : 0x13 + 4 * i] = b"\xff\xff"
     voices[0x1251] = 76
+    struct.pack_into(">h", voices, 0x1250 + 10, -100)
+    voices[0x1250 + 12 : 0x1250 + 18] = bytes((99, 99, 32, 99, 99, 40))
+    voices[0x1250 + 26] = 72
     voices[0x127E:0x1284] = b"Timbre"
     performances[0x88:0x93] = b"Performance"
     wave = native_bytes(32)
@@ -244,11 +247,30 @@ def forward(server, cli, fixture, root, mode):
             )
             details = {d["label"]: d["value"] for d in sample["details"]}
             assert (details["Root key"], details["Key range"]) == ("58", "28..73")
+            assert (
+                details["Sample Level"],
+                details["Coarse Tune"],
+                details["Fine Tune"],
+                details["AEG Attack Rate (mode 0)"],
+                details["AEG Release Rate"],
+            ) == ("61", "-1", "-15", "40", "52")
         assert (
             "001: Performa [PROGRAM (PROG)]" in tree
             and "B Voice [SAMPLE BANK (SBAC)] - Rch Assign: A01" in tree
             and "Timbre [SAMPLE (SBNK)]" in tree
         ), tree
+        catalog = root / "object-readback"
+        run([cli, "objects", output, "--object-type", "SBNK", "-o", catalog])
+        (row,) = [
+            r
+            for r in json.loads((catalog / "objects.json").read_bytes())
+            if r["object_name"] == "Timbre"
+        ]
+        with output.open("rb") as f:
+            f.seek(row["payload_offset"])
+            data = f.read(row["payload_size"])
+        assert (data[0x116], data[0x120], data[0xD5], data[0xDC]) == (61, 0, 255, 241)
+        assert (data[0x13C], data[0x13E]) == (40, 52)
     run([cli, "extract", "wav", "file", output, "-o", root / "audio"])
     (tone,) = (root / "audio").rglob("TONE*.wav")
     with wave.open(str(tone)) as wav:
@@ -259,7 +281,11 @@ def forward(server, cli, fixture, root, mode):
             wav.getnframes(),
         ) == (1, 2, 48000, 65)
         pcm = wav.readframes(61)
-        assert digest(pcm) == "503c2912a9ceec441148194e9ad0e1a119d6c8ebed02968d0929a76a9d252d6e"
+        # The final loop frames are resampled against the loop continuation, not zeros.
+        assert (
+            digest(pcm)
+            == "76565c603128f8653903abc6e0c52e9be82e5343b8c74e6a78d2d0203629d85a"
+        )
         # The four physical frames beyond the logical end continue the loop at frame 56.
         assert wav.readframes(4) == pcm[56 * 2 : 60 * 2]
     raw = tone.read_bytes()
@@ -395,12 +421,12 @@ if __name__ == "__main__":
             "WAVE_DATA_ONLY": (
                 "2074e186c4e10228b13fd8935ba2743ecda788ab70bb8c35e115d3e0918c50e9",
                 "85812015eac18b930822a76cc09824f8b96c0280a522a2cb6159275ed4df4c5c",
-                "58f40bfff854e4ea2c9d8127d3fdc11527edd53382fb075dd8183b4223042a6c",
+                "74b4e783fcc7deb05336a609f8008e77881772eca88a1e31cb110b415b0995b4",
             ),
             "HIERARCHY": (
-                "6d825c66f0e7e7210b96c65601b1b02a115858b992260424ff9251170a260b6d",
-                "3139621cac285f79c03e72d74c74de40c53698e576af230f30d397ec4c9f359f",
-                "6618d3726d4db1b0762f6ad3c46506f8fef7a92f98741c6ef145120ca9359258",
+                "a9b7d247bdd2796cad6adf1ed277b912e1052dfffd15e78db3e14235bb905e50",
+                "7d608d3acc6d3d84c1629e2d050bc70347dbf5dc74b894acb0b14dd4ed7363f5",
+                "1eac4c81e9d0b1317a232e93da2547090869fbc7623a26e660865b5e939ca6bb",
             ),
         }.items():
             observed = forward(
