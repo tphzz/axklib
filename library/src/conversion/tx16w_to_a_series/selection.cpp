@@ -43,7 +43,8 @@ Result<SourceSelection> select_source(const Document &doc, ImportMode mode, cons
             [&](const auto &v) -> unsigned {
                 if constexpr (requires { v.slot; })
                     return static_cast<unsigned>(v.slot) + 1U;
-                return static_cast<unsigned>(obj.file.native_slot) + 1U;
+                else
+                    return static_cast<unsigned>(obj.file.native_slot) + 1U;
             },
             obj.value);
         selection.catalog.push_back({summary.id, summary.name, summary.type,
