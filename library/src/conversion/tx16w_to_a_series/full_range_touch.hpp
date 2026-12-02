@@ -64,7 +64,7 @@ inline void set_full_range_band(SampleSpec &sample, FullRangeTouchBand band) {
     p.velocity_high = band.high;
     p.level = band.level;
     p.velocity_sensitivity = band.sensitivity;
-    p.velocity_low_limit = 0;
+    p.velocity_low_limit = std::uint8_t{0};
     p.velocity_offset = band.offset;
 }
 

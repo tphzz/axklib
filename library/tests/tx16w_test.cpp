@@ -414,7 +414,9 @@ TEST(Tx16wASeries, Version0200UsesPackedSplitKeysAndPerRegionOriginalPitch) {
     auto &setup = inspection.setups.emplace_back();
     setup.waves = {{0U, "TONE"}};
     setup.timbres = {{0U, "Shared", 0U, 0x40U}};
-    setup.voices = {{0U, "Splits", {{0U, 0x10U, 0x4dU, 0U, 0x13aaU}, {0U, 0x50U, 0x8eU, 0U, 0x17aaU}}}};
+    setup.voices = {{0U,
+                     "Splits",
+                     {{0U, 0x10U, 0x4dU, 0U, std::uint16_t{0x13aaU}}, {0U, 0x50U, 0x8eU, 0U, std::uint16_t{0x17aaU}}}}};
     const auto plan = axk::tx16w::a_series::plan_import(inspection);
     ASSERT_TRUE(plan);
     ASSERT_EQ(plan->samples.size(), 2U);
@@ -426,7 +428,7 @@ TEST(Tx16wASeries, Version0200UsesPackedSplitKeysAndPerRegionOriginalPitch) {
     EXPECT_EQ(plan->samples[1].parameters.root_key, 72U);
     ASSERT_EQ(plan->wave_data.size(), 1U);
     EXPECT_EQ(plan->wave_data[0].root_key, 60U);
-    setup.voices.front().regions[1].original_pitch = 0x17abU;
+    setup.voices.front().regions[1].original_pitch = std::uint16_t{0x17abU};
     const auto fractional = axk::tx16w::a_series::plan_import(inspection);
     ASSERT_TRUE(fractional);
     EXPECT_EQ(fractional->samples.size(), 1U);

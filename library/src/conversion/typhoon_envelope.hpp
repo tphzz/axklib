@@ -27,15 +27,15 @@ inline std::optional<std::uint8_t> rising_attack(const typhoon::Region &region, 
         !unmodulated_amplitude(region))
         return std::nullopt;
     if (aeg.attack_rate == 32)
-        return 32;
+        return std::uint8_t{32};
     if (aeg.attack_rate == 58)
-        return 56;
+        return std::uint8_t{56};
     return std::nullopt;
 }
 
 inline std::optional<std::uint8_t> release_rate(const typhoon::Region &region, bool looped) {
     if (measured_falling_envelope(region, looped))
-        return 42;
+        return std::uint8_t{42};
     if (region.trigger != typhoon::TriggerMode::normal)
         return std::nullopt;
     const auto &aeg = region.aeg;
@@ -60,7 +60,7 @@ inline std::optional<std::uint8_t> release_rate(const typhoon::Region &region, b
 
 inline std::optional<std::uint8_t> held_decay(const typhoon::Region &region, bool looped) {
     if (measured_falling_envelope(region, looped))
-        return 39;
+        return std::uint8_t{39};
     const auto &aeg = region.aeg;
     if (!looped || region.trigger != typhoon::TriggerMode::normal || aeg.level1_attenuation != 0 ||
         aeg.level2_attenuation != 63 || aeg.attack_rate != 127 || aeg.decay1_rate != 13 || aeg.release_rate != 45)
@@ -136,12 +136,12 @@ inline bool apply_wheel_vibrato(const typhoon::Region &r, SampleParameters &p) {
     auto &slot = p.controls[4]; // Free in a newly authored Sample; leave the four standard assignments intact.
     if (!measured_wheel_routing(r) || slot.device || slot.function || slot.type || slot.range)
         return false;
-    p.lfo.wave = 1;
-    p.lfo.speed = 74;
-    p.lfo.delay_time = 0;
+    p.lfo.wave = std::uint8_t{1};
+    p.lfo.speed = std::uint8_t{74};
+    p.lfo.delay_time = std::uint8_t{0};
     p.lfo.key_on_sync = true;
-    p.lfo.pitch_mod_depth = 0;
-    slot = {1, 1, 0, 11};
+    p.lfo.pitch_mod_depth = std::uint8_t{0};
+    slot = {std::uint8_t{1}, std::uint8_t{1}, std::uint8_t{0}, std::int8_t{11}};
     return true;
 }
 

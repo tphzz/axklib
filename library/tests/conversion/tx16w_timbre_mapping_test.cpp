@@ -21,7 +21,10 @@ auto single_timbre(Timbre timbre, bool legacy = true) {
     auto &setup = input.setups.emplace_back();
     setup.waves = {{0, "TONE"}};
     setup.timbres = {timbre};
-    setup.voices = {{0, "VOICE", {{0, 0x48, 0x50, 0, legacy ? std::nullopt : std::optional<std::uint16_t>(0x13aa)}}}};
+    setup.voices = {
+        {0,
+         "VOICE",
+         {{0, 0x48, 0x50, 0, legacy ? std::nullopt : std::optional<std::uint16_t>{std::uint16_t{0x13aa}}}}}};
     return a_series::plan_import(input);
 }
 
@@ -251,7 +254,7 @@ TEST(Tx16wASeries, StringTouchRequiresTheMeasuredCurveGainRegionAndDryOwners) {
     g.fade = 1;
     check({});
     g.fade = 0;
-    g.original_pitch = 0x13aa;
+    g.original_pitch = std::uint16_t{0x13aa};
     check({});
     g.original_pitch.reset();
     s.performances.front().native_controls[4] = 1;
@@ -389,7 +392,7 @@ TEST(Tx16wASeries, ApproximatesInterruptedSlowAttackOnlyOnQualifiedRegionsAndOwn
     check(false);
     g.low_key_number = g.high_key_number = t.root_key_number;
     check(true);
-    g.original_pitch = 0x13aa;
+    g.original_pitch = std::uint16_t{0x13aa};
     check(false);
     g.original_pitch.reset();
     s.performances.front().native_controls[4] = 1;
@@ -645,7 +648,7 @@ TEST(Tx16wASeries, MapsStockTransposeOnlyForQualifiedStaticGroups) {
 
     setup.layout = NativeSetupLayout::version_0200;
     for (auto &v : setup.voices)
-        v.regions[0].original_pitch = 0x13aa;
+        v.regions[0].original_pitch = std::uint16_t{0x13aa};
     p.bank_layout = setup.layout;
     p.voices.fill({16, 1, 0, 3, 99, 0, 0});
     p.voices[0] = {0, 0, 0, 3, 99, 0, 12};

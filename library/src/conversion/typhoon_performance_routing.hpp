@@ -38,8 +38,9 @@ inline void set_dry_entry_routing(const typhoon::Part &part, ProgramAssignmentSp
     if (part.routing[0] == 3)
         return;
     // Native Left/Right routing has the same active-lane gain as centered Mono.
-    assignment.parameters.pan_offset = part.routing[0] == 1 ? -63 : 63;
-    assignment.parameters.output1_level_offset = -20; // Effective Level 107 offsets the A-series hard-pan boost.
+    assignment.parameters.pan_offset = part.routing[0] == 1 ? std::int8_t{-63} : std::int8_t{63};
+    assignment.parameters.output1_level_offset =
+        std::int8_t{-20}; // Effective Level 107 offsets the A-series hard-pan boost.
     if (part.channel == 255)
         assignment.parameters.receive = ProgramReceiveInherit{};
 }

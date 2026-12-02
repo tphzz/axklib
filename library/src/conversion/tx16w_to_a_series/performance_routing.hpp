@@ -91,7 +91,8 @@ bool append_layered_routes(ImportPlan &plan, ProgramSpec &program, const Perform
         ProgramAssignmentSpec row{"SBAC", target};
         row.parameters.receive = ProgramReceiveInherit{};
         row.parameters.pan_offset = pan;
-        row.parameters.output1_level_offset = -20; // Effective dry level 107 compensates the 2.50 dB hard-pan boost.
+        row.parameters.output1_level_offset =
+            std::int8_t{-20}; // Effective dry level 107 compensates the 2.50 dB hard-pan boost.
         row.parameters.fine_tune_offset = measured_leader_detune(leader.detune);
         if (leader.transpose != 0)
             set_input_transpose(row.parameters, leader.transpose);
@@ -152,29 +153,29 @@ inline std::optional<std::int8_t> centered_performance_volume(const Performance 
     // Measured 2.06 codes, not interpolated. The dry feed attenuates after member Level and velocity.
     switch (part.volume) {
     case 75:
-        return -61;
+        return std::int8_t{-61};
     case 80:
-        return -48;
+        return std::int8_t{-48};
     case 84:
     case 85:
-        return -41;
+        return std::int8_t{-41};
     case 88:
-        return -33;
+        return std::int8_t{-33};
     case 90:
     case 91:
-        return -20;
+        return std::int8_t{-20};
     case 92:
-        return -15;
+        return std::int8_t{-15};
     case 93:
     case 94:
-        return -13;
+        return std::int8_t{-13};
     case 95:
     case 96:
-        return -8;
+        return std::int8_t{-8};
     case 97:
-        return -5;
+        return std::int8_t{-5};
     case 98:
-        return 0;
+        return std::int8_t{0};
     default:
         return std::nullopt;
     }
@@ -243,7 +244,7 @@ inline bool append_distinct_voices(ImportPlan &plan, ProgramSpec &program, const
         }
         // The dual-leader gain offset at Volume 92 applies only to disjoint key splits, not overlapping layers.
         if (const auto gain = key_split && source.volume == 92U
-                                  ? std::optional<std::int8_t>{-17}
+                                  ? std::optional<std::int8_t>{std::int8_t{-17}}
                                   : centered_performance_volume(performance, layout, assignments, source)) {
             mapped_gain = true;
             row.parameters.output1_level_offset = gain;

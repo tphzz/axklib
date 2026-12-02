@@ -54,10 +54,10 @@ inline PitchLfoOwners pitch_lfo_owners(const NativeSetup &setup,
 
 inline void set_performance_vibrato(SampleSpec &sample) {
     auto &lfo = sample.parameters.lfo;
-    lfo.wave = 1U;
-    lfo.speed = 72U;
-    lfo.pitch_mod_depth = 4U;
-    lfo.delay_time = 0U;
+    lfo.wave = std::uint8_t{1};
+    lfo.speed = std::uint8_t{72};
+    lfo.pitch_mod_depth = std::uint8_t{4};
+    lfo.delay_time = std::uint8_t{0};
     lfo.key_on_sync = false;
 }
 

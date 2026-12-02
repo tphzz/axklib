@@ -32,17 +32,17 @@ inline void map_stock_envelope(const Timbre &timbre, std::string_view id, Sample
         timbre.filter_slot == 0 && timbre.native_lfo == std::array<std::uint8_t, 3>{} &&
         timbre.velocity_curve_switch == 1 && (string_curve_match || single_key_curve) && root >= 40 && root <= 60 &&
         low <= root && root <= high && low >= root - 4 && high <= root + 4) {
-        dst.attack_mode = 0;
-        dst.attack_rate = 37;
-        dst.release_rate = 48;
+        dst.attack_mode = std::uint8_t{0};
+        dst.attack_rate = std::uint8_t{37};
+        dst.release_rate = std::uint8_t{48};
         add_notice("timbre_attack_release", "AEG Attack and Release Rates",
                    "The rising attack and its interrupted release are approximated at the Wave root; "
                    "their timing changes across the source key range are not transferred");
         return;
     }
     if (source.level1 == 99 && source.level2 == 99 && (source.attack_rate == 32 || source.attack_rate == 48)) {
-        dst.attack_mode = 0;
-        dst.attack_rate = source.attack_rate == 32 ? 40 : 56;
+        dst.attack_mode = std::uint8_t{0};
+        dst.attack_rate = source.attack_rate == 32 ? std::uint8_t{40} : std::uint8_t{56};
         add_notice("timbre_attack", "AEG Attack Rate",
                    "Timbre attack to full sustain is approximated at the Wave root; envelope key scaling is not "
                    "transferred");
@@ -53,10 +53,10 @@ inline void map_stock_envelope(const Timbre &timbre, std::string_view id, Sample
     if (source.attack_rate == 99 && (first_fade || second_fade)) {
         const auto rate = first_fade ? source.decay1_rate : source.decay2_rate;
         if (rate == 32 || rate == 40) {
-            dst.attack_mode = 0;
-            dst.attack_rate = 127;
-            dst.decay_rate = rate == 32 ? 42 : 54;
-            dst.sustain_level = 0;
+            dst.attack_mode = std::uint8_t{0};
+            dst.attack_rate = std::uint8_t{127};
+            dst.decay_rate = rate == 32 ? std::uint8_t{42} : std::uint8_t{54};
+            dst.sustain_level = std::uint8_t{0};
             add_notice("timbre_decay", "AEG Decay Rate",
                        "The Timbre's isolated decay to silence is approximated at the Wave root; "
                        "envelope key scaling is not transferred");
@@ -67,9 +67,9 @@ inline void map_stock_envelope(const Timbre &timbre, std::string_view id, Sample
              std::array<std::pair<int, int>, 4>{{{75, 32}, {80, 48}, {90, 80}, {95, 112}}}) {
             if (source.level1 != native)
                 continue;
-            dst.attack_mode = 0;
-            dst.attack_rate = 127;
-            dst.decay_rate = 127;
+            dst.attack_mode = std::uint8_t{0};
+            dst.attack_rate = std::uint8_t{127};
+            dst.decay_rate = std::uint8_t{127};
             dst.sustain_level = static_cast<std::uint8_t>(target);
             add_notice("timbre_sustain", "AEG Sustain Level",
                        "The fast-decay Timbre plateau is approximated; the initial transient can differ");

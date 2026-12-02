@@ -173,7 +173,13 @@ def check(cli, root, endpoint, change="", *, media="sfs", strict=False):
         low, high = s[0x11B], s[0x11A]
         velocity_counts.update(range(low, high + 1))
         tuples.append(
-            (low, high, s[0x116], s[0x120], int.from_bytes(s[0x119:0x11A], signed=True))
+            (
+                low,
+                high,
+                s[0x116],
+                s[0x120],
+                int.from_bytes(s[0x119:0x11A], "big", signed=True),
+            )
         )
     assert len(geometry) == 1 and velocity_counts == dict.fromkeys(range(1, 128), 1)
     assert min(tuples) == (

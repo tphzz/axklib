@@ -199,7 +199,7 @@ TEST(Tx16wDocument, WaveDisplayNamesExcludePathsWithoutChangingSourceLocationsOr
         const auto *header = std::get_if<axk::tx16w::WaveHeader>(&object.value);
         ASSERT_NE(header, nullptr);
         EXPECT_EQ(header->name, "Tone.W01");
-        EXPECT_EQ(header->native_slot, std::optional<std::uint8_t>{0U});
+        EXPECT_EQ(header->native_slot, std::optional<std::uint8_t>{std::uint8_t{0U}});
         EXPECT_EQ((*opened)->catalog().objects.front().name, "Tone.W01");
         EXPECT_EQ((*opened)->catalog().nodes.back().name, "Tone.W01");
         EXPECT_EQ(object.id, "tx16w:3:one:3:fat:4:wave:0");
@@ -454,10 +454,10 @@ TEST(Tx16wDocument, ResolvesAnExtendedUnnamedVoiceOnlyAsAnExactSilentCopy) {
             ASSERT_EQ(regions.size(), multi ? 7U : 1U);
             if (multi) {
                 EXPECT_EQ(regions.back().timbre_slot, 6U);
-                EXPECT_EQ(regions.back().original_pitch, std::optional<std::uint16_t>{6U});
+                EXPECT_EQ(regions.back().original_pitch, std::optional<std::uint16_t>{std::uint16_t{6U}});
             }
             const auto &region = std::get<axk::tx16w::Voice>(blank->value).regions.front();
-            EXPECT_EQ(region.original_pitch, std::optional<std::uint16_t>{0x13aaU});
+            EXPECT_EQ(region.original_pitch, std::optional<std::uint16_t>{std::uint16_t{0x13aaU}});
             EXPECT_EQ(blank->location.offset, second);
             EXPECT_EQ(std::ranges::count_if(
                           doc.catalog().relationships,

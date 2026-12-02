@@ -29,7 +29,7 @@ inline void set_timbre_gain(SampleParameters &parameters, const TimbreGain &gain
         parameters.velocity_low_limit = touch->low_limit;
         parameters.velocity_offset = touch->offset;
     } else
-        parameters.velocity_sensitivity = 0;
+        parameters.velocity_sensitivity = std::int8_t{0};
 }
 
 inline constexpr std::array<std::uint8_t, 6> string_curve{0, 50, 50, 87, 99, 0};

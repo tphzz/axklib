@@ -67,8 +67,11 @@ def create_source(cli, root, workspace, *, with_sample=False, frames=4096):
 
 
 def digest(path):
+    hasher = hashlib.sha256()
     with path.open("rb") as source:
-        return hashlib.file_digest(source, "sha256").hexdigest()
+        for chunk in iter(lambda: source.read(65536), b""):
+            hasher.update(chunk)
+    return hasher.hexdigest()
 
 
 def file_catalog(cli, root):

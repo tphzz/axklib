@@ -340,7 +340,7 @@ bool map_instruments(const typhoon::Document &doc, const Ids &chosen, const Wave
                           "steps, phase and synchronization across notes may differ");
             }
             if (const auto bend = normal_bend_range(r)) {
-                sample.parameters.pitch_bend_type = 0;
+                sample.parameters.pitch_bend_type = std::uint8_t{0};
                 sample.parameters.pitch_bend_range = *bend;
                 report.actions.back().details.push_back({"Normal pitch bend range", std::to_string(*bend)});
                 if (!std::exchange(reported_bend, true))
@@ -358,7 +358,7 @@ bool map_instruments(const typhoon::Document &doc, const Ids &chosen, const Wave
             }
             if (decay) {
                 sample.parameters.aeg.decay_rate = *decay;
-                sample.parameters.aeg.sustain_level = 0;
+                sample.parameters.aeg.sustain_level = std::uint8_t{0};
                 auto &details = report.actions.back().details;
                 details.push_back({"AEG Decay Rate", std::to_string(*decay)});
                 details.push_back({"AEG Sustain Level", std::to_string(*sample.parameters.aeg.sustain_level)});
@@ -370,8 +370,8 @@ bool map_instruments(const typhoon::Document &doc, const Ids &chosen, const Wave
                     Impact::loss, "typhoon.rising-envelope-approximation", item.id,
                     "The listed Sample Attack and Release 52 approximate the Group rise and fade. Short notes released "
                     "during the rise can differ in level and tail length");
-            if (const auto rate =
-                    rise ? std::optional<std::uint8_t>{52} : release_rate(r, source_wave.loop.has_value())) {
+            if (const auto rate = rise ? std::optional<std::uint8_t>{std::uint8_t{52}}
+                                       : release_rate(r, source_wave.loop.has_value())) {
                 sample.parameters.aeg.release_rate = *rate;
                 report.actions.back().details.push_back({"AEG Release Rate", std::to_string(*rate)});
                 has_mapped_aeg = true;
@@ -384,7 +384,7 @@ bool map_instruments(const typhoon::Document &doc, const Ids &chosen, const Wave
             if (rise || (source_wave.loop && r.trigger == typhoon::TriggerMode::normal && r.aeg.attack_rate == 24 &&
                          r.aeg.level1_attenuation == 0 && r.aeg.level2_attenuation == 0)) {
                 const auto rate = rise.value_or(r.aeg.attack_rate);
-                sample.parameters.aeg.attack_mode = 0;
+                sample.parameters.aeg.attack_mode = std::uint8_t{0};
                 sample.parameters.aeg.attack_rate = rate;
                 report.actions.back().details.push_back({"AEG Attack Rate (mode 0)", std::to_string(rate)});
                 has_mapped_aeg = true;
