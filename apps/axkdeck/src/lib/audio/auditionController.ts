@@ -70,9 +70,7 @@ export class AuditionController {
         this.assets = new AuditionAssetStore(transport, (run, event, fields) => this.emit(run, event, fields), options);
         this.voices = new HeldVoices(
             () => this.ensureContext().context,
-            () => {
-                void this.stop();
-            },
+            () => void this.stop(),
             update,
         );
     }
@@ -80,8 +78,12 @@ export class AuditionController {
     playVoices(sessionId: number, objectId: string, token: string, prepare: PrepareVoices): Promise<void> {
         return this.voices.play(sessionId, objectId, token, prepare);
     }
-    releaseVoices(token: string): void {
-        this.voices.stop(token);
+    releaseVoices(token?: string, immediate = false): void {
+        if (immediate) this.voices.stop(token);
+        else if (token) this.voices.release(token);
+    }
+    unlock(): void {
+        this.voices.unlock();
     }
 
     async prefetch(sessionId: number, objectId: string): Promise<void> {
@@ -142,6 +144,7 @@ export class AuditionController {
         this.assets.cancelActiveRequest();
         this.releaseActive('replaced');
         this.releaseSequence('replaced');
+        this.voices.stop();
         const firstObjectId = objectIds[0]!;
         const run: PlaybackRun = {
             id: newPlaybackId(),
@@ -219,6 +222,7 @@ export class AuditionController {
         this.assets.cancelActiveRequest(requestKey);
         this.releaseActive('replaced');
         this.releaseSequence('replaced');
+        this.voices.stop();
         const run: PlaybackRun = {
             id: newPlaybackId(),
             objectId,
@@ -280,6 +284,7 @@ export class AuditionController {
         if (run) this.emit(run, 'playback_stop_requested');
         this.releaseActive('stopped');
         this.releaseSequence('stopped');
+        this.voices.stop();
         this.run = undefined;
         this.update({ objectId: null, status: 'idle', playheadFrame: 0 });
     }

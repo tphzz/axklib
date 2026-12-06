@@ -132,8 +132,10 @@ export class DirectComputerWorkflow {
             return;
         }
         await this.run('volume-floppy-export', async () => {
-            await workflow.open(target);
-            if (workflow.request?.inspection) await workflow.toComputer(true);
+            await workflow.open(target, 'DIRECT_COMPUTER');
+            if (workflow.request?.inspection && workflow.request.inspection.exportableCount > 0) {
+                await workflow.toComputer(true);
+            }
         });
     }
 
@@ -143,7 +145,7 @@ export class DirectComputerWorkflow {
             return;
         }
         await this.run('media-export', async () => {
-            await workflow.open(target);
+            await workflow.open(target, 'DIRECT_COMPUTER');
             if (workflow.request?.inspection?.canExport) await workflow.toComputer(true);
         });
     }

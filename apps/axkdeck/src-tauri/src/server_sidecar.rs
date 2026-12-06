@@ -266,6 +266,27 @@ impl ServerSidecar {
         &self.connection
     }
 
+    #[cfg(test)]
+    pub(crate) fn for_test(base_directory: &Path, base_url: &str) -> (Self, PathBuf) {
+        let runtime = PrivateRuntimeDirectory::create(base_directory).expect("create test runtime");
+        let runtime_path = runtime
+            .connection_path()
+            .parent()
+            .expect("runtime dir")
+            .to_path_buf();
+        let sidecar = Self {
+            child: Mutex::new(None),
+            log_threads: Vec::new(),
+            _runtime_directory: runtime,
+            connection: FrontendConnection {
+                base_url: base_url.to_owned(),
+                bearer_token: "0123456789abcdef0123456789abcdef".to_owned(),
+                mode: "local".to_owned(),
+            },
+        };
+        (sidecar, runtime_path)
+    }
+
     pub fn check_running(&self) -> Result<(), String> {
         let mut child = self
             .child

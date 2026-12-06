@@ -70,12 +70,14 @@ export class MappingController {
     private adapter: MappingHostAdapter | undefined;
     private stop: (() => void) | undefined;
     private readonly note?: MappingHeldNote;
+    private readonly audio?: MappingAudio;
     constructor(
         private readonly workflow: MappingWorkflow,
         readonly role: MappingRole = 'program',
         audio?: MappingAudio,
     ) {
         this.state = empty(role);
+        this.audio = audio;
         if (audio) this.note = new MappingHeldNote(audio, role);
     }
     async connect(adapter: MappingHostAdapter): Promise<void> {
@@ -94,6 +96,7 @@ export class MappingController {
     }
     async open(): Promise<void> {
         if (!this.adapter) return;
+        this.audio?.unlock?.();
         this.opened = true;
         await this.adapter.open();
     }
@@ -135,7 +138,7 @@ export class MappingController {
             : [];
         const contentKey =
             mappingFingerprint(documents) +
-            `:${this.workflow.locked}:${document ? (this.workflow.members?.contains(document) ?? false) : false}`;
+            `:${this.workflow.locked}:${document ? (this.workflow.members?.contains(document) ?? false) : false}:${document ? (this.workflow.members?.historyRevision(document) ?? 0) : 0}`;
         const contentChanged = contentKey !== this.contentKey;
         if (contentChanged) {
             this.model = document ? aSeriesMapping(this.role, document, this.workflow) : null;

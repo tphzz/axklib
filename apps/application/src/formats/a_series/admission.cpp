@@ -7,6 +7,7 @@
 #include <variant>
 
 #include "axklib/formats/a_series/native_document.hpp"
+#include "axklib/media.hpp"
 #include "axklib/sfs.hpp"
 #include "axklib/system_file.hpp"
 #include "axklib/utf8.hpp"
@@ -37,6 +38,15 @@ bool contains_system_file(const MediaContainer &media) {
         }
     }
     return false;
+}
+bool is_empty_a_series_floppy(const MediaContainer &media) {
+    const auto *fat = std::get_if<FatImage>(&media.storage());
+    if (!fat || !fat->yamaha_catalog() || !fat->validation_issues().empty())
+        return false;
+    const auto marker = fat->disk_identity().marker;
+    if (marker == FloppySetMarker::none || marker == FloppySetMarker::invalid)
+        return false;
+    return fat->directories().empty() && fat->files().size() == 1U + fat->yamaha_catalog()->files.size();
 }
 Result<std::vector<NativeDocumentAdmission>> admit_documents(const AdmittedImageSources &sources,
                                                              const CancellationToken &cancellation,
@@ -108,14 +118,20 @@ Result<std::vector<NativeDocumentAdmission>> admit_documents(const AdmittedImage
         if (!projected)
             return std::unexpected(projected.error());
         if ((*projected)->objects.empty()) {
-            if ((*projected)->media->kind() != MediaKind::sfs)
+            const auto kind = (*projected)->media->kind();
+            if (kind == MediaKind::fat12_floppy) {
+                if (!is_empty_a_series_floppy(*(*projected)->media))
+                    continue;
+            } else if (kind == MediaKind::sfs) {
+                auto files = detail::build_image_filesystem(*(*projected)->media, source->reader,
+                                                            (*projected)->filesystem_bindings());
+                if (!files)
+                    return std::unexpected(files.error());
+                if (!files->device_view && !contains_system_file(*(*projected)->media))
+                    continue;
+            } else {
                 continue;
-            auto files = detail::build_image_filesystem(*(*projected)->media, source->reader,
-                                                        (*projected)->filesystem_bindings());
-            if (!files)
-                return std::unexpected(files.error());
-            if (!files->device_view && !contains_system_file(*(*projected)->media))
-                continue;
+            }
         }
         item.media = (*projected)->media;
         item.format = media_kind_name(item.media->kind());
@@ -209,7 +225,7 @@ Result<void> register_format(SessionFormats &formats, const SessionFormatContext
             const auto count = recognition.claims.size();
             for (const auto &object : document.native->native_document->catalog().objects)
                 recognition.claims.insert(recognition.claims.end(), object.locations.begin(), object.locations.end());
-            // A supported empty SFS member still owns its editable volume.
+            // A supported empty SFS member or formatted A-series floppy still owns its editable volume.
             if (recognition.claims.size() == count)
                 for (const auto &member_id : document.member_ids)
                     if (auto claim = sources.locate(member_id, {}, {}); claim)

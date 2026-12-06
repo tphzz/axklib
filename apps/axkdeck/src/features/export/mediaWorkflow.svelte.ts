@@ -12,9 +12,12 @@ import { userFacingMessage } from '../../lib/userFacingMessage';
 import type { PickerController } from '../dialogs/picker';
 import type { JobController } from '../jobs/actions';
 
+export type MediaExportDestinationFlow = 'CHOOSER' | 'DIRECT_COMPUTER';
+
 export interface MediaExportRequest {
     item: DiskTreeItem;
     selection: ImageSessionMediaConversionSelection;
+    destinationFlow: MediaExportDestinationFlow;
     inspection: ImageSessionMediaConversionInspection | null;
     loading: boolean;
     busy: boolean;
@@ -44,7 +47,7 @@ export class MediaExportWorkflow {
         this.request = null;
     }
 
-    async open(item: DiskTreeItem): Promise<void> {
+    async open(item: DiskTreeItem, destinationFlow: MediaExportDestinationFlow = 'CHOOSER'): Promise<void> {
         const sessionId = this.dependencies.sessionId();
         const selection = selectionFor(item);
         if (sessionId === null || !selection) return;
@@ -52,6 +55,7 @@ export class MediaExportWorkflow {
         this.request = {
             item,
             selection,
+            destinationFlow,
             inspection: null,
             loading: true,
             busy: false,

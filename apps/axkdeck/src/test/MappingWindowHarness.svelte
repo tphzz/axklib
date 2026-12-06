@@ -113,6 +113,8 @@
                       return audio.mapping.play(document, role, token, note, velocity);
                   },
                   release: (token) => audio.mapping.release(token),
+                  stop: (token) => audio.mapping.stop(token),
+                  unlock: () => audio.mapping.unlock(),
               }
             : undefined,
     );

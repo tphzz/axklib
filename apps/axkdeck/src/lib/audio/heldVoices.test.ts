@@ -117,4 +117,74 @@ describe('layered held voice output', () => {
         expect(nodes.every((node) => !node.start.mock.calls.length)).toBe(true);
         expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'failed' }));
     });
+    it('lets one-shots finish after a quick click release during preparation and enforces minimum preview for loops', async () => {
+        const { held, context, nodes, voice } = setup();
+        let finishOneShot!: () => void;
+        const oneShotPlay = held.play(1, 'sample', 'oneshot', async () => {
+            await new Promise<void>((resolve) => {
+                finishOneShot = resolve;
+            });
+            return [{ ...voice, loop: false }];
+        });
+        held.release('oneshot');
+        finishOneShot();
+        await oneShotPlay;
+        expect(nodes).toHaveLength(1);
+        expect(nodes[0].start).toHaveBeenCalledWith(1.01, 0.1, 1);
+        expect(nodes[0].stop).not.toHaveBeenCalled();
+
+        let finishLoop!: () => void;
+        const loopPlay = held.play(1, 'sample', 'loop-quick', async () => {
+            await new Promise<void>((resolve) => {
+                finishLoop = resolve;
+            });
+            return [voice];
+        });
+        held.release('loop-quick');
+        finishLoop();
+        await loopPlay;
+        expect(nodes).toHaveLength(2);
+        expect(nodes[1].start).toHaveBeenCalledWith(1.01, 0.1);
+        expect(nodes[1].stop).toHaveBeenCalledWith(expect.closeTo(1.19, 5));
+
+        context.currentTime = 2;
+        await held.play(1, 'sample', 'loop-held', async () => [voice]);
+        context.currentTime = 2.5;
+        held.release('loop-held');
+        expect(nodes[2].stop).toHaveBeenCalledWith(expect.closeTo(2.505, 5));
+    });
+    it('bounds a hanging AudioContext resume and tolerates 1-ULP buffer duration rounding', async () => {
+        vi.useFakeTimers();
+        try {
+            const { held, context, nodes, update, voice } = setup();
+            context.state = 'suspended';
+            context.resume = vi.fn(() => new Promise<void>(() => {}));
+            const play = held.play(1, 'sample', 'suspended', async () => [voice]);
+            await vi.advanceTimersByTimeAsync(350);
+            await play;
+            expect(nodes).toHaveLength(0);
+            expect(update).toHaveBeenLastCalledWith(
+                expect.objectContaining({ status: 'failed', error: expect.stringContaining('Activate audio') }),
+            );
+
+            context.state = 'running';
+            context.resume = vi.fn().mockResolvedValue(undefined);
+            const buffer = { duration: 1, sampleRate: 44100 } as AudioBuffer;
+            await held.play(1, 'sample', 'rounding', async () => [
+                {
+                    ...voice,
+                    buffer,
+                    start: 0.3,
+                    length: 0.7 + 1e-12,
+                    loopStart: 0.3,
+                    loopEnd: 1 + 1e-12,
+                },
+            ]);
+            expect(nodes).toHaveLength(1);
+            expect(nodes[0].loopEnd).toBe(1);
+            held.stop();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });

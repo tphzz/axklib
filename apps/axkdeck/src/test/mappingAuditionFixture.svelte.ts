@@ -79,7 +79,8 @@ export class MappingAuditionFixture {
             get state() {
                 return fixture.state;
             },
-            releaseVoices: (token) => this.controller.releaseVoices(token),
+            releaseVoices: (token, immediate) => this.controller.releaseVoices(token, immediate),
+            unlock: () => this.controller.unlock(),
             playVoices: (session, id, token, prepare) =>
                 this.controller.playVoices(session, id, token, async (context, signal) => {
                     const voices = await prepare(context, signal);

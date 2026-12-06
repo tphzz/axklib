@@ -25,6 +25,8 @@ export interface MappingAudio {
         velocity: number,
     ): Promise<void>;
     release(token: string): void;
+    stop?(token?: string): void;
+    unlock?(): void;
 }
 interface ResolvedVoice {
     document: ObjectEditorDocument;
@@ -36,12 +38,20 @@ export class MappingAudition implements MappingAudio {
     constructor(
         private readonly editors: ObjectEditorWorkflow,
         transport: ImageTransport,
-        private readonly audio: Pick<AuditionWorkflow, 'playVoices' | 'releaseVoices' | 'state'>,
+        private readonly audio: Pick<AuditionWorkflow, 'playVoices' | 'releaseVoices' | 'state'> & {
+            unlock?: () => void;
+        },
     ) {
         this.pcm = new MappingPcmCache(transport);
     }
     release(token: string): void {
         this.audio.releaseVoices(token);
+    }
+    stop(token?: string): void {
+        this.audio.releaseVoices(token, true);
+    }
+    unlock(): void {
+        this.audio.unlock?.();
     }
     invalidate(): void {
         this.pcm.reset();

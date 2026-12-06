@@ -87,4 +87,34 @@ describe('mapping keyboard audition', () => {
         await view.rerender({ start: 0, end: 127 });
         expect(view.getByRole('button', { name: '0' })).toBe(clipped);
     });
+    it('flashes a quick-clicked key briefly without leaking onto blur and preserves the flash across lostpointercapture', async () => {
+        vi.useFakeTimers();
+        try {
+            const view = render(KeyboardAxis, {
+                zones: [zone],
+                formatNote: String,
+                onpress: vi.fn(),
+                onrelease: vi.fn(),
+            });
+            const key = view.getByRole('button', { name: '36' });
+            key.setPointerCapture = vi.fn();
+            await fireEvent.pointerDown(key, { button: 0, pointerId: 1 });
+            expect(key.querySelector('.pressed-fill')).not.toBeNull();
+            await fireEvent.pointerUp(key, { pointerId: 1 });
+            await fireEvent(key, new Event('lostpointercapture'));
+            expect(key.classList.contains('pressed')).toBe(false);
+            expect(key.classList.contains('flashed')).toBe(true);
+            expect(key.querySelector('.pressed-fill')).not.toBeNull();
+            await vi.advanceTimersByTimeAsync(150);
+            expect(key.classList.contains('flashed')).toBe(false);
+            expect(key.querySelector('.pressed-fill')).toBeNull();
+            await fireEvent.pointerDown(key, { button: 0, pointerId: 2 });
+            await fireEvent.pointerUp(key, { pointerId: 2 });
+            expect(key.classList.contains('flashed')).toBe(true);
+            await fireEvent.blur(key);
+            expect(key.classList.contains('flashed')).toBe(false);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });

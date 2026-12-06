@@ -511,8 +511,11 @@ export class AuditionWorkflow {
         this.cancelSampleBankPlayback();
         return this.controller.playVoices(sessionId, objectId, token, prepare);
     }
-    releaseVoices(token: string): void {
-        this.controller.releaseVoices(token);
+    releaseVoices(token?: string, immediate = false): void {
+        this.controller.releaseVoices(token, immediate);
+    }
+    unlock(): void {
+        this.controller.unlock();
     }
     seekPrepared(frame: number): void {
         this.controller.seek(frame);

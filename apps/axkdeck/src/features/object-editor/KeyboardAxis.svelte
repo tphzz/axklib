@@ -41,19 +41,42 @@
         indexed.coverage[note]!.length > 0;
     const span = $derived(end - start + 1);
     const enabled = $derived(interactive || !!onpress || !!onrootmenu);
+    const minFlashMs = 140;
     let focused = $state<number | null>(null);
     let held = $state<number | null>(null);
+    let flashed = $state<number | null>(null);
     let keyboardFocus = $state(false);
     let pointerFocus = false;
+    let pressedAt = 0;
+    let flashTimer: ReturnType<typeof setTimeout> | undefined;
     const tabStop = $derived(Math.max(start, Math.min(end, focused ?? roots[0] ?? start)));
-    function release() {
+    function clearFlash() {
+        clearTimeout(flashTimer);
+        flashTimer = undefined;
+        flashed = null;
+    }
+    function release(immediate = false) {
+        if (immediate) clearFlash();
         if (held === null) return;
+        const note = held;
         held = null;
+        if (!immediate) {
+            const remaining = minFlashMs - (Date.now() - pressedAt);
+            if (remaining > 0) {
+                clearFlash();
+                flashed = note;
+                flashTimer = setTimeout(() => {
+                    flashed = null;
+                    flashTimer = undefined;
+                }, remaining);
+            }
+        }
         onrelease?.();
     }
     function press(note: number) {
         if (!onpress || held === note) return;
-        release();
+        release(true);
+        pressedAt = Date.now();
         held = note;
         onpress(note);
     }
@@ -72,7 +95,7 @@
         keyboardFocus = true;
         if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
             event.preventDefault();
-            release();
+            release(true);
             focused =
                 event.key === 'Home'
                     ? start
@@ -97,10 +120,10 @@
         const zone = coverage.find((candidate) => selectedIds.has(candidate.id)) ?? coverage[0];
         return zone ? mappingFill(indexed.colors.get(zone.id), selectedIds.has(zone.id)) : undefined;
     }
-    onDestroy(release);
+    onDestroy(() => release(true));
 </script>
 
-<svelte:window onblur={release} />
+<svelte:window onblur={() => release(true)} />
 
 {#snippet shape(note: number)}
     {@const geometry = keyFace(note)}
@@ -129,6 +152,12 @@
             height={geometry.height}
             fill={`url(#${patternId})`}
         />{/if}
+    {#if held === note || flashed === note}<rect
+            class="pressed-fill"
+            x={geometry.x}
+            width={geometry.width}
+            height={geometry.height}
+        />{/if}
     {#if roots.includes(note)}<rect
             class="root-marker"
             x={geometry.x + geometry.width * 0.2}
@@ -147,18 +176,21 @@
             aria-label={formatNote(note)}
             aria-hidden={!visible}
             class:pressed={held === note}
+            class:flashed={flashed === note}
             class:keyboard-focus={keyboardFocus && focused === note}
             onfocus={() => {
                 focused = note;
                 keyboardFocus = !pointerFocus;
             }}
             onpointerdown={(event) => visible && pointer(event, note)}
-            onpointerup={release}
-            onpointercancel={release}
-            onlostpointercapture={release}
+            onpointerup={() => release()}
+            onpointercancel={() => release(true)}
+            onlostpointercapture={() => {
+                if (held !== null) release(true);
+            }}
             onblur={() => {
                 keyboardFocus = false;
-                release();
+                release(true);
             }}
             onkeydown={(event) => visible && keydown(event, note)}
             onkeyup={(event) => {
@@ -244,9 +276,16 @@
         stroke: none;
         pointer-events: none;
     }
+    .pressed-fill {
+        fill: var(--color-accent);
+        opacity: 0.65;
+        stroke: none;
+        pointer-events: none;
+    }
     g[role='button'] {
         cursor: pointer;
     }
+    g:focus,
     g:focus-visible {
         outline: none;
     }

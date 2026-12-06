@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <format>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
@@ -384,27 +385,61 @@ Result<FloppyDiskSetPlan> plan_floppy_disk_set(const PreparedMediaImage &image, 
         return disk.layout.segments.size() < maximum_member_segments &&
                clusters <= floppy_data_clusters - disk.used_clusters;
     };
+    const auto find_splittable_carrier = [&](const DiskState &disk) -> Result<std::optional<std::size_t>> {
+        for (std::size_t index = disk.layout.segments.size(); index > 0U; --index) {
+            const auto &segment = disk.layout.segments[index - 1U];
+            if (segment.split)
+                break;
+            const auto &object = image.objects[segment.object_index];
+            if (object.type != ObjectType::smpl)
+                continue;
+            auto header = read_object_header(object, cancellation);
+            if (!header)
+                return std::unexpected{header.error()};
+            if (auto valid = validate_complete_smpl(object, *header); !valid)
+                return std::unexpected{valid.error()};
+            if (header->payload_bytes_0x1c > cluster_bytes)
+                return index - 1U;
+        }
+        return std::nullopt;
+    };
     const auto chain_disk = [&]() -> Result<DiskState *> {
         auto &disk = disks.back();
-        if (disk.layout.segments.empty() || disk.layout.segments.back().split)
+        if (disk.layout.segments.empty())
             return std::unexpected{floppy_error(carrier)};
-        auto &terminal = disk.layout.segments.back();
-        const auto &object = image.objects[terminal.object_index];
-        if (object.type != ObjectType::smpl)
+        auto carrier_index = find_splittable_carrier(disk);
+        if (!carrier_index)
+            return std::unexpected{carrier_index.error()};
+        if (!*carrier_index)
             return std::unexpected{floppy_error(carrier)};
+        const auto carrier_pos = **carrier_index;
+        const auto &terminal_segment = disk.layout.segments[carrier_pos];
+        const auto &object = image.objects[terminal_segment.object_index];
         auto header = read_object_header(object, cancellation);
         if (!header)
             return std::unexpected{header.error()};
         if (auto valid = validate_complete_smpl(object, *header); !valid)
             return std::unexpected{valid.error()};
         constexpr std::uint64_t tail_bytes = cluster_bytes;
-        if (header->payload_bytes_0x1c <= tail_bytes)
-            return std::unexpected{floppy_error(carrier)};
         auto whole_clusters = allocated_clusters(object.size());
         auto left_clusters = allocated_clusters(static_cast<std::uint64_t>(header->header_size) +
                                                 header->payload_bytes_0x1c - tail_bytes);
         if (!whole_clusters || !left_clusters)
             return std::unexpected{!whole_clusters ? whole_clusters.error() : left_clusters.error()};
+        std::vector<std::pair<std::size_t, std::uint64_t>> deferred;
+        std::uint64_t deferred_clusters{};
+        deferred.reserve(disk.layout.segments.size() - carrier_pos - 1U);
+        for (std::size_t i = carrier_pos + 1U; i < disk.layout.segments.size(); ++i) {
+            const auto deferred_index = disk.layout.segments[i].object_index;
+            auto clusters = allocated_clusters(image.objects[deferred_index].size());
+            if (!clusters)
+                return std::unexpected{clusters.error()};
+            deferred_clusters += *clusters;
+            deferred.emplace_back(deferred_index, *clusters);
+        }
+        disk.layout.segments.resize(carrier_pos + 1U);
+        disk.used_clusters -= deferred_clusters;
+        auto &terminal = disk.layout.segments.back();
         terminal = {terminal.object_index,
                     terminal.catalog_slot,
                     0U,
@@ -421,6 +456,14 @@ Result<FloppyDiskSetPlan> plan_floppy_disk_set(const PreparedMediaImage &image, 
         if (auto added = add_wave_segment(**next, {object_index, *header}, left_payload_bytes, tail_bytes, 2U);
             !added) {
             return std::unexpected{added.error()};
+        }
+        for (const auto &[deferred_index, clusters] : deferred) {
+            if (!fits(**next, clusters))
+                return std::unexpected{floppy_error("prepared Yamaha object does not fit on an empty floppy")};
+            if (auto added = add_whole_object(**next, deferred_index, image.objects[deferred_index].size(), clusters);
+                !added) {
+                return std::unexpected{added.error()};
+            }
         }
         return *next;
     };
@@ -456,16 +499,31 @@ Result<FloppyDiskSetPlan> plan_floppy_disk_set(const PreparedMediaImage &image, 
             return std::unexpected{valid.error()};
         const WaveDataPlan wave{object_index, std::move(*header)};
         const auto anchor_sample = object_order->anchor_sample_by_wave[object_index];
-        const bool sample_on_current_member =
-            anchor_sample &&
-            std::ranges::contains(disks.back().layout.segments, *anchor_sample, &FloppyObjectSegment::object_index);
+        const auto anchor_it = anchor_sample ? std::ranges::find(disks.back().layout.segments, *anchor_sample,
+                                                                 &FloppyObjectSegment::object_index)
+                                             : disks.back().layout.segments.end();
+        const bool sample_on_current_member = anchor_it != disks.back().layout.segments.end();
         const auto available_bytes = (floppy_data_clusters - disks.back().used_clusters) * cluster_bytes;
         if (sample_on_current_member && (disks.back().layout.segments.size() >= maximum_member_segments ||
                                          available_bytes <= wave.header.header_size)) {
-            return std::unexpected{floppy_error(
-                "a Sample and its first-use Wave Data cannot be separated without a continuation segment")};
-        }
-        if (*whole_clusters <= empty_member_clusters && !sample_on_current_member) {
+            const auto anchor_pos =
+                static_cast<std::size_t>(std::distance(disks.back().layout.segments.begin(), anchor_it));
+            auto carrier_index = find_splittable_carrier(disks.back());
+            if (!carrier_index)
+                return std::unexpected{carrier_index.error()};
+            if (!*carrier_index || **carrier_index >= anchor_pos) {
+                return std::unexpected{floppy_error(
+                    "a Sample and its first-use Wave Data cannot be separated without a continuation segment")};
+            }
+            auto next = chain_disk();
+            if (!next)
+                return std::unexpected{next.error()};
+            if (fits(**next, *whole_clusters)) {
+                if (auto added = add_whole_object(**next, object_index, object.size(), *whole_clusters); !added)
+                    return std::unexpected{added.error()};
+                continue;
+            }
+        } else if (*whole_clusters <= empty_member_clusters && !sample_on_current_member) {
             auto next = chain_disk();
             if (!next)
                 return std::unexpected{next.error()};

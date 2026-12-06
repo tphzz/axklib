@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, TryLockError};
 use url::{Host, Url};
 
@@ -305,13 +305,44 @@ impl ServerConnectionManager {
     }
 
     pub fn use_local(&mut self) -> Result<RemoteServerSettingsView, String> {
-        let sidecar = ServerSidecar::launch_if_available(
+        self.use_local_with(ServerSidecar::launch_if_available, delete_remote_settings)
+    }
+
+    fn use_local_with<F, D>(
+        &mut self,
+        launch: F,
+        delete_remote: D,
+    ) -> Result<RemoteServerSettingsView, String>
+    where
+        F: FnOnce(&Path, &Path, &Path) -> Result<Option<ServerSidecar>, String>,
+        D: FnOnce() -> Result<(), String>,
+    {
+        // Stop and drop any running local sidecar before spawning its replacement so
+        // the old axklib-server releases its exclusive StateNamespaceLease locks first.
+        let restarting_local = self.sidecar.take().is_some();
+        if restarting_local {
+            self.connection = None;
+        }
+        let sidecar = match launch(
             &self.log_directory,
             &self.state_directory,
             &self.workspace_store,
-        )?;
+        ) {
+            Ok(sidecar) => sidecar,
+            Err(error) => {
+                if restarting_local {
+                    self.secure_storage_error = Some(error.clone());
+                }
+                return Err(error);
+            }
+        };
         let connection = sidecar.as_ref().map(|server| server.connection().clone());
-        delete_remote_settings()?;
+        if let Err(error) = delete_remote() {
+            if restarting_local {
+                self.secure_storage_error = Some(error.clone());
+            }
+            return Err(error);
+        }
         self.connection = connection;
         self.sidecar = sidecar;
         self.secure_storage_error = None;
@@ -515,5 +546,113 @@ mod tests {
             Some("sidecar unavailable")
         );
         waiter.join().expect("join waiter");
+    }
+
+    #[test]
+    fn use_local_drops_existing_sidecar_before_launching_replacement() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!(
+            "axkdeck-restart-test-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&base).expect("create test dir");
+
+        let (old_sidecar, old_runtime) =
+            crate::server_sidecar::ServerSidecar::for_test(&base, "http://127.0.0.1:7301/api/v1");
+        let old_connection = old_sidecar.connection().clone();
+        assert!(old_runtime.exists());
+
+        let mut manager = ServerConnectionManager {
+            sidecar: Some(old_sidecar),
+            connection: Some(old_connection),
+            secure_storage_error: None,
+            log_directory: base.join("logs"),
+            state_directory: base.clone(),
+            workspace_store: base.join("workspaces.json"),
+        };
+
+        let result = manager.use_local_with(
+            |_, state_dir, _| {
+                assert!(
+                    !old_runtime.exists(),
+                    "old sidecar must be stopped and dropped before launching replacement"
+                );
+                let (new_sidecar, _) = crate::server_sidecar::ServerSidecar::for_test(
+                    state_dir,
+                    "http://127.0.0.1:7302/api/v1",
+                );
+                Ok(Some(new_sidecar))
+            },
+            || Ok(()),
+        );
+        assert!(result.is_ok());
+        assert_eq!(
+            manager
+                .connection
+                .as_ref()
+                .expect("new connection")
+                .base_url,
+            "http://127.0.0.1:7302/api/v1"
+        );
+        drop(manager);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn use_local_failure_preserves_remote_connection_but_clears_restarted_local() {
+        let mut remote_manager = ServerConnectionManager {
+            sidecar: None,
+            connection: Some(crate::server_sidecar::FrontendConnection {
+                base_url: "https://sampler.example.test/api/v1".to_owned(),
+                bearer_token: "0123456789abcdef0123456789abcdef".to_owned(),
+                mode: "remote".to_owned(),
+            }),
+            secure_storage_error: None,
+            log_directory: PathBuf::from("logs"),
+            state_directory: PathBuf::from("state"),
+            workspace_store: PathBuf::from("workspaces.json"),
+        };
+        assert!(
+            remote_manager
+                .use_local_with(|_, _, _| Err("launch failed".to_owned()), || Ok(()))
+                .is_err()
+        );
+        assert_eq!(remote_manager.settings().mode, "remote");
+        assert!(remote_manager.settings().secure_storage_error.is_none());
+
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock")
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!(
+            "axkdeck-restart-fail-test-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&base).expect("create test dir");
+        let (old_sidecar, _) =
+            crate::server_sidecar::ServerSidecar::for_test(&base, "http://127.0.0.1:7303/api/v1");
+        let old_connection = old_sidecar.connection().clone();
+        let mut local_manager = ServerConnectionManager {
+            sidecar: Some(old_sidecar),
+            connection: Some(old_connection),
+            secure_storage_error: None,
+            log_directory: base.join("logs"),
+            state_directory: base.clone(),
+            workspace_store: base.join("workspaces.json"),
+        };
+        assert!(
+            local_manager
+                .use_local_with(|_, _, _| Err("relaunch failed".to_owned()), || Ok(()))
+                .is_err()
+        );
+        assert!(local_manager.connection().unwrap().is_none());
+        assert_eq!(
+            local_manager.settings().secure_storage_error.as_deref(),
+            Some("relaunch failed")
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

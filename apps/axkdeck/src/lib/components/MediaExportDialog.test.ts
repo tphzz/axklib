@@ -19,6 +19,7 @@ describe('MediaExportDialog', () => {
                 request: {
                     item,
                     selection: { format: 'ISO9660', partitionIndex: 0 },
+                    destinationFlow: 'CHOOSER',
                     inspection: {
                         imageId: 'image-one',
                         revision: 4,
@@ -64,6 +65,7 @@ describe('MediaExportDialog', () => {
                 request: {
                     item: { ...item, kind: 'volume', volumeDirectoryId: 17 },
                     selection: { format: 'FAT12_FLOPPY', partitionIndex: 0, volumeDirectoryId: 17 },
+                    destinationFlow: 'CHOOSER',
                     inspection: {
                         imageId: 'image-one',
                         revision: 4,
@@ -115,6 +117,7 @@ describe('MediaExportDialog', () => {
                 request: {
                     item: { ...item, kind: 'volume', volumeDirectoryId: 17 },
                     selection: { format: 'FAT12_FLOPPY', partitionIndex: 0, volumeDirectoryId: 17 },
+                    destinationFlow: 'CHOOSER',
                     inspection: {
                         imageId: 'image-one',
                         revision: 4,
@@ -176,6 +179,7 @@ describe('MediaExportDialog', () => {
                 request: {
                     item,
                     selection: { format: 'ISO9660', partitionIndex: 0 },
+                    destinationFlow: 'CHOOSER',
                     inspection: {
                         imageId: 'image-one',
                         revision: 4,
@@ -226,5 +230,57 @@ describe('MediaExportDialog', () => {
         expect(screen.queryByRole('alert')).toBeNull();
         expect((screen.getByRole('button', { name: /Storage location/ }) as HTMLButtonElement).disabled).toBe(false);
         expect((screen.getByRole('button', { name: /This computer/ }) as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    it('hides the Storage location / This computer chooser in direct local mode when blocked', () => {
+        render(MediaExportDialog, {
+            props: {
+                request: {
+                    item: { ...item, kind: 'volume', volumeDirectoryId: 17 },
+                    selection: { format: 'FAT12_FLOPPY', partitionIndex: 0, volumeDirectoryId: 17 },
+                    destinationFlow: 'DIRECT_COMPUTER',
+                    inspection: {
+                        imageId: 'image-one',
+                        revision: 4,
+                        format: 'FAT12_FLOPPY',
+                        scope: 'VOLUME',
+                        artifactKind: 'IMAGE',
+                        outputExtension: '.ima',
+                        floppyImageCount: 1,
+                        partitionIndex: 0,
+                        partitionName: 'DRUMS',
+                        canExport: false,
+                        objectCount: 12,
+                        payloadBytes: 2_000_000,
+                        projectedOutputBytes: 1_474_560,
+                        capacityBytes: 1_457_664,
+                        volumes: [{ volumeDirectoryId: 17, name: 'KIT', objectCount: 12, payloadBytes: 2_000_000 }],
+                        issues: [
+                            {
+                                code: 'floppy_capacity_exceeded',
+                                message: 'The volume does not fit on one floppy disk.',
+                                blocking: true,
+                                measurement: { required: 2_000_000, available: 1_457_664, unit: 'BYTES' },
+                            },
+                        ],
+                        defaultFilename: 'disk_p00_KIT.ima',
+                    },
+                    loading: false,
+                    busy: false,
+                    jobId: null,
+                    progressLabel: '',
+                    error: '',
+                },
+                desktop: true,
+                onworkspace: vi.fn(),
+                onlocal: vi.fn(),
+                oncancel: vi.fn(),
+            },
+        });
+
+        expect(screen.getByRole('alert').textContent).toContain('does not fit');
+        expect(screen.queryByRole('button', { name: /Storage location/ })).toBeNull();
+        expect(screen.queryByRole('button', { name: /This computer/ })).toBeNull();
+        expect(screen.getAllByRole('button', { name: 'Close' })).toHaveLength(2);
     });
 });

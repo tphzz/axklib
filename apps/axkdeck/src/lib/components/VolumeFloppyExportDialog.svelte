@@ -1,5 +1,6 @@
 <script lang="ts">
     import type { ImageSessionVolumeFloppyExportInspection } from '../transport';
+    import type { VolumeFloppyExportDestinationFlow } from '../../features/export/volumeFloppyWorkflow.svelte';
     import { modal } from '../modal';
     import ExportDestinationChooser from './ExportDestinationChooser.svelte';
     import Icon from './Icon.svelte';
@@ -8,6 +9,7 @@
         scopeName: string;
         inspection: ImageSessionVolumeFloppyExportInspection | null;
         desktop: boolean;
+        destinationFlow?: VolumeFloppyExportDestinationFlow;
         loading: boolean;
         error: string;
         onworkspace: () => void;
@@ -15,7 +17,18 @@
         oncancel: () => void;
     }
 
-    let { scopeName, inspection, desktop, loading, error, onworkspace, onlocal, oncancel }: Props = $props();
+    let {
+        scopeName,
+        inspection,
+        desktop,
+        destinationFlow = 'CHOOSER',
+        loading,
+        error,
+        onworkspace,
+        onlocal,
+        oncancel,
+    }: Props = $props();
+    const native = $derived(destinationFlow === 'DIRECT_COMPUTER');
     const unavailable = $derived(loading || !inspection || inspection.exportableCount === 0);
 
     function outcome(volume: NonNullable<typeof inspection>['volumes'][number]): string {
@@ -72,7 +85,7 @@
                         {/each}
                     </div>
                 {/if}
-                {#if !unavailable}
+                {#if !unavailable && !native}
                     <ExportDestinationChooser {desktop} {onworkspace} {onlocal} />
                 {/if}
                 {#if loading}<p class="dialog-progress" role="status">Inspecting volumes…</p>{/if}
@@ -84,7 +97,10 @@
         </div>
 
         <footer class="dialog-footer">
-            <button class="secondary-button" type="button" onclick={oncancel}>Cancel</button>
+            <button class="secondary-button" type="button" onclick={oncancel}>{native ? 'Close' : 'Cancel'}</button>
+            {#if native && !unavailable && error}
+                <button class="primary-button" type="button" onclick={onlocal}>Retry</button>
+            {/if}
         </footer>
     </div>
 </div>

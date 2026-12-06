@@ -169,6 +169,27 @@
         return directChoiceVisible('volume-package-export', Boolean(request.error));
     }
 
+    function volumeFloppyDialogVisible(): boolean {
+        const request = volumeFloppies.request;
+        if (!request || request.busy || pickerRequest?.parentDialog === 'volume-floppy-export') return false;
+        if (request.destinationFlow === 'DIRECT_COMPUTER') {
+            return !request.loading && (Boolean(request.error) || request.inspection?.exportableCount === 0);
+        }
+        return directChoiceVisible('volume-floppy-export', Boolean(request.error));
+    }
+
+    function mediaExportDialogVisible(): boolean {
+        const request = mediaExports.request;
+        if (!request || request.busy || pickerRequest?.parentDialog === 'media-export') return false;
+        if (request.destinationFlow === 'DIRECT_COMPUTER') {
+            return (
+                !request.loading &&
+                (Boolean(request.error) || Boolean(request.inspection && !request.inspection.canExport))
+            );
+        }
+        return directChoiceVisible('media-export', Boolean(request.error));
+    }
+
     const exportProgressVisibility = new DelayedExportProgressVisibility();
 
     function busyExportOperation(): ExportProgressOperation | null {
@@ -394,11 +415,12 @@
         oncancel={() => volumePackages.cancel()}
     />
 {/if}
-{#if volumeFloppies.request && !volumeFloppies.request.busy && pickerRequest?.parentDialog !== 'volume-floppy-export' && directChoiceVisible('volume-floppy-export', Boolean(volumeFloppies.request.error))}
+{#if volumeFloppies.request && volumeFloppyDialogVisible()}
     <VolumeFloppyExportDialog
         scopeName={volumeFloppies.request.scope.name}
         inspection={volumeFloppies.request.inspection}
         desktop={isDesktop}
+        destinationFlow={volumeFloppies.request.destinationFlow}
         loading={volumeFloppies.request.loading}
         error={volumeFloppies.request.error}
         onworkspace={() => void volumeFloppies.toWorkspace()}
@@ -432,7 +454,7 @@
         oncancel={() => exports.cancelSequence()}
     />
 {/if}
-{#if mediaExports.request && !mediaExports.request.busy && pickerRequest?.parentDialog !== 'media-export' && directChoiceVisible('media-export', Boolean(mediaExports.request.error))}
+{#if mediaExports.request && mediaExportDialogVisible()}
     <MediaExportDialog
         request={mediaExports.request}
         desktop={isDesktop}

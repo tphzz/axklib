@@ -12,7 +12,9 @@
 #include "axklib/application/filesystem.hpp"
 #include "axklib/application/image_session_contracts.hpp"
 #include "axklib/application/image_sessions.hpp"
+#include "axklib/filesystems/fat/floppy_writer.hpp"
 #include "axklib/server/contract.hpp"
+#include "axklib/writer.hpp"
 #include "axklib/writer_internal.hpp"
 
 namespace {
@@ -251,10 +253,65 @@ TEST_F(FloppyOpenContract, OpensUnnumberedOrdinaryFloppyThroughTheSerializedSess
     ASSERT_TRUE(opened) << opened.error().message;
     ASSERT_EQ(opened->sources.size(), 1U);
     EXPECT_EQ(opened->sources.front().format, "fat12");
-    EXPECT_TRUE(opened->documents.empty());
+    ASSERT_EQ(opened->documents.size(), 1U);
+    EXPECT_EQ(opened->documents.front().format_id, "yamaha.a-series");
+    ASSERT_TRUE(opened->documents.front().floppy_set.has_value());
+    EXPECT_EQ(opened->documents.front().floppy_set->status, axk::app::ImageFloppySetStatus::single);
     const axk::server::OpenApiValidator validator;
     const auto wire = validator.wire_value("ImageSession", axk::app::image_session_summary_json(*opened));
     EXPECT_TRUE(validator.validate("ImageSession", wire)) << wire.dump();
+}
+
+TEST_F(FloppyOpenContract, AdmitsFormattedBlankASeriesFloppiesAndKeepsGenericOrHybridFat12FilesOnly) {
+    for (const auto mode : {axk::FloppyFormatMode::quick, axk::FloppyFormatMode::full}) {
+        const auto name = mode == axk::FloppyFormatMode::quick ? "blank_quick.ima" : "blank_full.ima";
+        const auto written = axk::write_formatted_floppy_image({.mode = mode}, directory_ / name, true);
+        ASSERT_TRUE(written) << written.error().message;
+    }
+
+    // Generic empty FAT12 image without YAMAHA.SYM must stay Files-only.
+    {
+        const auto bytes = axk::filesystems::build_floppy(axk::filesystems::FloppyLayout::hd_1440k, {}, {});
+        ASSERT_TRUE(bytes) << bytes.error().message;
+        std::ofstream output{directory_ / "generic_empty.ima", std::ios::binary};
+        output.write(reinterpret_cast<const char *>(bytes->data()), static_cast<std::streamsize>(bytes->size()));
+        ASSERT_TRUE(output);
+    }
+
+    // Hybrid FAT12 image with YAMAHA.SYM plus an unrelated DOS file must stay Files-only.
+    {
+        axk::detail::PreparedMediaImage hybrid_image;
+        const auto marker = axk::detail::yamaha_floppy_physical_filename("A3000.SYM", 2U);
+        ASSERT_TRUE(marker) << marker.error().message;
+        hybrid_image.retained_files.push_back({*marker, {}});
+        hybrid_image.retained_files.push_back({"README.TXT", {std::byte{'h'}, std::byte{'i'}}});
+        hybrid_image.floppy_catalog = axk::YamahaFloppyCatalog{"HYBRID", {{2U, R"(\A3000.SYM)"}}, {R"(\OTHERS)"}};
+        const auto bytes = axk::detail::build_fat12_image(hybrid_image, {});
+        ASSERT_TRUE(bytes) << bytes.error().message;
+        std::ofstream output{directory_ / "hybrid.ima", std::ios::binary};
+        output.write(reinterpret_cast<const char *>(bytes->data()), static_cast<std::streamsize>(bytes->size()));
+        ASSERT_TRUE(output);
+    }
+
+    auto sandbox = axk::app::Sandbox::create({{"fixture", "Fixture", directory_, false}});
+    ASSERT_TRUE(sandbox) << sandbox.error().message;
+    axk::app::ImageSessionManager sessions{*sandbox};
+    const axk::server::OpenApiValidator validator;
+
+    for (const auto *blank_name : {"blank_quick.ima", "blank_full.ima"}) {
+        const auto opened = sessions.open({.sources = {{"fixture", blank_name}}, .selected_formats = {}}, "owner");
+        ASSERT_TRUE(opened) << blank_name << ": " << opened.error().message;
+        ASSERT_EQ(opened->documents.size(), 1U) << blank_name;
+        EXPECT_EQ(opened->documents.front().format_id, "yamaha.a-series");
+        const auto wire = validator.wire_value("ImageSession", axk::app::image_session_summary_json(*opened));
+        EXPECT_TRUE(validator.validate("ImageSession", wire)) << wire.dump();
+    }
+
+    for (const auto *non_device_name : {"generic_empty.ima", "hybrid.ima"}) {
+        const auto opened = sessions.open({.sources = {{"fixture", non_device_name}}, .selected_formats = {}}, "owner");
+        ASSERT_TRUE(opened) << non_device_name << ": " << opened.error().message;
+        EXPECT_TRUE(opened->documents.empty()) << non_device_name;
+    }
 }
 
 } // namespace

@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { get } from 'svelte/store';
 
+import type { MediaExportWorkflow } from '../export/mediaWorkflow.svelte';
+import type { VolumeFloppyExportWorkflow } from '../export/volumeFloppyWorkflow.svelte';
 import type { ExportWorkflow } from '../export/workflow.svelte';
 import type { PackageBatchImportWorkflow } from '../import/packageBatchWorkflow.svelte';
 import type { DiskTreeItem } from '../../lib/types';
@@ -107,5 +109,35 @@ describe('DirectComputerWorkflow', () => {
         expect(workflow.requestWav).toHaveBeenCalledWith([sample]);
         expect(workflow.requestWavToComputer).not.toHaveBeenCalled();
         expect(workflow.audioToComputer).not.toHaveBeenCalled();
+    });
+
+    it('uses DIRECT_COMPUTER mode for local media exports even when inspection blocks export', async () => {
+        const workflow = {
+            request: null as unknown,
+            open: vi.fn().mockImplementation(async function (this: { request: unknown }, _t, flow) {
+                this.request = { destinationFlow: flow, inspection: { canExport: false } };
+            }),
+            toComputer: vi.fn(),
+        } as unknown as MediaExportWorkflow;
+
+        await new DirectComputerWorkflow(true, 'local').exportMedia(workflow, target);
+
+        expect(workflow.open).toHaveBeenCalledWith(target, 'DIRECT_COMPUTER');
+        expect(workflow.toComputer).not.toHaveBeenCalled();
+    });
+
+    it('uses DIRECT_COMPUTER mode for local volume floppy exports and skips picker when nothing is exportable', async () => {
+        const workflow = {
+            request: null as unknown,
+            open: vi.fn().mockImplementation(async function (this: { request: unknown }, _t, flow) {
+                this.request = { destinationFlow: flow, inspection: { exportableCount: 0 } };
+            }),
+            toComputer: vi.fn(),
+        } as unknown as VolumeFloppyExportWorkflow;
+
+        await new DirectComputerWorkflow(true, 'local').exportVolumeFloppies(workflow, target);
+
+        expect(workflow.open).toHaveBeenCalledWith(target, 'DIRECT_COMPUTER');
+        expect(workflow.toComputer).not.toHaveBeenCalled();
     });
 });

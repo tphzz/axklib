@@ -14,6 +14,7 @@
     }
 
     let { request, desktop, onworkspace, onlocal, oncancel }: Props = $props();
+    const native = $derived(request.destinationFlow === 'DIRECT_COMPUTER');
     const multiFloppy = $derived(request.inspection?.artifactKind === 'FLOPPY_DISK_SET');
     const title = $derived(
         multiFloppy
@@ -88,19 +89,24 @@
                             {/if}
                         </div>
                     {/each}
-                    <ExportDestinationChooser
-                        {desktop}
-                        disabled={!request.inspection.canExport}
-                        {onworkspace}
-                        {onlocal}
-                    />
+                    {#if !native}
+                        <ExportDestinationChooser
+                            {desktop}
+                            disabled={!request.inspection.canExport}
+                            {onworkspace}
+                            {onlocal}
+                        />
+                    {/if}
                 {/if}
                 {#if request.error}<p class="dialog-error" role="alert">{request.error}</p>{/if}
             </section>
         </div>
 
         <footer class="dialog-footer">
-            <button class="secondary-button" type="button" onclick={oncancel}>Cancel</button>
+            <button class="secondary-button" type="button" onclick={oncancel}>{native ? 'Close' : 'Cancel'}</button>
+            {#if native && request.inspection?.canExport && request.error}
+                <button class="primary-button" type="button" onclick={onlocal}>Retry</button>
+            {/if}
         </footer>
     </div>
 </div>
