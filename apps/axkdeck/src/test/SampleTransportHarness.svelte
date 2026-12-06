@@ -9,12 +9,14 @@
         document,
         services,
         onready,
+        initialState = { objectId: null, status: 'idle', playheadFrame: 0 },
     }: {
         document: ObjectEditorDocument;
         services: EditorAudioServices;
         onready: (update: (state: AuditionState) => void) => void;
+        initialState?: AuditionState;
     } = $props();
-    let audioState = $state<AuditionState>({ objectId: null, status: 'idle', playheadFrame: 0 });
+    let audioState = $state<AuditionState>(untrack(() => initialState));
     let autoplay = $state(false);
     untrack(() => {
         provideEditorAudio({

@@ -29,7 +29,9 @@
     ]);
     const previous = $derived(members.slice(0, Math.max(0, index)).findLast((member) => isConfirmed(member.objectId)));
     const next = $derived(members.slice(index + 1).find((member) => isConfirmed(member.objectId)));
+    let userSelectedMemberId: string | null | undefined = undefined;
     function select(id: string | null) {
+        userSelectedMemberId = id;
         document.previewMemberId = id;
     }
     $effect(() => {
@@ -52,9 +54,11 @@
             document.previewMemberId = confirmed[0]?.id ?? null;
             return;
         }
+        const explicitSelection = userSelectedMemberId !== undefined && userSelectedMemberId === id;
+        userSelectedMemberId = undefined;
         let current = true;
         untrack(() => {
-            editors?.stop();
+            if (explicitSelection) editors?.stop();
             sampleView(document).release();
             document.previewDetail = null;
             if (document.draft instanceof BankDraft) document.draft.member = {};
@@ -80,7 +84,7 @@
                         document.previewStatus = '';
                         sampleView(document).note = Number(document.draft.values.root_key ?? 60);
                         await tick();
-                        if (current && audio?.audition.autoplay) onready();
+                        if (current && explicitSelection && audio?.audition.autoplay) onready();
                     })
                     .catch((error) => {
                         if (current) document.previewStatus = userFacingMessage(error);

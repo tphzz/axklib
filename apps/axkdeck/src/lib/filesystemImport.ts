@@ -21,6 +21,7 @@ export interface FilesystemImageImporter {
     label: string;
     enabled: boolean;
     busy: boolean;
+    interceptDrops?: boolean;
     open(entries?: ClientFilesystemImportEntry[], target?: FilesystemEntry): Promise<boolean>;
 }
 

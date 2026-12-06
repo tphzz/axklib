@@ -1,3 +1,4 @@
+import { reportDiagnostic } from '../diagnostics';
 import { userFacingMessage } from '../userFacingMessage';
 import type { AuditionState } from './auditionTypes';
 
@@ -30,7 +31,7 @@ interface VoiceRequest {
     startedAt: number | null;
 }
 
-const resumeTimeoutMs = 300;
+const resumeTimeoutMs = 1500;
 const startLeadSeconds = 0.01;
 const fadeSeconds = 0.005;
 const minimumLoopAuditionSeconds = 0.18;
@@ -77,6 +78,7 @@ export class HeldVoices {
         };
         this.request = request;
         this.update({ objectId, status: 'preparing', playheadFrame: 0, mapping: true });
+        reportDiagnostic('mapping_playback_requested', { source: 'audio', sessionId, objectId, token }, 'debug');
         try {
             const context = this.context();
             // Resume before starting network work; bound the wait so a suspended background window fails clearly.
@@ -84,6 +86,11 @@ export class HeldVoices {
             const [, voices] = await Promise.all([resumed, prepare(context, request.abort.signal)]);
             if (this.request !== request || request.abort.signal.aborted) return;
             if (!voices.length) {
+                reportDiagnostic(
+                    'mapping_playback_empty',
+                    { source: 'audio', sessionId, objectId, token, contextState: context.state },
+                    'debug',
+                );
                 this.stop(token);
                 return;
             }
@@ -144,23 +151,45 @@ export class HeldVoices {
                 const voice = voices[index]!;
                 const start = Math.min(voice.start, voice.buffer.duration);
                 const length = Math.min(voice.length, Math.max(0, voice.buffer.duration - start));
+                node.gain.gain.value = 0;
+                node.gain.gain.setValueAtTime(0, context.currentTime);
                 node.gain.gain.setValueAtTime(0, when);
                 node.gain.gain.linearRampToValueAtTime(voice.gain, when + fadeSeconds);
                 if (voice.loop) node.source.start(when, start);
                 else node.source.start(when, start, length);
                 if (voice.stopAfter !== undefined && voice.stopAfter !== null) node.source.stop(when + voice.stopAfter);
             });
+            reportDiagnostic(
+                'mapping_playback_scheduled',
+                {
+                    source: 'audio',
+                    sessionId,
+                    objectId,
+                    token,
+                    voiceCount: voices.length,
+                    contextState: context.state,
+                    outputSampleRate: context.sampleRate,
+                    releasedBeforeStart: request.released,
+                },
+                'debug',
+            );
             this.update({ objectId, status: 'playing', playheadFrame: 0, mapping: true });
             if (request.released) this.applyRelease(request);
         } catch (error) {
             if (this.request !== request || request.abort.signal.aborted) return;
+            const message = userFacingMessage(error);
+            reportDiagnostic(
+                'mapping_playback_failed',
+                { source: 'audio', sessionId, objectId, token, message },
+                'warn',
+            );
             this.stop(token);
             this.update({
                 objectId,
                 status: 'failed',
                 playheadFrame: 0,
                 mapping: true,
-                error: userFacingMessage(error),
+                error: message,
             });
         }
     }

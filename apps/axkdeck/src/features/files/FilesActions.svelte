@@ -242,18 +242,20 @@
         );
     }
 
+    const dropImageImportEnabled = $derived(!!imageImport?.enabled && imageImport.interceptDrops !== false);
+
     export function canDrop(target: FilesystemEntry | null): boolean {
         return (
             !!target &&
             target.rootId === controller.rootId &&
             ((!target.filesystemMetadata && !target.issue && (target.kind !== 'file' || !!target.parentId)) ||
-                !!imageImport?.enabled) &&
+                dropImageImportEnabled) &&
             !controller.busy &&
             !isBusy() &&
             !exportBlocked &&
             !!driver &&
             !!imports?.supportsClientUploads &&
-            (!!controller.capabilitiesFor(target.rootId)?.putFile || !!imageImport?.enabled)
+            (!!controller.capabilitiesFor(target.rootId)?.putFile || dropImageImportEnabled)
         );
     }
 
@@ -263,7 +265,7 @@
         const revision = current.revision;
         const boundDriver = driver;
         const boundImports = imports;
-        const boundImageImport = imageImport;
+        const boundImageImport = dropImageImportEnabled ? imageImport : undefined;
         const unchanged = () => controller === current && current.revision === revision;
         menu = null;
         const fatImages =

@@ -237,6 +237,24 @@ describe('Files mutation controls', () => {
         await fireEvent.drop(background, { dataTransfer });
         await waitFor(() => expect(open).toHaveBeenCalledOnce());
     });
+    it('routes .img/.ima drops as plain raw files when imageImport disables drop interception', async () => {
+        const open = vi.fn().mockResolvedValue(true);
+        const { view, imports } = await setup(true, false, true, {
+            label: 'Import floppy...',
+            enabled: true,
+            busy: false,
+            interceptDrops: false,
+            open,
+        });
+        vi.mocked(imports!.upload).mockRejectedValue(new Error('Stop after review'));
+        await fireEvent.drop(view.getByRole('treegrid'), {
+            dataTransfer: { types: ['Files'], items: [], files: [new File(['disk'], 'tx16w_typhoon.img')] },
+        });
+        const dialog = await view.findByRole('dialog', { name: 'Add files' });
+        expect(within(dialog).getByText('Disk')).toBeTruthy();
+        expect(open).not.toHaveBeenCalled();
+        await waitFor(() => expect(imports!.upload).toHaveBeenCalledOnce());
+    });
     it.each(['Clear selection', 'Escape', 'toggle'])(
         'creates at root after %s removes the final directory selection',
         async (method) => {

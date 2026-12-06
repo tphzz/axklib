@@ -117,4 +117,15 @@ describe('mapping keyboard audition', () => {
             vi.useRealTimers();
         }
     });
+    it('still auditions a key if setPointerCapture throws on pointerdown', async () => {
+        const onpress = vi.fn();
+        const view = render(KeyboardAxis, { zones: [zone], formatNote: String, onpress });
+        const key = view.getByRole('button', { name: '36' });
+        key.setPointerCapture = vi.fn(() => {
+            throw new DOMException('Not supported', 'InvalidStateError');
+        });
+        await fireEvent.pointerDown(key, { button: 0, pointerId: 1 });
+        expect(onpress).toHaveBeenCalledExactlyOnceWith(36);
+        expect(key.classList.contains('pressed')).toBe(true);
+    });
 });

@@ -48,13 +48,16 @@ function setup() {
         loopStart: 0.2,
         loopEnd: 0.7,
     };
-    return { held, context, nodes, update, voice };
+    return { held, context, nodes, gain, update, voice };
 }
 describe('layered held voice output', () => {
     it('starts every matching voice together with individual pitch and loop settings', async () => {
-        const { held, context, nodes, update, voice } = setup();
+        const { held, context, nodes, gain, update, voice } = setup();
         await held.play(1, 'program', 'first', async () => [voice, { ...voice, speed: 1, loop: false }]);
         expect(context.resume).toHaveBeenCalledOnce();
+        expect(gain.gain.value).toBe(0);
+        expect(gain.gain.setValueAtTime).toHaveBeenCalledWith(0, 1);
+        expect(gain.gain.setValueAtTime).toHaveBeenCalledWith(0, 1.01);
         expect(nodes).toHaveLength(2);
         expect(nodes[0].start).toHaveBeenCalledWith(1.01, 0.1);
         expect(nodes[1].start).toHaveBeenCalledWith(1.01, 0.1, 1);
@@ -161,6 +164,8 @@ describe('layered held voice output', () => {
             context.resume = vi.fn(() => new Promise<void>(() => {}));
             const play = held.play(1, 'sample', 'suspended', async () => [voice]);
             await vi.advanceTimersByTimeAsync(350);
+            expect(update).not.toHaveBeenCalledWith(expect.objectContaining({ status: 'failed' }));
+            await vi.advanceTimersByTimeAsync(1200);
             await play;
             expect(nodes).toHaveLength(0);
             expect(update).toHaveBeenLastCalledWith(

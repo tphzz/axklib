@@ -436,16 +436,16 @@
                         style:top={`${rectangle.top}%`}
                         style:height={`${rectangle.height}%`}
                     ></button>
+                    {#if feedback}<MappingDragReadout
+                            {feedback}
+                            {formatNote}
+                            {start}
+                            {span}
+                            width={plotWidth}
+                            height={plotHeight}
+                        />{/if}
                 </div>
                 {@render boundaries()}
-                {#if feedback}<MappingDragReadout
-                        {feedback}
-                        {formatNote}
-                        {start}
-                        {span}
-                        width={plotWidth}
-                        height={plotHeight}
-                    />{/if}
             </div>
             <div></div>
             {@render keyboard()}

@@ -88,7 +88,11 @@
         pointerFocus = true;
         target.focus();
         pointerFocus = false;
-        target.setPointerCapture(event.pointerId);
+        try {
+            target.setPointerCapture(event.pointerId);
+        } catch {
+            // Ignore synthetic or non-capturable pointer events so note audition still runs.
+        }
         press(note);
     }
     function keydown(event: KeyboardEvent, note: number) {

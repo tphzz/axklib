@@ -4,12 +4,14 @@ import type { ObjectDetail } from '../../../../lib/transport';
 import { sampleSnapshot } from '../../../../lib/objectEditing';
 import { mappingDetail } from '../../../../test/mappingEditorFixture';
 import { objectEditors } from '../../../object-editor/context';
+import { editorAudio, type EditorAudioServices } from '../../../object-editor/audioContext';
 import { ObjectEditorWorkflow } from '../../../object-editor/workflow.svelte';
 import SampleMapping from '../sample/SampleMapping.svelte';
 import { BankDraft } from './draft.svelte';
 import BankPreview from './BankPreview.svelte';
 
 vi.mock('../../../object-editor/context', () => ({ objectEditors: vi.fn() }));
+vi.mock('../../../object-editor/audioContext', () => ({ editorAudio: vi.fn() }));
 
 const originalScroll = Element.prototype.scrollIntoView;
 beforeAll(() => {
@@ -18,7 +20,7 @@ beforeAll(() => {
 afterAll(() => {
     Element.prototype.scrollIntoView = originalScroll;
 });
-async function preview(empty = false, unavailable = false) {
+async function preview(empty = false, unavailable = false, autoplay = false) {
     const detail = mappingDetail('bank');
     sampleSnapshot(detail)!.bankOverrides!.members = empty
         ? []
@@ -33,18 +35,23 @@ async function preview(empty = false, unavailable = false) {
         startObjectParameterEdit: vi.fn(),
         waitForJob: vi.fn(),
     };
+    const stopPlayback = vi.fn();
     const workflow = new ObjectEditorWorkflow({
         transport,
         refresh: vi.fn(),
-        stopPlayback: vi.fn(),
+        stopPlayback,
         status: vi.fn(),
     });
     const bank = (await workflow.load(1, 'bank'))!;
     if (unavailable) bank.previewMemberId = 'removed';
     vi.mocked(objectEditors).mockReturnValue(workflow);
-    const view = render(BankPreview, { document: bank, onready: vi.fn() });
+    vi.mocked(editorAudio).mockReturnValue({
+        audition: { autoplay },
+    } as unknown as EditorAudioServices);
+    const onready = vi.fn();
+    const view = render(BankPreview, { document: bank, onready });
     await waitFor(() => expect(bank.previewMemberId).not.toBeUndefined());
-    return { view, bank, transport };
+    return { view, bank, transport, stopPlayback, onready };
 }
 
 describe('bank preview dropdown', () => {
@@ -112,6 +119,17 @@ describe('bank preview dropdown', () => {
         await fireEvent.click(view.getByRole('option', { name: 'PB BRASS A' }));
         await waitFor(() => expect(bank.previewMemberId).toBe('a'));
         expect(bank.draft.dirty).toBe(false);
+    });
+    it('does not cancel bank autoplay on initial mount, but stops and replays on explicit member changes', async () => {
+        const { view, bank, stopPlayback, onready } = await preview(false, false, true);
+        await waitFor(() => expect(bank.previewDetail?.object.id).toBe('a'));
+        expect(stopPlayback).not.toHaveBeenCalled();
+        expect(onready).not.toHaveBeenCalled();
+
+        await fireEvent.click(view.getByRole('button', { name: 'Next preview sample' }));
+        await waitFor(() => expect(bank.previewDetail?.object.id).toBe('b'));
+        expect(stopPlayback).toHaveBeenCalledTimes(1);
+        await waitFor(() => expect(onready).toHaveBeenCalledTimes(1));
     });
 });
 

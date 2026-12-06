@@ -52,10 +52,11 @@
                   label: 'Import floppy...',
                   enabled: true,
                   busy: !!imports.floppy.request,
+                  interceptDrops: false,
                   open: (
-                      entries?: import('../../../lib/filesystemImport').ClientFilesystemImportEntry[],
+                      _entries?: import('../../../lib/filesystemImport').ClientFilesystemImportEntry[],
                       target?: FilesystemEntry,
-                  ) => openASeriesFloppy(imports!.floppy!, controller, documentId!, entries, target),
+                  ) => openASeriesFloppy(imports!.floppy!, controller, documentId!, target),
               }
             : workflow
               ? {
@@ -78,7 +79,7 @@
                 {
                     label: 'Import floppy...',
                     action: async () => {
-                        await openASeriesFloppy(imports!.floppy!, controller, documentId!, undefined, root);
+                        await openASeriesFloppy(imports!.floppy!, controller, documentId!, root);
                     },
                 },
             ];

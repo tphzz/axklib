@@ -148,7 +148,11 @@
             if (!element || element.closest('[role="dialog"], [role="menu"]')) return;
             if (
                 !scroller.contains(element) &&
-                !(imageImport?.enabled && scroller.closest('[data-workspace-mode]')?.contains(element))
+                !(
+                    imageImport?.enabled &&
+                    imageImport.interceptDrops !== false &&
+                    scroller.closest('[data-workspace-mode]')?.contains(element)
+                )
             )
                 return;
             const target = targetAt(element);
@@ -161,6 +165,7 @@
         const outside = (event: DragEvent) => {
             if (
                 !imageImport?.enabled ||
+                imageImport.interceptDrops === false ||
                 !(event.target instanceof Element) ||
                 scroller.contains(event.target) ||
                 event.target.closest('[role="dialog"], [role="menu"]') ||

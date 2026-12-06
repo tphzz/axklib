@@ -42,7 +42,9 @@
             audio.audition.state.status === 'playing',
     );
     const busy = $derived(
-        audio?.audition.state?.objectId === document.detail!.object.id && audio.audition.state.status === 'preparing',
+        !!audio?.audition.state?.draft &&
+            audio.audition.state.objectId === document.detail!.object.id &&
+            audio.audition.state.status === 'preparing',
     );
     const playbackValidation = $derived(
         sampleSnapshot(document.detail)?.editable === false && !document.draft.dirty

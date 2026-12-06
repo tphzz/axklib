@@ -233,7 +233,7 @@ export class AuditionController {
         this.run = run;
         this.assets.beginRequest(requestKey);
         this.emit(run, 'playback_requested', { sessionId });
-        this.update({ objectId, status: 'preparing', playheadFrame: 0 });
+        this.update({ objectId, status: 'preparing', playheadFrame: 0, ...(prepare ? { draft: true } : {}) });
 
         try {
             const identity = { ...this.transport.audioIdentity(sessionId) };
