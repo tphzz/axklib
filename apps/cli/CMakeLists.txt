@@ -83,6 +83,10 @@ add_executable(axk_cli ALIAS axklib_cli)
 set_target_properties(axklib_cli PROPERTIES OUTPUT_NAME axklib CXX_EXTENSIONS OFF)
 target_compile_features(axklib_cli PRIVATE cxx_std_23)
 target_link_libraries(axklib_cli PRIVATE axk_cli_adapter)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND
+   NOT AXK_ENABLE_SANITIZERS AND NOT AXK_ENABLE_THREAD_SANITIZER)
+  target_link_options(axklib_cli PRIVATE -static-libstdc++)
+endif()
 if(WIN32)
   set(_axk_cli_windows_manifest "${CMAKE_CURRENT_SOURCE_DIR}/windows-utf8.manifest")
   target_link_options(

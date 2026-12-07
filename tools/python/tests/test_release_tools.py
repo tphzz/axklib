@@ -920,27 +920,27 @@ def test_desktop_contract_and_rpm_inspection_are_cross_platform() -> None:
     assert "/apps/axkdeck/src/lib/generated/axklibApiV1.ts text eol=lf" in attributes
     assert prettier["endOfLine"] == "lf"
     assert linux_bundle["bundle"]["linux"]["deb"]["depends"] == [
-        "libc++1-18",
-        "libc++abi1-18",
-        "libunwind-18",
         "libdbus-1-3",
         "udisks2 (>= 2.7.3)",
     ]
     assert linux_bundle["bundle"]["linux"]["rpm"]["depends"] == [
-        "libcxx",
-        "llvm-libunwind",
         "dbus-libs",
         "udisks2 >= 2.7.3",
     ]
     assert "for command in curl wget file pkg-config patchelf rpm bsdtar dpkg-deb" in workflow_with_platform
     assert 'dpkg-deb -f "$deb" Depends' in workflow_with_platform
     assert 'rpm -qp --requires "$rpm"' in workflow_with_platform
-    assert "for dependency in libcxx llvm-libunwind dbus-libs 'udisks2 >= 2.7.3'; do" in workflow_with_platform
+    assert "for dependency in dbus-libs 'udisks2 >= 2.7.3'; do" in workflow_with_platform
+    assert "grep -Eqi 'libc\\+\\+|libunwind' <<< \"$deb_dependencies\"" in workflow_with_platform
+    assert "grep -Eqi 'libcxx|libc\\+\\+|libunwind' <<< \"$rpm_dependencies\"" in workflow_with_platform
     assert "for capability in libwebkit2gtk-4.1.so.0 libgtk-3.so.0; do" in workflow_with_platform
     assert "libdbus-1.so.3" not in workflow_with_platform
     assert "'dbus-1 >= 1.10'" in native_platform
     assert 'grep -F "${capability}()"' in workflow_with_platform
     assert "webkit2gtk4.1 gtk3 libcxx llvm-libunwind" not in workflow_with_platform
+    assert "libc++1-18" not in workflow_with_platform
+    assert "libc++abi1-18" not in workflow_with_platform
+    assert "libunwind-18" not in workflow_with_platform
     assert 'rpm -Kv "$rpm"' in workflow_with_platform
     assert 'bsdtar -xf "$GITHUB_WORKSPACE/$rpm" -C "$scan/rpm"' in workflow_with_platform
     assert "rpm2cpio" not in workflow_with_platform
