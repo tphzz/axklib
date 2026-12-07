@@ -50,6 +50,10 @@ window.runInspectorPanelsRegression = async function () {
                     lefts.push(bounds.left); rights.push(bounds.right); fonts.push(getComputedStyle(button).fontSize);
                 }
                 assert(Math.max(...lefts) - Math.min(...lefts) < 1, `${prefix}: matching section left gutters`);
+                const panelHeadingTitle = document.querySelector('.inspector .panel-heading h2');
+                if (panelHeadingTitle) {
+                    assert(Math.abs(panelHeadingTitle.getBoundingClientRect().left - lefts[0]) < 1, `${prefix}: panel heading aligns with section headings`);
+                }
                 assert(Math.max(...rights) - Math.min(...rights) < 1, `${prefix}: matching section right gutters`);
                 assert(new Set(fonts).size === 1, `${prefix}: matching heading typography`);
                 const scroller = document.querySelector('.inspector-body');

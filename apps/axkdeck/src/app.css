@@ -47,7 +47,7 @@
   --density-card: 52px;
   --density-row: 26px;
   --density-table-header: 20px;
-  --density-metadata-row: 22px;
+  --density-metadata-row: 18px;
   --density-gap: 4px;
   --density-panel-padding: 6px;
   --density-section-gap: 12px;
@@ -1067,7 +1067,7 @@ input:focus-visible {
 }
 
 .inspector-content {
-  padding: var(--density-panel-padding) calc(var(--density-panel-padding) + var(--overlay-scrollbar-clearance)) var(--density-panel-padding) var(--density-panel-padding);
+  padding: var(--density-panel-padding) calc(var(--density-panel-padding) + var(--overlay-scrollbar-clearance)) var(--density-panel-padding) 9px;
 }
 
 .inspector-empty {
@@ -1109,15 +1109,15 @@ input:focus-visible {
 
 .inspector-bank-sample-heading {
   height: 20px;
-  padding: 4px 2px 0;
+  padding: 4px 0 0;
 }
 
 .inspector-inline-heading span {
   flex: none;
   color: var(--color-text-muted);
   font-family: var(--font-mono);
-  font-size: 9px;
-  line-height: 12px;
+  font-size: 10px;
+  line-height: 14px;
   text-transform: uppercase;
 }
 
@@ -1125,17 +1125,17 @@ input:focus-visible {
   min-width: 0;
   overflow: hidden;
   color: var(--color-text-strong);
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 600;
-  line-height: 12px;
+  line-height: 14px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .inspector-wave-lane {
   display: grid;
-  grid-template-rows: 17px 35px;
-  min-height: 49px;
+  grid-template-rows: 19px 35px;
+  min-height: 51px;
   overflow: hidden;
   color: var(--color-accent);
   border: 1px solid color-mix(in srgb, var(--color-accent) 24%, transparent);
@@ -1144,7 +1144,7 @@ input:focus-visible {
 }
 
 .inspector-wave-label {
-  padding: 2px 6px 0;
+  padding: 2px 6px;
   border-bottom: 1px solid color-mix(in srgb, var(--color-accent) 18%, transparent);
 }
 
@@ -1163,7 +1163,8 @@ input:focus-visible {
   display: grid;
   place-items: center;
   color: var(--color-text-muted);
-  font-size: 8px;
+  font-size: 10px;
+  line-height: 14px;
   background: rgb(15 18 20 / 72%);
 }
 
@@ -1179,7 +1180,7 @@ input:focus-visible {
   color: var(--color-text-muted);
   border: 1px solid var(--color-border);
   border-radius: 6px;
-  font-size: 9px;
+  font-size: 10px;
   text-align: center;
 }
 
@@ -3336,8 +3337,6 @@ textarea::placeholder {
 }
 
 .inspector {
-  --inspector-row-divider: rgb(61 68 72 / 55%);
-
   display: flex;
   min-height: 0;
   flex-direction: column;
@@ -3385,8 +3384,8 @@ textarea::placeholder {
 .inspector-title span {
   color: var(--color-text-muted);
   font-family: var(--font-mono);
-  font-size: 8px;
-  line-height: 9px;
+  font-size: 10px;
+  line-height: 12px;
 }
 
 .inspector-title h3 {
@@ -3398,15 +3397,15 @@ textarea::placeholder {
 }
 
 .inspector-section {
-  margin-top: 12px;
+  margin-top: 10px;
 }
 
 .inspector-section > h4 {
   margin: 0;
   color: var(--color-text-strong);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 650;
-  line-height: 12px;
+  line-height: 14px;
 }
 
 .inspector-preview .inspector-wave-stack,
@@ -3425,15 +3424,13 @@ textarea::placeholder {
   grid-template-columns: minmax(80px, 0.8fr) minmax(0, 1.2fr);
   align-items: center;
   gap: 8px;
-}
-
-.metadata-list div:not(:last-child) {
-  border-bottom: 1px solid var(--inspector-row-divider);
+  padding-block: 1px;
 }
 
 .metadata-list dt {
   color: var(--color-text-muted);
-  font-size: 8px;
+  font-size: 10px;
+  line-height: 14px;
 }
 
 .metadata-list dd {
@@ -3441,22 +3438,23 @@ textarea::placeholder {
   overflow-wrap: anywhere;
   color: var(--color-text);
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: 10px;
+  line-height: 14px;
   text-align: right;
 }
 
 .inspector-relationships-empty {
   margin: 0;
   color: var(--color-text-muted);
-  font-size: 8.5px;
+  font-size: 10px;
 }
 
 .inspector-relationship-group h5 {
-  margin: 0 0 2px;
+  margin: 0 0 4px;
   color: var(--color-text-muted);
-  font-size: 8px;
+  font-size: 9px;
   font-weight: 500;
-  line-height: 10px;
+  line-height: 12px;
   text-transform: uppercase;
 }
 
@@ -3470,10 +3468,6 @@ textarea::placeholder {
   list-style: none;
 }
 
-.inspector-relationship-group li:not(:last-child) {
-  border-bottom: 1px solid var(--inspector-row-divider);
-}
-
 .inspector-relationship-group button,
 .inspector-relationship-unresolved {
   display: grid;
@@ -3484,10 +3478,11 @@ textarea::placeholder {
   align-items: baseline;
   gap: 6px;
   padding: 2px 0;
+  border-radius: 3px;
   color: var(--color-text);
   border: 0;
   background: transparent;
-  font-size: 8.5px;
+  font-size: 10px;
   text-align: left;
 }
 
@@ -3499,6 +3494,10 @@ textarea::placeholder {
 .inspector-relationship-group button:focus-visible {
   color: var(--color-text-strong);
   background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+}
+
+.inspector-relationship-group button:focus-visible {
+  outline-offset: 1px;
 }
 
 .inspector-relationship-group strong {
@@ -3513,7 +3512,7 @@ textarea::placeholder {
   justify-self: end;
   overflow-wrap: anywhere;
   color: var(--color-text-muted);
-  font-size: 8px;
+  font-size: 9px;
   text-align: right;
 }
 

@@ -72,8 +72,8 @@
 <style>
     .capacity-note {
         margin: 3px 0 0;
-        font-size: 8.5px;
-        line-height: 12px;
+        font-size: 10px;
+        line-height: 14px;
         color: var(--color-text-muted);
         overflow-wrap: anywhere;
     }

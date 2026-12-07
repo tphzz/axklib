@@ -56,7 +56,7 @@
         align-items: baseline;
         justify-content: space-between;
         gap: 8px;
-        font-size: 8.5px;
+        font-size: 10px;
         line-height: 14px;
     }
     h5 {
@@ -76,7 +76,7 @@
         flex-wrap: wrap;
         justify-content: space-between;
         gap: 0 8px;
-        padding: 3px 0;
+        padding: 1px 0;
     }
     .capacity-metrics dt,
     .capacity-metrics dd {
@@ -86,8 +86,8 @@
     }
     .capacity-reason {
         margin: 3px 0 0;
-        font-size: 8.5px;
-        line-height: 12px;
+        font-size: 10px;
+        line-height: 14px;
         color: var(--color-text-muted);
         overflow-wrap: anywhere;
     }

@@ -46,6 +46,7 @@ describe('WorkspaceShell layout contract', () => {
     });
 
     it('uses one compact section contract throughout the object inspector', () => {
+        const headingRule = rule('.panel-heading');
         const headingStackRule = rule('.panel-heading > div');
         const eyebrowRule = rule('.eyebrow');
         const panelTitleRule = rule('.panel-heading h2');
@@ -56,12 +57,17 @@ describe('WorkspaceShell layout contract', () => {
         const sectionHeadingRule = rule('.inspector-section > h4');
         const contentRule = rule('.inspector-content');
         const metadataRowRule = rule('.metadata-list div');
+        const metadataLabelRule = rule('.metadata-list dt');
+        const metadataValueRule = rule('.metadata-list dd');
         const metadataDividerRule = rule('.metadata-list div:not(:last-child)');
         const relationshipGroupRule = rule('.inspector-relationship-group h5');
         const laterRelationshipGroupRule = rule('.inspector-relationship-group + .inspector-relationship-group');
         const relationshipRowRule = rule('.inspector-relationship-group li');
         const relationshipDividerRule = rule('.inspector-relationship-group li:not(:last-child)');
 
+        expect(appStyles).toContain('--density-metadata-row: 18px');
+        expect(appStyles).not.toContain('--inspector-row-divider');
+        expect(headingRule).toContain('padding: 0 9px');
         expect(headingStackRule).toContain('display: grid');
         expect(headingStackRule).toContain('gap: 2px');
         expect(eyebrowRule).toContain('line-height: 9px');
@@ -69,23 +75,27 @@ describe('WorkspaceShell layout contract', () => {
         expect(inspectorTitleRule).toContain('display: grid');
         expect(inspectorTitleRule).toContain('gap: 2px');
         expect(inspectorTitleRule).toContain('margin: 0');
-        expect(inspectorTypeRule).toContain('line-height: 9px');
+        expect(inspectorTypeRule).toContain('font-size: 10px');
+        expect(inspectorTypeRule).toContain('line-height: 12px');
         expect(inspectorNameRule).toContain('line-height: 16px');
-        expect(sectionRule).toContain('margin-top: 12px');
+        expect(sectionRule).toContain('margin-top: 10px');
         expect(sectionRule).not.toContain('border');
         expect(sectionRule).not.toContain('padding');
-        expect(sectionHeadingRule).toContain('font-size: 10px');
-        expect(sectionHeadingRule).toContain('line-height: 12px');
+        expect(sectionHeadingRule).toContain('font-size: 11px');
+        expect(sectionHeadingRule).toContain('line-height: 14px');
         expect(sectionHeadingRule).toContain('margin: 0');
         expect(contentRule).toContain(
-            'padding: var(--density-panel-padding) calc(var(--density-panel-padding) + var(--overlay-scrollbar-clearance)) var(--density-panel-padding) var(--density-panel-padding)',
+            'padding: var(--density-panel-padding) calc(var(--density-panel-padding) + var(--overlay-scrollbar-clearance)) var(--density-panel-padding) 9px',
         );
         expect(metadataRowRule).not.toContain('border-bottom');
-        expect(metadataDividerRule).toContain('border-bottom: 1px solid var(--inspector-row-divider)');
+        expect(metadataLabelRule).toContain('font-size: 10px');
+        expect(metadataValueRule).toContain('font-size: 10px');
+        expect(metadataDividerRule).toBe('');
         expect(appStyles).not.toMatch(/\.inspector-relationships\s*\{/);
-        expect(relationshipGroupRule).toContain('margin: 0 0 2px');
+        expect(relationshipGroupRule).toContain('margin: 0 0 4px');
+        expect(relationshipGroupRule).toContain('font-size: 9px');
         expect(laterRelationshipGroupRule).toContain('margin-top: 8px');
         expect(relationshipRowRule).not.toContain('border-bottom');
-        expect(relationshipDividerRule).toContain('border-bottom: 1px solid var(--inspector-row-divider)');
+        expect(relationshipDividerRule).toBe('');
     });
 });

@@ -241,7 +241,7 @@
     table {
         width: 100%;
         border-collapse: collapse;
-        font-size: 8.5px;
+        font-size: 10px;
     }
     th,
     td {

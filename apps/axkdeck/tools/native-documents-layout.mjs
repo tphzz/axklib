@@ -274,13 +274,13 @@ try {
             };
         });
         assert.deepEqual(inspectorTypography, {
-            section: '10px',
-            label: '8px',
-            value: '8.5px',
-            relationshipHeading: '8px',
-            relationshipLabel: '8px',
-            relationshipValue: '8.5px',
-            relationshipAction: '8.5px',
+            section: '11px',
+            label: '10px',
+            value: '10px',
+            relationshipHeading: '9px',
+            relationshipLabel: '10px',
+            relationshipValue: '10px',
+            relationshipAction: '10px',
         });
         assert.equal(
             await inspector

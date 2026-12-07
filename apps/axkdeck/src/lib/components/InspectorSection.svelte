@@ -69,7 +69,7 @@
         align-items: center;
         justify-content: space-between;
         width: 100%;
-        min-height: 24px;
+        min-height: 20px;
         gap: 6px;
         padding: 0;
         border: 0;
