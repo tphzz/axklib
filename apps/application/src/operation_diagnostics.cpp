@@ -29,8 +29,11 @@ Result<nlohmann::json> invoke_diagnostic_job(const OperationRegistry &registry, 
     }();
     if (context.diagnostic) {
         try {
+            const auto *descriptor = registry.find(operation_id);
+            const auto routine_read = descriptor != nullptr && descriptor->routine_read;
+            const auto *level = !result ? "warning" : (routine_read ? "debug" : "info");
             auto event = nlohmann::json{{"event", "operation_completed"},
-                                        {"level", result ? "info" : "warning"},
+                                        {"level", level},
                                         {"source", operation_id.starts_with("devices.") ? "devices" : "jobs"},
                                         {"outcome", result ? "success" : "failed"},
                                         {"durationMs", std::chrono::duration_cast<std::chrono::milliseconds>(

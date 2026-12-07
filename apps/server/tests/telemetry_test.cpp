@@ -80,4 +80,8 @@ TEST(ServerTelemetry, StructuredAuditLogContainsOnlyAllowlistedIdentifiers) {
     EXPECT_EQ(line.find("Authorization"), std::string::npos);
     EXPECT_EQ(line.find("relativePath"), std::string::npos);
     EXPECT_EQ(line.find("private-root/"), std::string::npos);
+
+    const auto debug_line =
+        axk::server::structured_audit_log("request-9", "job_submit", "allowed", "loopback", "job", "job-123", "debug");
+    EXPECT_EQ(nlohmann::json::parse(debug_line).at("level"), "debug");
 }

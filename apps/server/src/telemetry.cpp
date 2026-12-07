@@ -51,9 +51,11 @@ std::string axk::server::structured_request_log(std::string_view request_id, std
 
 std::string axk::server::structured_audit_log(std::string_view request_id, std::string_view action,
                                               std::string_view outcome, std::string_view principal_id,
-                                              std::string_view resource_type, std::string_view resource_id) {
+                                              std::string_view resource_type, std::string_view resource_id,
+                                              std::string_view level) {
+    const auto resolved_level = level.empty() ? std::string_view{outcome == "allowed" ? "info" : "warning"} : level;
     auto document = nlohmann::json{{"event", "security_audit"},
-                                   {"level", outcome == "allowed" ? "info" : "warning"},
+                                   {"level", resolved_level},
                                    {"source", "jobs"},
                                    {"requestId", request_id.substr(0U, 96U)},
                                    {"action", action.substr(0U, 64U)},

@@ -105,11 +105,11 @@ fn parse_log_level(value: Option<&str>) -> log::LevelFilter {
     match value.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
         Some("trace") => log::LevelFilter::Trace,
         Some("debug") => log::LevelFilter::Debug,
+        Some("info") => log::LevelFilter::Info,
         Some("warn") => log::LevelFilter::Warn,
         Some("error") => log::LevelFilter::Error,
         Some("off") => log::LevelFilter::Off,
-        Some("info") | None => log::LevelFilter::Info,
-        Some(_) => log::LevelFilter::Info,
+        None | Some(_) => log::LevelFilter::Warn,
     }
 }
 
@@ -122,7 +122,7 @@ fn configured_log_level() -> log::LevelFilter {
             "trace" | "debug" | "info" | "warn" | "error" | "off"
         )
     }) {
-        let message = r#"{"event":"invalid_console_level","source":"application","level":"warning","message":"invalid AXKDECK_LOG_LEVEL; using info"}"#;
+        let message = r#"{"event":"invalid_console_level","source":"application","level":"warning","message":"invalid AXKDECK_LOG_LEVEL; using warn"}"#;
         eprintln!("{message}");
     }
     level
@@ -152,14 +152,15 @@ mod tests {
     };
 
     #[test]
-    fn log_level_parser_accepts_supported_values_and_defaults_to_info() {
-        assert_eq!(parse_log_level(None), log::LevelFilter::Info);
+    fn log_level_parser_accepts_supported_values_and_defaults_to_warn() {
+        assert_eq!(parse_log_level(None), log::LevelFilter::Warn);
+        assert_eq!(parse_log_level(Some(" INFO ")), log::LevelFilter::Info);
         assert_eq!(parse_log_level(Some(" DEBUG ")), log::LevelFilter::Debug);
         assert_eq!(parse_log_level(Some("trace")), log::LevelFilter::Trace);
         assert_eq!(parse_log_level(Some("warn")), log::LevelFilter::Warn);
         assert_eq!(parse_log_level(Some("error")), log::LevelFilter::Error);
         assert_eq!(parse_log_level(Some("off")), log::LevelFilter::Off);
-        assert_eq!(parse_log_level(Some("verbose")), log::LevelFilter::Info);
+        assert_eq!(parse_log_level(Some("verbose")), log::LevelFilter::Warn);
     }
 
     #[test]

@@ -196,7 +196,7 @@ for the upstream symptoms and renderer tradeoffs.
 #### Logging
 
 `AXKDECK_LOG_LEVEL` controls desktop console output, not Logs-window capture. Supported values are
-`trace`, `debug`, `info`, `warn`, `error`, and `off`; the default is `info`.
+`trace`, `debug`, `info`, `warn`, `error`, and `off`; the default is `warn`.
 Choose **Level: Debug** or **Trace** in Logs to collect detailed diagnostics without restarting.
 Detailed audio playback telemetry is generated at `debug` or `trace`,
 including preparation, transfer, decoding, cache, and scheduling timings.

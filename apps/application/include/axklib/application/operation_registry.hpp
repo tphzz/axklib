@@ -35,6 +35,7 @@ struct OperationDescriptor {
     OperationClass operation_class{OperationClass::read};
     bool requires_idempotency{};
     bool cli_parity{true};
+    bool routine_read{false};
 };
 
 struct OperationContext {

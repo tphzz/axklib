@@ -96,6 +96,61 @@ TEST(JobManager, DiagnosticsCarryServerJobAndRequestIdentityWithoutAffectingResu
     EXPECT_EQ(events.back().at("level"), "info");
 }
 
+TEST(JobManager, RoutineReadJobsLogSuccessAtDebugAndFailureAtWarning) {
+    axk::app::OperationRegistry registry;
+    for (const auto *operation_id : {"images.preview", "auditions.prepare"}) {
+        ASSERT_TRUE(registry.declare({operation_id,
+                                      {},
+                                      axk::app::HttpMethod::post,
+                                      std::string{"/api/v1/test/"} + operation_id,
+                                      axk::app::ExecutionMode::job,
+                                      {},
+                                      "TestRequest",
+                                      "TestResult",
+                                      axk::app::OperationClass::read,
+                                      false,
+                                      false,
+                                      true}));
+        ASSERT_TRUE(registry.bind(operation_id, [](const nlohmann::json &input, const axk::app::OperationContext &) {
+            if (input.value("fail", false))
+                return axk::app::Result<nlohmann::json>{std::unexpected(axk::app::Error{"read_failed", "boom"})};
+            return axk::app::Result<nlohmann::json>{nlohmann::json{{"ok", true}}};
+        }));
+    }
+    std::mutex mutex;
+    std::vector<nlohmann::json> events;
+    axk::app::JobManager jobs{registry, 1U, 1U, 8U, 16U};
+    axk::app::OperationContext context{};
+    context.owner_id = "owner";
+    context.request_id = "routine-request";
+    context.diagnostic = [&](const auto &event) {
+        const std::scoped_lock lock{mutex};
+        events.push_back(event);
+    };
+    for (const auto *operation_id : {"images.preview", "auditions.prepare"}) {
+        auto ok_job = jobs.submit(operation_id, nlohmann::json::object(), context);
+        ASSERT_TRUE(ok_job);
+        EXPECT_EQ(wait_terminal(jobs, ok_job->job_id).state, axk::app::JobState::completed);
+        {
+            const std::scoped_lock lock{mutex};
+            ASSERT_FALSE(events.empty());
+            EXPECT_EQ(events.back().at("event"), "operation_completed");
+            EXPECT_EQ(events.back().at("level"), "debug");
+            EXPECT_EQ(events.back().at("outcome"), "success");
+        }
+        auto failed_job = jobs.submit(operation_id, nlohmann::json{{"fail", true}}, context);
+        ASSERT_TRUE(failed_job);
+        EXPECT_EQ(wait_terminal(jobs, failed_job->job_id).state, axk::app::JobState::failed);
+        {
+            const std::scoped_lock lock{mutex};
+            ASSERT_FALSE(events.empty());
+            EXPECT_EQ(events.back().at("event"), "operation_completed");
+            EXPECT_EQ(events.back().at("level"), "warning");
+            EXPECT_EQ(events.back().at("outcome"), "failed");
+        }
+    }
+}
+
 TEST(JobManager, DiagnosticWriterFailureCannotFailTheJob) {
     auto registry = test_registry([](const nlohmann::json &, const axk::app::OperationContext &context) {
         context.diagnostic({{"event", "phase"}, {"level", "debug"}});

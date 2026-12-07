@@ -548,7 +548,8 @@ const std::array descriptors{
                         "ImageWaveformPreview",
                         OperationClass::read,
                         false,
-                        false},
+                        false,
+                        true},
     OperationDescriptor{"auditions.prepare",
                         {},
                         HttpMethod::post,
@@ -559,7 +560,8 @@ const std::array descriptors{
                         "AuditionBundle",
                         OperationClass::read,
                         false,
-                        false},
+                        false,
+                        true},
 };
 
 axk::app::Error registry_error(std::string code, std::string message) { return {std::move(code), std::move(message)}; }

@@ -85,7 +85,8 @@ crow::response ServerApplication::operation_response(const crow::request &reques
                          std::move(idempotency_key));
         if (!submitted)
             return error_response(status_for_error(submitted.error()), submitted.error(), id);
-        audit(id, "job_submit", "allowed", request_owner(request), "job", submitted->job_id);
+        audit(id, "job_submit", "allowed", request_owner(request), "job", submitted->job_id,
+              descriptor->routine_read ? "debug" : "info");
         auto snapshot = wire_job_snapshot(*submitted);
         if (!snapshot)
             return error_response(500, snapshot.error(), id);

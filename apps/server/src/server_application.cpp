@@ -30,9 +30,9 @@ bool ServerApplication::origin_allowed(const crow::request &request) const {
 
 void ServerApplication::audit(std::string_view id, std::string_view action, std::string_view outcome,
                               std::string_view principal_id, std::string_view resource_type,
-                              std::string_view resource_id) const {
+                              std::string_view resource_id, std::string_view level) const {
     diagnostics_.submit_line(
-        axk::server::structured_audit_log(id, action, outcome, principal_id, resource_type, resource_id));
+        axk::server::structured_audit_log(id, action, outcome, principal_id, resource_type, resource_id, level));
 }
 
 std::function<void(const Json &)> ServerApplication::operation_diagnostic_sink() const {

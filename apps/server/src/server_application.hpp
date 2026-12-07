@@ -75,7 +75,7 @@ class ServerApplication {
     bool origin_allowed(const crow::request &request) const;
     void audit(std::string_view id, std::string_view action, std::string_view outcome,
                std::string_view principal_id = {}, std::string_view resource_type = {},
-               std::string_view resource_id = {}) const;
+               std::string_view resource_id = {}, std::string_view level = {}) const;
     std::optional<crow::response> guard(const crow::request &request, std::string_view id) const;
     crow::response preflight_response(const crow::request &request) const;
     crow::response capability_response(const crow::request &request) const;

@@ -37,6 +37,7 @@ class RequestTelemetry {
                                                  bool duration_measured = true);
 [[nodiscard]] std::string structured_audit_log(std::string_view request_id, std::string_view action,
                                                std::string_view outcome, std::string_view principal_id = {},
-                                               std::string_view resource_type = {}, std::string_view resource_id = {});
+                                               std::string_view resource_type = {}, std::string_view resource_id = {},
+                                               std::string_view level = {});
 
 } // namespace axk::server
