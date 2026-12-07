@@ -170,4 +170,36 @@ describe('all matching mapping audition', () => {
         await new Promise((resolve) => setTimeout(resolve, 5));
         expect(started).toBe(4);
     });
+    it('does not let an unrelated conflicted document in the same session block playback', async () => {
+        const { editors, mapping, prepared } = setup();
+        const unrelated = (await editors.load(1, 'sample'))!;
+        unrelated.conflict = 'This Sample changed outside the editor.';
+        const bank = (await editors.load(1, 'bank'))!;
+        await mapping.play(bank, 'members', 'isolated', 60, 100);
+        expect(prepared()).toHaveLength(2);
+    });
+    it('revalidates a clean stale-revision cached member instead of rejecting playback', async () => {
+        const { editors, mapping, details, prepared } = setup();
+        const memberA = (await editors.load(1, 'a'))!;
+        const memberB = (await editors.load(1, 'b'))!;
+        const bank = (await editors.load(1, 'bank'))!;
+        expect(memberA.detail!.image.revision).toBe(1);
+        expect(memberB.detail!.image.revision).toBe(1);
+
+        // Simulate a rename/write bumping revision to 2 while memberA/B remain cached at revision 1
+        const bankRev2 = mappingDetail('bank', 2);
+        const aRev2 = mappingDetail('a', 2);
+        aRev2.object.name = 'A Renamed';
+        const bRev2 = mappingDetail('b', 2);
+        details.set('bank', bankRev2);
+        details.set('a', aRev2);
+        details.set('b', bRev2);
+        bank.detail = bankRev2;
+
+        await mapping.play(bank, 'members', 'revalidated', 60, 100);
+        expect(prepared()).toHaveLength(2);
+        expect(memberA.detail!.image.revision).toBe(2);
+        expect(memberA.detail!.object.name).toBe('A Renamed');
+        expect(memberA.conflict).toBe('');
+    });
 });

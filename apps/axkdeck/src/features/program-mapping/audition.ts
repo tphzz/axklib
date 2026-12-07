@@ -2,6 +2,7 @@ import type { ImageTransport } from '../../lib/transport';
 import type { AuditionWorkflow } from '../audition/workflow.svelte';
 import type { PreparedVoice } from '../../lib/audio/heldVoices';
 import { planDirectPlayback } from '../../lib/audio/directPlaybackSchedule';
+import { reportDiagnostic } from '../../lib/diagnostics';
 import { sampleSnapshot, type ProgramEditorTarget } from '../../lib/objectEditing';
 import type { EditorValues } from '../object-editor/draft.svelte';
 import type { ObjectEditorDocument, ObjectEditorWorkflow } from '../object-editor/workflow.svelte';
@@ -67,10 +68,13 @@ export class MappingAudition implements MappingAudio {
             .playVoices(document.sessionId, document.detail!.object.id, token, async (context, signal) => {
                 const revision = document.detail!.image.revision,
                     draftRevision = document.draft.revision;
-                const voices = await this.resolve(document, role, note, velocity, signal);
-                const revisions = this.editors.documents
-                    .filter((item) => item.sessionId === document.sessionId)
-                    .map((item) => ({ item, detail: item.detail, revision: item.draft.revision, phase: item.phase }));
+                const { voices, documents } = await this.resolve(document, role, note, velocity, signal);
+                const revisions = [...documents].map((item) => ({
+                    item,
+                    detail: item.detail,
+                    revision: item.draft.revision,
+                    phase: item.phase,
+                }));
                 const unique = [
                     ...new Map(voices.map((voice) => [voice.document.detail!.object.id, voice.document])).values(),
                 ];
@@ -105,18 +109,29 @@ export class MappingAudition implements MappingAudio {
                 signal.throwIfAborted();
                 if (document.detail!.image.revision !== revision || document.draft.revision !== draftRevision)
                     throw new Error('The mapping changed while audio was preparing. Press the key again.');
-                if (
-                    revisions.some(
-                        ({ item, detail, revision, phase }) =>
-                            item.detail !== detail ||
-                            item.draft.revision !== revision ||
-                            item.phase !== phase ||
-                            item.conflict,
-                    )
-                )
+                const stale = revisions.find(
+                    ({ item, detail, revision, phase }) =>
+                        item.detail !== detail ||
+                        item.draft.revision !== revision ||
+                        item.phase !== phase ||
+                        item.conflict,
+                );
+                if (stale) {
+                    reportDiagnostic(
+                        'mapping_playback_member_changed',
+                        {
+                            sessionId: document.sessionId,
+                            ownerId: document.detail?.object.id,
+                            memberId: stale.item.detail?.object.id,
+                            phase: stale.item.phase,
+                            conflict: stale.item.conflict || undefined,
+                        },
+                        'warn',
+                    );
                     throw new Error(
                         'A matching Sample or Bank changed while audio was preparing. Press the key again.',
                     );
+                }
                 return voices.map((voice) =>
                     this.prepare(voice, note, context, buffers.get(voice.document.detail!.object.id)!),
                 );
@@ -135,13 +150,39 @@ export class MappingAudition implements MappingAudio {
         const sample = await this.editors.load(owner.sessionId, id);
         signal.throwIfAborted();
         if (
+            sample?.detail &&
+            sample.detail.image.revision !== owner.detail!.image.revision &&
+            sample.phase === 'editable'
+        ) {
+            await this.editors.check(sample, { allowCleanReload: true, stopPlayback: false });
+            signal.throwIfAborted();
+        }
+        const validation = sample?.draft.dirty
+            ? sample.validation
+            : Object.values(sample?.inputErrors ?? {}).find(Boolean);
+        if (
             !sample?.detail ||
             sample.detail.image.revision !== owner.detail!.image.revision ||
             sample.phase !== 'editable' ||
             sample.conflict ||
-            (sample.draft.dirty ? sample.validation : Object.values(sample.inputErrors).find(Boolean))
-        )
+            validation
+        ) {
+            reportDiagnostic(
+                'mapping_playback_member_rejected',
+                {
+                    sessionId: owner.sessionId,
+                    ownerId: owner.detail?.object.id,
+                    ownerRevision: owner.detail?.image.revision,
+                    memberId: id,
+                    memberRevision: sample?.detail?.image.revision,
+                    phase: sample?.phase,
+                    conflict: sample?.conflict || undefined,
+                    validation: validation || undefined,
+                },
+                'warn',
+            );
             throw new Error('A matching Sample or Bank is unavailable or stale; no partial group was played.');
+        }
         return sample;
     }
     private async bank(
@@ -164,7 +205,8 @@ export class MappingAudition implements MappingAudio {
         note: number,
         velocity: number,
         signal: AbortSignal,
-    ): Promise<ResolvedVoice[]> {
+    ): Promise<{ voices: ResolvedVoice[]; documents: Set<ObjectEditorDocument> }> {
+        const documents = new Set<ObjectEditorDocument>([document]);
         if (role === 'program') {
             const snapshot = document.detail!.editing;
             if (snapshot?.profile !== 'a-series/program' || !(document.draft instanceof ProgramDraft))
@@ -181,12 +223,19 @@ export class MappingAudition implements MappingAudio {
                     ids.add(member.objectId);
                 });
             }
-            await boundedMap([...ids], (id) => this.load(document, id, signal));
+            const loaded = await boundedMap([...ids], (id) => this.load(document, id, signal));
+            loaded.forEach((item) => documents.add(item));
             for (const row of assignments)
-                if (row.kind === 'SBAC')
-                    await this.bank(document, this.editors.find(document.sessionId, row.targetObjectId!)!, signal);
+                if (row.kind === 'SBAC') {
+                    const members = await this.bank(
+                        document,
+                        this.editors.find(document.sessionId, row.targetObjectId!)!,
+                        signal,
+                    );
+                    members.forEach((item) => documents.add(item));
+                }
             const lookup = (id: string) => this.editors.find(document.sessionId, id);
-            return assignments.flatMap((row) =>
+            const voices = assignments.flatMap((row) =>
                 previewSamples(snapshot, row, lookup).flatMap((sample) => {
                     const range = programCoverage(sample, document.draft.values, row.id);
                     return range && matchesMapping(range, note, velocity)
@@ -208,9 +257,11 @@ export class MappingAudition implements MappingAudio {
                         : [];
                 }),
             );
+            return { voices, documents };
         }
         const samples = role === 'sample' ? [document] : await this.bank(document, document, signal);
-        return samples.flatMap((sample) => {
+        samples.forEach((item) => documents.add(item));
+        const voices = samples.flatMap((sample) => {
             const values = { ...sample.draft.storedValues };
             if (document.draft instanceof BankDraft)
                 for (const unit of document.draft.units)
@@ -220,6 +271,7 @@ export class MappingAudition implements MappingAudio {
             if (!range) throw new Error('A Sample mapping is invalid; no partial group was played.');
             return matchesMapping(range, note, velocity) ? [{ document: sample, values, gain: 1 }] : [];
         });
+        return { voices, documents };
     }
     private prepare(voice: ResolvedVoice, note: number, context: AudioContext, buffer: AudioBuffer): PreparedVoice {
         const { values } = voice,

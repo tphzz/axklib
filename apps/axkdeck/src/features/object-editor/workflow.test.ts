@@ -1,5 +1,6 @@
 import { sampleFormatFixture } from '../../test/sampleFormatFixture';
 import { describe, expect, it, vi } from 'vitest';
+import { AxklibApiError } from '../../lib/httpErrors';
 import type { ObjectDetail } from '../../lib/transport';
 import { ObjectEditorWorkflow } from './workflow.svelte';
 
@@ -133,5 +134,38 @@ describe('object editor lifecycle', () => {
         const a = (await workflow.load(1, 'A'))!;
         a.draft.set('level', Number.NaN);
         expect(a.canSave).toBe(false);
+    });
+    it('silently reloads clean cached documents on rename/external change while preserving conflicts on dirty drafts', async () => {
+        const { workflow, transport } = setup();
+        const clean = (await workflow.load(1, 'A'))!;
+        const dirty = (await workflow.load(1, 'B'))!;
+        dirty.draft.set('level', 75);
+
+        const renamedA = detail('A', 2);
+        renamedA.object.name = 'A Renamed';
+        renamedA.editing!.payloadSha256 = 'c'.repeat(64);
+        const changedB = detail('B', 2);
+        changedB.object.name = 'B Renamed';
+        changedB.editing!.payloadSha256 = 'd'.repeat(64);
+
+        transport.objectDetail.mockImplementation(async (_: number, id: string) => (id === 'A' ? renamedA : changedB));
+        await workflow.revalidate(1);
+
+        expect(clean.conflict).toBe('');
+        expect(clean.detail!.image.revision).toBe(2);
+        expect(clean.detail!.object.name).toBe('A Renamed');
+
+        expect(dirty.conflict).toContain('changed outside');
+        expect(dirty.draft.values.level).toBe(75);
+    });
+    it('evicts deleted clean documents on revalidate instead of leaving a conflicted zombie', async () => {
+        const { workflow, transport } = setup();
+        const clean = (await workflow.load(1, 'A'))!;
+        expect(workflow.find(1, 'A')).toBe(clean);
+
+        transport.objectDetail.mockRejectedValueOnce(new AxklibApiError('object_not_found', 'Object not found', 404));
+        await workflow.revalidate(1);
+
+        expect(workflow.find(1, 'A')).toBeUndefined();
     });
 });

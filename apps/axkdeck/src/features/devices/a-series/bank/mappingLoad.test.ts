@@ -83,4 +83,33 @@ describe('shared mapping member loading', () => {
         await expect(loadMappingMember(workflow, bank, 'unconfirmed')).rejects.toThrow('not a confirmed member');
         expect(transport.objectDetail).toHaveBeenCalledTimes(13);
     });
+    it('reloads a clean cached member whose name or payload changed at a newer revision', async () => {
+        const { workflow, bank, transport, pending } = await setup();
+        const firstLoad = loadMappingMember(workflow, bank, 'member-0');
+        await vi.waitFor(() => expect(pending).toHaveLength(1));
+        pending.splice(0).forEach((resolve) => resolve());
+        const member = await firstLoad;
+        expect(member.detail!.image.revision).toBe(1);
+
+        const bankRev2 = mappingDetail('bank', 2);
+        if (bankRev2.editing?.profile === 'a-series/sample-bank')
+            bankRev2.editing.bankOverrides!.members = [{ objectId: 'member-0', name: 'Renamed' }];
+        bankRev2.relationships = [
+            {
+                ...bankRev2.relationships[0]!,
+                id: 'slot-0',
+                targetObject: { ...bankRev2.relationships[0]!.targetObject!, id: 'member-0' },
+            },
+        ];
+        bank.detail = bankRev2;
+        const memberRev2 = mappingDetail('member-0', 2);
+        memberRev2.object.name = 'Renamed';
+        transport.objectDetail.mockResolvedValueOnce(memberRev2);
+
+        const reloaded = await loadMappingMember(workflow, bank, 'member-0');
+        expect(reloaded).toBe(member);
+        expect(reloaded.detail!.image.revision).toBe(2);
+        expect(reloaded.detail!.object.name).toBe('Renamed');
+        expect(reloaded.conflict).toBe('');
+    });
 });

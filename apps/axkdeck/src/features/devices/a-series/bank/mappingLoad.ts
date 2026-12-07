@@ -31,7 +31,11 @@ export function loadMappingMember(
             else shared.active++;
             try {
                 const document = await editors.load(bank.sessionId, id);
-                if (document && document.detail?.image.revision !== revision && !(await editors.check(document)))
+                if (
+                    document &&
+                    document.detail?.image.revision !== revision &&
+                    !(await editors.check(document, { allowCleanReload: true, stopPlayback: false }))
+                )
                     throw new Error(`${id}: Sample mapping changed outside the editor`);
                 if (
                     !document ||

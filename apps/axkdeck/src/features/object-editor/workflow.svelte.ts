@@ -202,7 +202,10 @@ export class ObjectEditorWorkflow {
         this.loading.set(key, task);
         return finishReadTrace(trace, () => task);
     }
-    async check(document: ObjectEditorDocument): Promise<boolean> {
+    async check(
+        document: ObjectEditorDocument,
+        options?: { allowCleanReload?: boolean; stopPlayback?: boolean },
+    ): Promise<boolean> {
         const old = document.detail!,
             phase = document.phase,
             generation = this.generation;
@@ -218,8 +221,9 @@ export class ObjectEditorWorkflow {
             document.detail !== old
         )
             return false;
+        const editable = Boolean(objectEditorAdapter(current) || current.formatConversion);
         if (
-            (!objectEditorAdapter(current) && !current.formatConversion) ||
+            !editable ||
             current.object.key !== old.object.key ||
             current.object.type !== old.object.type ||
             current.editing?.payloadSha256 !== old.editing?.payloadSha256 ||
@@ -229,6 +233,19 @@ export class ObjectEditorWorkflow {
             current.formatConversion?.volumeName !== old.formatConversion?.volumeName ||
             current.object.name !== old.object.name
         ) {
+            if (
+                options?.allowCleanReload &&
+                !document.draft.dirty &&
+                document.phase === 'editable' &&
+                this.conversionDocument !== document
+            ) {
+                if (editable) {
+                    this.acceptReload(document, current, false, options.stopPlayback ?? false);
+                    return true;
+                }
+                this.documents = this.documents.filter((item) => item !== document);
+                return false;
+            }
             document.conflict = `This ${document.noun} changed outside the editor. ${old.object.type !== 'SBNK' ? 'Close and reopen conversion to reload it.' : 'Discard the draft to reload it.'}`;
             return false;
         }
@@ -242,10 +259,20 @@ export class ObjectEditorWorkflow {
             if (document.phase !== 'editable') continue;
             const detail = document.detail;
             try {
-                await this.check(document);
+                await this.check(document, { allowCleanReload: true, stopPlayback: false });
             } catch (error) {
-                if (document.phase === 'editable' && document.detail === detail && this.documents.includes(document))
-                    document.conflict = userFacingMessage(error);
+                if (document.phase === 'editable' && document.detail === detail && this.documents.includes(document)) {
+                    if (
+                        !document.draft.dirty &&
+                        this.conversionDocument !== document &&
+                        error instanceof AxklibApiError &&
+                        error.status === 404
+                    ) {
+                        this.documents = this.documents.filter((item) => item !== document);
+                    } else {
+                        document.conflict = userFacingMessage(error);
+                    }
+                }
             }
         }
     }
@@ -256,7 +283,12 @@ export class ObjectEditorWorkflow {
         if (generation !== this.generation || document.phase !== 'editable') return;
         this.acceptReload(document, detail);
     }
-    private acceptReload(document: ObjectEditorDocument, detail: ObjectDetail, committed = false): void {
+    private acceptReload(
+        document: ObjectEditorDocument,
+        detail: ObjectDetail,
+        committed = false,
+        stopPlayback = true,
+    ): void {
         const adapter = objectEditorAdapter(detail);
         if (!adapter && !detail.formatConversion) throw new Error('This object is no longer available');
         document.detail = detail;
@@ -277,7 +309,7 @@ export class ObjectEditorWorkflow {
         document.inputErrors = {};
         document.conflict = '';
         document.status = '';
-        this.dependencies.stopPlayback();
+        if (stopPlayback) this.dependencies.stopPlayback();
     }
     confirmStructuralChange: () => Promise<boolean> = async () => !this.dirtyCount && !this.locked;
     async discardAll(): Promise<boolean> {
