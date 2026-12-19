@@ -55,6 +55,28 @@ window.runUiControlsChecks = async function () {
     check(!labelled('Nested control dialog') && !modalChoice.closest('[inert]'), 'Closing nested dialog restores the parent');
     await click(button('Close control dialog'));
 
+    await click(button('Open import dialog'));
+    const importDialog = labelled('Import destination dialog');
+    const clippedBody = importDialog.querySelector('.clipped-import-content');
+    const modalVolume = importDialog.querySelector('[aria-label="Destination volume"]');
+    await click(modalVolume);
+    const volumePopup = document.getElementById(modalVolume.getAttribute('aria-controls'));
+    if (!volumePopup) throw new Error('Import destination dialog: missing volume popup');
+    const volumeBounds = volumePopup.getBoundingClientRect();
+    const clipBounds = clippedBody.getBoundingClientRect();
+    check(importDialog.contains(volumePopup) && !clippedBody.contains(volumePopup), 'Volume popup portals outside clipped import content');
+    check(getComputedStyle(volumePopup).position === 'fixed', 'Volume popup uses fixed viewport positioning');
+    check(volumeBounds.left >= -1 && volumeBounds.right <= innerWidth + 1 && volumeBounds.top >= -1 && volumeBounds.bottom <= innerHeight + 1, 'Volume popup stays inside the viewport');
+    check(volumeBounds.height >= 150 && (volumeBounds.bottom > clipBounds.bottom + 10 || volumeBounds.top < clipBounds.top - 10), 'Volume popup extends past clipped modal ancestor');
+    check(volumePopup.scrollHeight > volumePopup.clientHeight, '40-volume popup scrolls cleanly');
+    await key(modalVolume, 'End');
+    const lastOption = volumePopup.querySelectorAll('[role="option"]')[39];
+    const lastBounds = lastOption.getBoundingClientRect();
+    check(lastBounds.top >= volumeBounds.top - 1 && lastBounds.bottom <= volumeBounds.bottom + 1, 'End key scrolls the 40th volume into view');
+    await key(modalVolume, 'Escape');
+    check(importDialog.isConnected && !document.getElementById(modalVolume.getAttribute('aria-controls')), 'First Escape closes only the volume popup');
+    await click(button('Close import dialog'));
+
     await click(button('Rename fixture volume'));
     const rename = labelled('Volume name');
     check(document.activeElement === rename && rename.selectionStart === rename.value.length && rename.selectionEnd === rename.value.length, 'Rename initially focuses the end caret');

@@ -1,10 +1,11 @@
 <script lang="ts">
+    import { tick } from 'svelte';
     import type {
         ImportDestinationMode,
         ImportPartitionOption,
         ImportVolumeOption,
     } from '../../features/import/packageDestinations';
-    import { dismissAutocompleteFromOutsidePointer } from '../autocomplete';
+    import { mountSelectPopup } from '../selectPopup';
     import Icon from './Icon.svelte';
     import SelectControl from './SelectControl.svelte';
     import AttributeHelp from './AttributeHelp.svelte';
@@ -53,7 +54,9 @@
     let synchronizedSelection = $state('');
     let synchronizedPartition = $state<number | null>(null);
     let synchronizedMode = $state<ImportDestinationMode>('existing');
+    let volumeCombobox = $state<HTMLDivElement>();
     let volumeInput = $state<HTMLInputElement>();
+    let volumeList = $state<HTMLDivElement>();
     const normalizedQuery = $derived(query.trim().toLocaleLowerCase());
     const partitionVolumes = $derived(volumes.filter((option) => option.partitionIndex === partitionIndex));
     const filteredVolumes = $derived(
@@ -83,6 +86,22 @@
         synchronizedPartition = partitionIndex;
         synchronizedMode = mode;
     });
+
+    $effect(() => {
+        if (disabled || partitionIndex === null || partitionVolumes.length === 0) closeList();
+    });
+
+    function mountVolumePopup(node: HTMLDivElement) {
+        if (!volumeCombobox) return;
+        return mountSelectPopup(node, volumeCombobox, closeList);
+    }
+
+    async function scrollActive(): Promise<void> {
+        await tick();
+        volumeList?.querySelectorAll<HTMLElement>('[role="option"]')[activeIndex]?.scrollIntoView?.({
+            block: 'nearest',
+        });
+    }
 
     function volumeKey(option: ImportVolumeOption): string {
         return `${option.partitionIndex}:${option.volumeName}`;
@@ -114,6 +133,7 @@
         if (selectedVolume) filtering = false;
         listOpen = true;
         activeIndex = selectedVolume ? filteredVolumes.indexOf(selectedVolume) : -1;
+        if (activeIndex >= 0) void scrollActive();
     }
 
     function clearVolume(): void {
@@ -148,16 +168,20 @@
             const direction = event.key === 'ArrowDown' ? 1 : -1;
             const startingIndex = activeIndex < 0 ? (direction > 0 ? -1 : filteredVolumes.length) : activeIndex;
             activeIndex = Math.max(0, Math.min(filteredVolumes.length - 1, startingIndex + direction));
+            void scrollActive();
         } else if (event.key === 'Home' || event.key === 'End') {
             event.preventDefault();
             listOpen = true;
             activeIndex = event.key === 'Home' ? 0 : Math.max(0, filteredVolumes.length - 1);
+            void scrollActive();
         } else if (event.key === 'Enter' && listOpen && filteredVolumes[activeIndex]) {
             event.preventDefault();
             selectVolume(filteredVolumes[activeIndex]);
         } else if (event.key === 'Escape' && listOpen) {
             event.preventDefault();
             event.stopPropagation();
+            closeList();
+        } else if (event.key === 'Tab' && listOpen) {
             closeList();
         }
     }
@@ -221,10 +245,7 @@
 
     {#if placement}<span>Volume</span>{@render modeControl()}{/if}
     {#if mode === 'existing'}
-        <div
-            class="volume-combobox dialog-autocomplete-control"
-            use:dismissAutocompleteFromOutsidePointer={{ expanded: listOpen, ondismiss: closeList }}
-        >
+        <div class="volume-combobox dialog-autocomplete-control" bind:this={volumeCombobox}>
             <input
                 bind:this={volumeInput}
                 id="import-volume-search"
@@ -258,10 +279,12 @@
             {/if}
             {#if listOpen}
                 <div
+                    bind:this={volumeList}
                     id="import-volume-options"
                     class="volume-options dialog-autocomplete-list"
                     role="listbox"
                     aria-label="Volumes"
+                    use:mountVolumePopup
                 >
                     {#each filteredVolumes as option, index (volumeKey(option))}
                         <button
@@ -271,6 +294,7 @@
                             class="dialog-autocomplete-option"
                             aria-selected={selectedVolume === option}
                             class:active={index === activeIndex}
+                            onpointerdown={(event) => event.preventDefault()}
                             onpointermove={() => (activeIndex = index)}
                             onclick={() => selectVolume(option)}
                         >
@@ -438,11 +462,8 @@
     }
 
     .volume-options {
-        position: absolute;
-        z-index: 4;
-        top: calc(100% + 4px);
-        right: 0;
-        left: 0;
+        position: fixed;
+        z-index: 2000;
     }
 
     .volume-options p {

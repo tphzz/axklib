@@ -64,8 +64,10 @@ Result<Guards> load_guards(const std::filesystem::path &directory, std::string_v
                 return std::unexpected(Error{"device_state_unavailable", "invalid or duplicate device guard"});
         }
         return result;
-    } catch (const Json::exception &) {
-        return std::unexpected(Error{"device_state_unavailable", "device guard record is malformed"});
+    } catch (const Json::exception &error) {
+        return std::unexpected(
+            Error{"device_state_unavailable", std::format("device guard record {}/{} is malformed: {}",
+                                                          directory.filename().string(), name, error.what())});
     }
 }
 
@@ -110,8 +112,10 @@ Result<std::vector<DeviceOperationStatus>> DeviceSessionManager::operations(std:
                               record->at("targetLabel").get<std::string>(),
                               record->at("targetSize").get<std::uint64_t>(), record->at("identity").get<std::string>(),
                               record->at("kind").get<std::string>()});
-        } catch (const Json::exception &) {
-            return std::unexpected(Error{"device_state_unavailable", "device operation record is malformed"});
+        } catch (const Json::exception &error) {
+            return std::unexpected(Error{"device_state_unavailable",
+                                         std::format("device operation record {}/operation.json is malformed: {}",
+                                                     directory.filename().string(), error.what())});
         }
     }
     return result;
@@ -172,8 +176,10 @@ Result<DeviceOperationStatus> DeviceSessionManager::resolve(std::string_view ope
             record->at("model").get<std::string>(),       record->at("serial").get<std::string>(),
             record->at("targetLabel").get<std::string>(), record->at("targetSize").get<std::uint64_t>(),
             record->at("identity").get<std::string>(),    record->at("kind").get<std::string>()};
-    } catch (const Json::exception &) {
-        return std::unexpected(Error{"device_state_unavailable", "device operation record is malformed"});
+    } catch (const Json::exception &error) {
+        return std::unexpected(
+            Error{"device_state_unavailable", std::format("device operation record {}/operation.json is malformed: {}",
+                                                          directory->filename().string(), error.what())});
     }
 }
 
@@ -340,8 +346,10 @@ Result<void> DeviceSessionManager::recover(std::string_view operation_id, std::s
                                              "Fresh device-specific typed recovery confirmation is required"});
             safety = std::move(*inspected);
         }
-    } catch (const Json::exception &) {
-        return std::unexpected(Error{"device_state_unavailable", "device recovery record is malformed"});
+    } catch (const Json::exception &error) {
+        return std::unexpected(
+            Error{"device_state_unavailable", std::format("device recovery record {}/operation.json is malformed: {}",
+                                                          directory->filename().string(), error.what())});
     }
     {
         const std::scoped_lock admission{implementation_->operation_admission};

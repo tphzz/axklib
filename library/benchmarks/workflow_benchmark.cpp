@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -6,6 +7,7 @@
 #include <functional>
 #include <iostream>
 #include <string>
+#include <variant>
 #include <vector>
 
 #if defined(__unix__) || defined(__APPLE__)
@@ -17,7 +19,12 @@
 #include "axklib/alteration.hpp"
 #include "axklib/audio.hpp"
 #include "axklib/audio_export.hpp"
+#include "axklib/capacity_admission_internal.hpp"
 #include "axklib/catalog.hpp"
+#include "axklib/catalog_internal.hpp"
+#include "axklib/package.hpp"
+#include "axklib/package_archive.hpp"
+#include "axklib/package_import_planning.hpp"
 #include "axklib/relationship.hpp"
 #include "axklib/sfs.hpp"
 #include "axklib/writer.hpp"
@@ -110,6 +117,46 @@ int main(int argc, char **argv) try {
     }));
     measurements.push_back(measure("alteration_apply", [&] {
         static_cast<void>(require(axk::alter_hds(source, alteration, scratch / "altered.hds"), "alteration apply"));
+    }));
+
+    const auto source_media = require(axk::open_media(source), "open media");
+    const auto &source_container = std::get<axk::Container>(source_media.storage());
+    const auto metadata_catalog = require(axk::detail::build_object_catalog(source_container, 64U * 1024U * 1024U, {},
+                                                                            axk::MediaObjectReadMode::decoded_metadata),
+                                          "metadata catalog");
+    std::vector<const axk::ObjectSnapshot *> metadata_ptrs;
+    metadata_ptrs.reserve(metadata_catalog.objects.size());
+    for (const auto &object : metadata_catalog.objects)
+        metadata_ptrs.push_back(&object);
+    axk::PackageRootSelector benchmark_selector;
+    benchmark_selector.kind = axk::PackageRootKind::volume;
+    benchmark_selector.partition_index = std::uint8_t{0U};
+    benchmark_selector.volume_name = "New Volume";
+    const std::array<axk::PackageRootSelector, 1> benchmark_selectors{benchmark_selector};
+    const auto built_package = require(axk::build_portable_package(source_media, benchmark_selectors), "build package");
+    const std::array<axk::PortablePackage, 1> packages{built_package.package};
+    const auto source_reader = require(axk::FileReader::open(source), "open reader");
+    const auto snapshot_id =
+        axk::package_internal::hex_digest(require(axk::package_internal::sha256_reader(*source_reader), "sha256"));
+    axk::PackageImportRequest package_request;
+    axk::PackageRootDestination package_destination;
+    package_destination.package_index = 0U;
+    package_destination.root_index = 0U;
+    package_destination.partition_index = 0U;
+    package_destination.volume_name = "BenchVol";
+    package_destination.create_destination = true;
+    package_request.root_destinations.push_back(package_destination);
+    axk::package_import_internal::RetainedPackageImportStats plan_stats;
+    measurements.push_back(measure("package_import_plan", [&] {
+        const axk::package_import_internal::RetainedPackageImportTarget retained{
+            source_reader,           source,      &source_media, snapshot_id, metadata_ptrs,
+            metadata_catalog.issues, &plan_stats, true};
+        const auto plan =
+            require(axk::package_import_internal::plan_package_import_retained(retained, packages, package_request),
+                    "package import plan");
+        static_cast<void>(require(
+            axk::detail::inspect_planned_sfs_package_capacity(source_container, packages, plan, metadata_ptrs, {}),
+            "package import capacity"));
     }));
 
     nlohmann::ordered_json report = {

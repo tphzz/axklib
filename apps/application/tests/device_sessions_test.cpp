@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -20,11 +21,14 @@
 #include <nlohmann/json.hpp>
 
 #include "axklib/application/device_xml.hpp"
+#include "axklib/application/download_archives.hpp"
 #include "axklib/application/image_sessions.hpp"
 #include "axklib/application/operation_registry.hpp"
+#include "axklib/application/package_operations.hpp"
 #include "axklib/application/secure_random.hpp"
 #include "axklib/application/write_operations.hpp"
 #include "axklib/audio.hpp"
+#include "axklib/package.hpp"
 #include "axklib/sfs.hpp"
 #include "axklib/writer.hpp"
 #include "device_read_metrics.hpp"
@@ -1000,5 +1004,157 @@ TEST_F(DeviceSessions, SfsEditingUsesTheSameSessionPipelineWithoutCopyingTheDevi
     EXPECT_EQ(reopened_detail->at("editing").at("parameters").at("level").get<unsigned>(), 80U);
     EXPECT_TRUE(images.preview({reopened->image_id, "document-a-series-source-1"}, "owner",
                                reopened_samples->items.front().id, 16U, reopened->revision));
+}
+
+TEST_F(DeviceSessions, PackageImportCommitsWithoutReadingUnrelatedPcmAndRejectsMalformedRecords) {
+    ASSERT_NO_FATAL_FAILURE(load_sfs(512U * 1024U));
+    const auto geometry = axk::open_image(std::make_shared<axk::MemoryReader>(provider->storage->bytes), "fixture.hds");
+    ASSERT_TRUE(geometry);
+    const auto &partition = geometry->partitions().front();
+    const auto cluster_bytes = geometry->superblock().sector_size_bytes * partition.sectors_per_cluster;
+    const auto wave = std::ranges::find(partition.records, "SMPL", &axk::IndexRecord::object_type);
+    ASSERT_NE(wave, partition.records.end());
+    ASSERT_EQ(wave->extents.size(), 1U);
+    const auto physical =
+        static_cast<std::uint64_t>(partition.start_sector) * geometry->superblock().sector_size_bytes +
+        static_cast<std::uint64_t>(wave->extents.front().cluster_offset) * cluster_bytes;
+    const auto pcm_start = ((physical + 0xacU + 4095U) / 4096U) * 4096U;
+    const auto pcm_end = ((physical + wave->data_size) / 4096U) * 4096U;
+    ASSERT_LT(pcm_start, pcm_end);
+    provider->storage->pcm_region.emplace(pcm_start, pcm_end);
+    provider->storage->pcm_bytes_read = 0U;
+
+    const auto workspace_dir = directory / "workspace";
+    std::filesystem::create_directories(workspace_dir);
+    axk::Waveform pkg_wave;
+    pkg_wave.format = {1U, 2U, 44100U};
+    pkg_wave.frame_count = 64U;
+    pkg_wave.pcm.resize(128U, std::byte{0x15});
+    ASSERT_TRUE(axk::write_wav_atomic(workspace_dir / "pad.wav", pkg_wave));
+    axk::VolumeSpec pkg_vol;
+    pkg_vol.name = "PadVol";
+    pkg_vol.waveforms.push_back({"pw", "PadWave", workspace_dir / "pad.wav", 60U, {}});
+    axk::SampleSpec pkg_sample;
+    pkg_sample.name = "PadSample";
+    pkg_sample.waveform_id = "pw";
+    pkg_vol.samples.push_back(pkg_sample);
+    pkg_vol.sample_banks.push_back({"PadsDark", {"PadSample"}});
+    ASSERT_TRUE(axk::write_hds_image({"1.0", 2U * 1024U * 1024U, {{"P", {pkg_vol}}}}, workspace_dir / "pkg-src.hds"));
+    const auto pkg_media = axk::open_media(workspace_dir / "pkg-src.hds");
+    ASSERT_TRUE(pkg_media) << pkg_media.error().message;
+    axk::PackageRootSelector root_selector;
+    root_selector.kind = axk::PackageRootKind::sbac;
+    root_selector.partition_index = std::uint8_t{0U};
+    root_selector.volume_name = "PadVol";
+    root_selector.object_name = "PadsDark";
+    const std::array<axk::PackageRootSelector, 1> selectors{root_selector};
+    const auto built = axk::build_portable_package(*pkg_media, selectors);
+    ASSERT_TRUE(built) << built.error().message;
+    {
+        std::ofstream out{workspace_dir / "PadsDark.axksbac", std::ios::binary | std::ios::trunc};
+        out.write(reinterpret_cast<const char *>(built->archive.data()),
+                  static_cast<std::streamsize>(built->archive.size()));
+    }
+
+    const auto devices_dir = directory / "devices";
+    DeviceSessionManager devices{devices_dir, true, true, provider};
+    const auto id = open(devices);
+    const auto sandbox = Sandbox::create({{"workspace", "Workspace", workspace_dir, true}});
+    ASSERT_TRUE(sandbox);
+    ImageSessionManager images{
+        *sandbox,      8U,  100U,    std::chrono::minutes{15}, std::chrono::steady_clock::now, nullptr,
+        1024U * 1024U, 16U, &devices};
+    ImageSourceRef source;
+    source.kind = ImageSourceKind::device;
+    source.device_session_id = id;
+    source.device_target_id = "disk";
+    const auto opened = images.open({{source}, {}}, "owner");
+    ASSERT_TRUE(opened) << opened.error().message;
+    ASSERT_TRUE(devices.authorize_writes(id, "disk", "owner", true));
+    UploadStore uploads{directory / "uploads", 1024U * 1024U,          1024U * 1024U, 4U,
+                        1024U * 1024U,         std::chrono::minutes{1}};
+    AlterationJournalStore journals{directory / "file-journals"};
+    DownloadArchiveStore downloads{directory / "downloads", 1024U * 1024U, 1024U * 1024U, 4U, std::chrono::minutes{1}};
+    auto registry = make_operation_registry();
+    ASSERT_TRUE(bind_session_package_operations(registry, *sandbox, uploads, images, journals, downloads));
+
+    std::vector<nlohmann::json> diagnostics;
+    OperationContext plan_context{"owner", "req-plan", {}, nullptr, {}, {}, "device-pkg-plan"};
+    plan_context.diagnostic = [&](const auto &event) { diagnostics.push_back(event); };
+    provider->storage->pcm_bytes_read = 0U;
+    const auto planned = registry.invoke(
+        "images.package_import.plan",
+        {{"imageId", opened->image_id},
+         {"documentId", "document-a-series-source-1"},
+         {"expectedRevision", opened->revision},
+         {"packages", {{{"fileRef", {{"rootId", "workspace"}, {"relativePath", "PadsDark.axksbac"}}}}}},
+         {"destination", {{"kind", "EXISTING_VOLUME"}, {"partitionIndex", 0U}, {"volumeName", "Original"}}}},
+        plan_context);
+    ASSERT_TRUE(planned) << planned.error().message;
+    ASSERT_TRUE(planned->at("valid").get<bool>());
+    EXPECT_EQ(provider->storage->pcm_bytes_read, 0U);
+    const auto planning_event = std::ranges::find_if(diagnostics, [](const auto &event) {
+        return event.value("event", "") == "package_import_plan_phase" && event.value("phase", "") == "planning";
+    });
+    ASSERT_NE(planning_event, diagnostics.end());
+    EXPECT_TRUE(planning_event->contains("fingerprintMs"));
+    EXPECT_TRUE(planning_event->contains("planRetainedMs"));
+    EXPECT_TRUE(planning_event->contains("capacityAdmissionMs"));
+    EXPECT_TRUE(planning_event->contains("verifyUnchangedMs"));
+    EXPECT_TRUE(planning_event->contains("transportReads"));
+    EXPECT_TRUE(planning_event->contains("transportReadBytes"));
+    EXPECT_TRUE(planning_event->contains("cacheHits"));
+
+    OperationContext apply_context{"owner", "req-apply", {}, nullptr, {}, {}, "device-pkg-apply"};
+    const auto applied = registry.invoke("images.package_import",
+                                         {{"planToken", planned->at("planToken").get<std::string>()}}, apply_context);
+    ASSERT_TRUE(applied) << applied.error().message;
+    EXPECT_EQ(applied->at("revision").get<std::uint64_t>(), 2U);
+    EXPECT_EQ(provider->storage->pcm_bytes_read, 0U);
+
+    const auto operations = devices.operations("owner");
+    ASSERT_TRUE(operations) << operations.error().message;
+    ASSERT_EQ(operations->size(), 1U);
+    EXPECT_EQ(operations->front().operation_id, "device-pkg-apply");
+    EXPECT_EQ(operations->front().kind, "edit");
+    EXPECT_EQ(operations->front().state, "committed");
+
+    const auto banks = images.objects({opened->image_id, "document-a-series-source-1"}, "owner", 100U, {}, "SBAC");
+    ASSERT_TRUE(banks) << banks.error().message;
+    EXPECT_TRUE(std::ranges::any_of(banks->items, [](const auto &item) { return item.name == "PadsDark"; }));
+
+    // Drop an obsolete pre-51deb4f operation record missing the required "kind" field and verify
+    // strict rejection identifies the offending record and field without touching the device.
+    const auto stale_dir = devices_dir / "operations" / "legacy-missing-kind";
+    std::filesystem::create_directories(stale_dir);
+    {
+        std::ofstream stale{stale_dir / "operation.json", std::ios::trunc};
+        stale
+            << R"({"operationId":"legacy-op","owner":"owner","targetId":"disk","mediaIdentity":"fake-card-1","state":"committed"})";
+    }
+    const auto listed = devices.operations("owner");
+    ASSERT_FALSE(listed);
+    EXPECT_EQ(listed.error().code, "device_state_unavailable");
+    EXPECT_NE(listed.error().message.find("legacy-missing-kind/operation.json"), std::string::npos);
+    EXPECT_NE(listed.error().message.find("kind"), std::string::npos);
+
+    const auto second_plan = registry.invoke(
+        "images.package_import.plan",
+        {{"imageId", opened->image_id},
+         {"documentId", "document-a-series-source-1"},
+         {"expectedRevision", 2U},
+         {"packages", {{{"fileRef", {{"rootId", "workspace"}, {"relativePath", "PadsDark.axksbac"}}}}}},
+         {"destination", {{"kind", "CREATE_VOLUME"}, {"partitionIndex", 0U}, {"volumeName", "SecondVol"}}}},
+        plan_context);
+    ASSERT_TRUE(second_plan) << second_plan.error().message;
+    const auto writes_before = provider->storage->writes;
+    OperationContext blocked_context{"owner", "req-blocked", {}, nullptr, {}, {}, "device-pkg-blocked"};
+    const auto blocked = registry.invoke(
+        "images.package_import", {{"planToken", second_plan->at("planToken").get<std::string>()}}, blocked_context);
+    ASSERT_FALSE(blocked);
+    EXPECT_EQ(blocked.error().code, "device_state_unavailable");
+    EXPECT_NE(blocked.error().message.find("legacy-missing-kind/operation.json"), std::string::npos);
+    EXPECT_NE(blocked.error().message.find("kind"), std::string::npos);
+    EXPECT_EQ(provider->storage->writes, writes_before);
 }
 } // namespace

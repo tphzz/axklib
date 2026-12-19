@@ -109,6 +109,7 @@ add_library(
   src/volume_capacity_replay.cpp
   src/volume_capacity_scan.cpp
   src/capacity_admission.cpp
+  src/planned_package_capacity.cpp
   src/capacity_filesystem.cpp
   src/error.cpp
   src/effects.cpp
@@ -224,6 +225,7 @@ target_compile_features(axk_core PUBLIC cxx_std_23)
 if(AXK_BUILD_BENCHMARKS)
   add_executable(axk_workflow_benchmark benchmarks/workflow_benchmark.cpp)
   target_compile_features(axk_workflow_benchmark PRIVATE cxx_std_23)
+  target_include_directories(axk_workflow_benchmark PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/internal")
   target_link_libraries(axk_workflow_benchmark PRIVATE axklib::audio nlohmann_json::nlohmann_json)
   axk_set_project_warnings(axk_workflow_benchmark)
 

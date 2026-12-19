@@ -64,4 +64,28 @@ describe('volume package HTTP source binding', () => {
             await expect(inspecting).rejects.toThrow(/changed/i);
         },
     );
+
+    it('forwards the planned imageId for device-write tracking on package and floppy imports', async () => {
+        const f = fixture();
+        f.invoke.mockResolvedValueOnce({ planToken: 'pkg-token-1' }).mockResolvedValueOnce({ jobId: 'job-pkg' });
+        await f.operations.planImageImport(1, [], { kind: 'EXISTING_VOLUME', partitionIndex: 0, volumeName: 'VOL' });
+        await f.operations.startImageImport('pkg-token-1');
+        expect(f.invoke).toHaveBeenLastCalledWith(
+            'images.package_import',
+            { planToken: 'pkg-token-1' },
+            expect.objectContaining({ idempotencyKey: expect.any(String), trackedImageId: 'image-one' }),
+        );
+
+        f.invoke.mockResolvedValueOnce({ planToken: 'flp-token-1' }).mockResolvedValueOnce({ jobId: 'job-flp' });
+        await f.operations.planFloppyImport(1, {
+            inspectionToken: 'insp-1',
+            destination: { kind: 'CREATE_VOLUME', partitionIndex: 0, volumeName: 'NEW' },
+        } as never);
+        await f.operations.startFloppyImport('flp-token-1');
+        expect(f.invoke).toHaveBeenLastCalledWith(
+            'images.floppy_import',
+            { planToken: 'flp-token-1' },
+            expect.objectContaining({ idempotencyKey: expect.any(String), trackedImageId: 'image-one' }),
+        );
+    });
 });

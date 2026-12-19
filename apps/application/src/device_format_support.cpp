@@ -47,8 +47,11 @@ Result<void> require_clear_carrier(const std::filesystem::path &directory, std::
             if (record->at("carrierFence").get<std::string>() == fence)
                 return std::unexpected(
                     Error{"device_recovery_required", "Resolve the existing carrier operation before writing"});
-        } catch (const Json::exception &) {
-            return std::unexpected(Error{"device_state_unavailable", "Device operation safety record is malformed"});
+        } catch (const Json::exception &error) {
+            return std::unexpected(
+                Error{"device_state_unavailable",
+                      std::format("Device operation safety record {}/operation.json is malformed: {}",
+                                  at->path().filename().string(), error.what())});
         }
     }
     if (error)

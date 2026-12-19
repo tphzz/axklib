@@ -34,6 +34,8 @@ import type {
 } from './transport';
 
 export class HttpPackageOperations {
+    private readonly planImageIds = new Map<string, string>();
+
     async startFloppyInspection(sources: FloppyInputLocation[]): Promise<JobState> {
         const job = await this.client.invoke<never>('images.floppy_import.inspect', {
             sources: sources.map((source) =>
@@ -55,13 +57,16 @@ export class HttpPackageOperations {
             expectedRevision: session.revision,
         });
         if (this.jobs.isJob(result)) throw new Error('Floppy planning unexpectedly returned a job');
+        if (result.planToken) this.planImageIds.set(result.planToken, session.remoteId);
         return result;
     }
     async startFloppyImport(planToken: string): Promise<JobState> {
+        const trackedImageId = this.planImageIds.get(planToken);
+        this.planImageIds.delete(planToken);
         const job = await this.client.invoke<never>(
             'images.floppy_import',
             { planToken },
-            { idempotencyKey: randomIdempotencyKey() },
+            { idempotencyKey: randomIdempotencyKey(), trackedImageId },
         );
         if (!this.jobs.isJob(job)) throw new Error('Floppy import did not return a job');
         return this.jobs.map(job);
@@ -123,6 +128,7 @@ export class HttpPackageOperations {
         policy?: CapacityPolicy,
     ): Promise<ImageSessionPackageImportPlan> {
         const session = this.imageSessions.get(sessionId);
+        if (replacePlanToken) this.planImageIds.delete(replacePlanToken);
         const result = await this.client.invoke<ImageSessionPackageImportPlan>('images.package_import.plan', {
             ...documentTarget(session),
             expectedRevision: session.revision,
@@ -135,19 +141,23 @@ export class HttpPackageOperations {
             ...(replacePlanToken ? { replacePlanToken } : {}),
         });
         if (this.jobs.isJob(result)) throw new Error('image package import planning unexpectedly returned a job');
+        if (result.planToken) this.planImageIds.set(result.planToken, session.remoteId);
         return result;
     }
 
     async releaseImageImportPlan(planToken: string): Promise<void> {
+        this.planImageIds.delete(planToken);
         const result = await this.client.invoke<{ released: true }>('images.package_import.release', { planToken });
         if (this.jobs.isJob(result)) throw new Error('image package plan release unexpectedly returned a job');
     }
 
     async startImageImport(planToken: string): Promise<JobState> {
+        const trackedImageId = this.planImageIds.get(planToken);
+        this.planImageIds.delete(planToken);
         const job = await this.client.invoke<never>(
             'images.package_import',
             { planToken },
-            { idempotencyKey: randomIdempotencyKey() },
+            { idempotencyKey: randomIdempotencyKey(), trackedImageId },
         );
         if (!this.jobs.isJob(job)) throw new Error('images.package_import did not return a job');
         return this.jobs.map(job);

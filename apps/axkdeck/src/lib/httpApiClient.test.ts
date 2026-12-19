@@ -593,4 +593,49 @@ describe('AxklibHttpApiClient', () => {
 
         expect(socket.close).toHaveBeenCalledWith(1002, 'Invalid job event');
     });
+
+    it('tracks physical device writes via options.trackedImageId when request input omits imageId', async () => {
+        vi.spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce(
+                jsonResponse({
+                    data: {
+                        apiVersion: 'v1',
+                        operations: [
+                            {
+                                id: 'images.package_import',
+                                method: 'POST',
+                                route: '/api/v1/image-session-package-imports',
+                                operationClass: 'WRITE',
+                                implemented: true,
+                            },
+                        ],
+                    },
+                }),
+            )
+            .mockResolvedValueOnce(jsonResponse({ data: { jobId: 'job-usb-1' } }, 202));
+        const client = new AxklibHttpApiClient(
+            { baseUrl: 'http://localhost/api/v1', bearerToken: 'token' },
+            localStorage,
+        );
+        client.deviceWrites.bind('usb-image-1', {
+            kind: 'device',
+            reference: { sessionId: 'dev-1', targetId: 'target-1' },
+            displayName: 'USB Disk',
+        });
+
+        await client.invoke(
+            'images.package_import',
+            { planToken: 'plan-1' },
+            { idempotencyKey: 'idem-usb-1', trackedImageId: 'usb-image-1' },
+        );
+
+        expect(client.deviceWrites.pending()).toEqual([
+            expect.objectContaining({
+                operationId: 'idem-usb-1',
+                operation: 'images.package_import',
+                jobId: 'job-usb-1',
+            }),
+        ]);
+        client.deviceWrites.terminal('job-usb-1');
+    });
 });

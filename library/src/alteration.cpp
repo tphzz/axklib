@@ -305,12 +305,7 @@ prepare_sfs_package_import_impl(std::shared_ptr<const RandomAccessReader> source
     if (!patches)
         return std::unexpected{patches.error()};
     auto overlay = patched_reader(source, *patches);
-    if (auto validated = validate_package_result(overlay, source_path, packages, plan, cancellation); !validated) {
-        return std::unexpected{validated.error()};
-    }
-    OpenOptions options;
-    options.cancellation = cancellation;
-    auto actual = open_image(overlay, source_path, options);
+    auto actual = validate_package_result(overlay, source_path, packages, plan, cancellation);
     if (!actual)
         return std::unexpected{actual.error()};
     std::vector<detail::CapacityDestination> destinations;

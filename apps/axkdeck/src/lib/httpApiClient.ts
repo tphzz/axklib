@@ -205,7 +205,7 @@ export class AxklibHttpApiClient {
     async invoke<Result>(
         operationId: string,
         input: Record<string, unknown> = {},
-        options: { idempotencyKey?: string } = {},
+        options: { idempotencyKey?: string; trackedImageId?: string } = {},
     ): Promise<Result | ApiJobSnapshot> {
         if (!this.capabilities) await this.discover();
         const operation = this.operations.get(operationId);
@@ -243,7 +243,7 @@ export class AxklibHttpApiClient {
         const requestInput = this.routeCounts.get(routeKey) === 1 ? input : { ...input, operationId };
         const tracked =
             operation.operationClass === 'WRITE'
-                ? this.deviceWrites.begin(input.imageId, operationId, options.idempotencyKey)
+                ? this.deviceWrites.begin(options.trackedImageId ?? input.imageId, operationId, options.idempotencyKey)
                 : undefined;
         const result = await this.request<Result | ApiJobSnapshot>(
             operation.method,

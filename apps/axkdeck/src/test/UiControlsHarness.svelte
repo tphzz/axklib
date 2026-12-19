@@ -38,6 +38,14 @@
     let rename = $state(false);
     let picker = $state(false);
     let nested = $state(false);
+    let importModal = $state(false);
+    let importModalPartition = $state(0);
+    let importModalVolume = $state('Volume 01');
+    let importModalMode = $state<'existing' | 'create'>('existing');
+    const manyVolumes = Array.from({ length: 40 }, (_, index) => {
+        const name = `Volume ${String(index + 1).padStart(2, '0')}`;
+        return { partitionIndex: 0, name: 'PARTITION 1', volumeName: name, label: name };
+    });
     let partition = $state(0);
     let volume = $state('Strings');
     let mode = $state<'existing' | 'create'>('existing');
@@ -107,6 +115,7 @@
         <button type="button" class="secondary-button" onclick={() => (disabled = !disabled)}>Toggle fieldset</button>
         <button type="button" class="secondary-button" onclick={() => (rename = true)}>Rename fixture volume</button>
         <button type="button" class="secondary-button" onclick={() => (picker = true)}>Open control dialog</button>
+        <button type="button" class="secondary-button" onclick={() => (importModal = true)}>Open import dialog</button>
         <output aria-label="Selection changes">{changes}</output>
     </section>
     <div class="log-slot"><LogViewerHarness /></div>
@@ -162,6 +171,44 @@
             </div>
         </div>
     {/if}
+    {#if importModal}
+        <div class="dialog-backdrop">
+            <div
+                class="dialog-shell"
+                role="dialog"
+                aria-modal="true"
+                aria-label="Import destination dialog"
+                use:modal={{ onescape: () => (importModal = false) }}
+            >
+                <header class="dialog-header"><h2>Import packages</h2></header>
+                <div class="clipped-import-content">
+                    <ImportDestinationChooser
+                        mode={importModalMode}
+                        partitionIndex={importModalPartition}
+                        volumeName={importModalVolume}
+                        partitions={[
+                            { partitionIndex: 0, name: 'PARTITION 1' },
+                            { partitionIndex: 1, name: 'PARTITION 2' },
+                        ]}
+                        volumes={manyVolumes}
+                        disabled={false}
+                        onmode={(next) => (importModalMode = next)}
+                        onpartition={(next) => (importModalPartition = next)}
+                        onvolume={(next, name) => {
+                            importModalPartition = next ?? 0;
+                            importModalVolume = name;
+                        }}
+                        onname={(name) => (importModalVolume = name)}
+                    />
+                </div>
+                <footer class="dialog-footer">
+                    <button class="secondary-button" type="button" onclick={() => (importModal = false)}
+                        >Close import dialog</button
+                    >
+                </footer>
+            </div>
+        </div>
+    {/if}
 </main>
 
 <style>
@@ -210,5 +257,11 @@
     }
     .log-slot :global(.log-viewer) {
         height: 200px;
+    }
+    .clipped-import-content {
+        display: grid;
+        gap: 10px;
+        padding: 12px 14px;
+        overflow: hidden;
     }
 </style>

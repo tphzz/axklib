@@ -11,18 +11,23 @@
 #include <string>
 #include <system_error>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <gtest/gtest.h>
 
 #include "axklib/alteration.hpp"
+#include "axklib/alteration_transaction.hpp"
 #include "axklib/audio.hpp"
 #include "axklib/bytes.hpp"
 #include "axklib/capacity_admission_internal.hpp"
+#include "axklib/catalog_internal.hpp"
 #include "axklib/filesystem_edit.hpp"
 #include "axklib/filesystem_transaction.hpp"
 #include "axklib/io.hpp"
+#include "axklib/package.hpp"
 #include "axklib/package_archive.hpp"
+#include "axklib/package_import_planning.hpp"
 #include "axklib/sequence.hpp"
 #include "axklib/sfs.hpp"
 #include "axklib/sfs_allocation.hpp"
@@ -584,6 +589,161 @@ TEST_F(VolumeCapacityScan, NewProgramReferencesAreInspectedWithoutPayloadGrowth)
     EXPECT_EQ(profile.status, axk::VolumeCapacityStatus::fits);
     EXPECT_EQ(profile.resident_bytes, 111280U + 336U * 2U + 472U + 72U);
     ASSERT_TRUE(axk::alter_hds(image_path, manifest, folder / "assigned.hds"));
+}
+
+TEST_F(VolumeCapacityScan, PlannedPackageCapacityMatchesOverlayWithoutReadingPcm) {
+    axk::Waveform large_wave;
+    large_wave.format = {1U, 2U, 44100U};
+    large_wave.frame_count = 131072U;
+    large_wave.pcm.resize(262144U, std::byte{0x2a});
+    const auto large_wav_path = folder / "large.wav";
+    ASSERT_TRUE(axk::write_wav_atomic(large_wav_path, large_wave));
+
+    axk::VolumeSpec untouched;
+    untouched.name = "Untouched";
+    untouched.waveforms.push_back({"uwave", "UntouchedWave", large_wav_path, 60U, {}});
+    axk::SampleSpec untouched_sample;
+    untouched_sample.name = "UntouchedSmp";
+    untouched_sample.waveform_id = "uwave";
+    untouched.samples.push_back(untouched_sample);
+
+    axk::VolumeSpec existing;
+    existing.name = "Existing";
+    existing.waveforms.push_back({"ewave", "SharedWave", folder / "wave.wav", 60U, {}});
+    for (const auto *sample_name : {"Removed", "Shared"}) {
+        axk::SampleSpec sample;
+        sample.name = sample_name;
+        sample.waveform_id = "ewave";
+        existing.samples.push_back(sample);
+    }
+    existing.programs.push_back({1U, "Prog1", {{"SBNK", "Shared"}}});
+
+    const auto target_initial = folder / "target-initial.hds";
+    const auto target_path = folder / "target.hds";
+    const auto written_initial =
+        axk::write_hds_image({"1.0", 8U * 1024U * 1024U, {{"P", {untouched, existing}}}}, target_initial);
+    ASSERT_TRUE(written_initial) << written_initial.error().message;
+    // Delete one sample so Existing/SBNK contains a reusable deleted directory slot.
+    axk::DeleteSampleOperation remove_sample{axk::PartitionIndex{0U}, "Existing", "Removed"};
+    ASSERT_TRUE(axk::alter_hds(target_initial, {"1.0", {{"remove", remove_sample}}}, target_path));
+
+    axk::VolumeSpec source_vol;
+    source_vol.name = "SourcePkg";
+    source_vol.waveforms.push_back({"swave", "SharedWave", folder / "wave.wav", 60U, {}});
+    source_vol.waveforms.push_back({"nwave", "NewWave", folder / "wave.wav", 60U, {}});
+    axk::SampleSpec shared_pkg_sample;
+    shared_pkg_sample.name = "Shared";
+    shared_pkg_sample.waveform_id = "swave";
+    axk::SampleSpec added_pkg_sample;
+    added_pkg_sample.name = "Added";
+    added_pkg_sample.waveform_id = "nwave";
+    source_vol.samples.push_back(shared_pkg_sample);
+    source_vol.samples.push_back(added_pkg_sample);
+    source_vol.sample_banks.push_back({"PadBank", {"Shared", "Added"}});
+    const auto pkg_source_path = folder / "pkg-source.hds";
+    ASSERT_TRUE(axk::write_hds_image({"1.0", 8U * 1024U * 1024U, {{"P", {source_vol}}}}, pkg_source_path));
+    const auto pkg_media = axk::open_media(pkg_source_path);
+    ASSERT_TRUE(pkg_media) << pkg_media.error().message;
+    axk::PackageRootSelector root_selector;
+    root_selector.kind = axk::PackageRootKind::sbac;
+    root_selector.partition_index = std::uint8_t{0U};
+    root_selector.volume_name = "SourcePkg";
+    root_selector.object_name = "PadBank";
+    const std::array<axk::PackageRootSelector, 1> selectors{root_selector};
+    const auto built = axk::build_portable_package(*pkg_media, selectors);
+    ASSERT_TRUE(built) << built.error().message;
+    const std::array<axk::PortablePackage, 1> packages{built->package};
+
+    const auto assert_same_admission = [](const axk::VolumeCapacityAdmission &left,
+                                          const axk::VolumeCapacityAdmission &right) {
+        EXPECT_EQ(left.target, right.target);
+        EXPECT_EQ(left.allowed, right.allowed);
+        ASSERT_EQ(left.reports.size(), right.reports.size());
+        for (std::size_t index = 0U; index < left.reports.size(); ++index) {
+            const auto &a = left.reports[index];
+            const auto &b = right.reports[index];
+            EXPECT_EQ(a.partition, b.partition);
+            EXPECT_EQ(a.volume_directory, b.volume_directory);
+            EXPECT_EQ(a.volume_name, b.volume_name);
+            EXPECT_EQ(a.object_counts, b.object_counts);
+            ASSERT_EQ(a.profiles.size(), b.profiles.size());
+            for (std::size_t p = 0U; p < a.profiles.size(); ++p) {
+                EXPECT_EQ(a.profiles[p].target, b.profiles[p].target);
+                EXPECT_EQ(a.profiles[p].status, b.profiles[p].status);
+                EXPECT_EQ(a.profiles[p].minimum_resident_bytes, b.profiles[p].minimum_resident_bytes);
+                EXPECT_EQ(a.profiles[p].minimum_resident_slots, b.profiles[p].minimum_resident_slots);
+                EXPECT_EQ(a.profiles[p].resident_bytes, b.profiles[p].resident_bytes);
+                EXPECT_EQ(a.profiles[p].peak_bytes, b.profiles[p].peak_bytes);
+                EXPECT_EQ(a.profiles[p].peak_slots, b.profiles[p].peak_slots);
+                ASSERT_EQ(a.profiles[p].reasons.size(), b.profiles[p].reasons.size());
+            }
+        }
+    };
+
+    const axk::VolumeCapacityPolicy policy{axk::ASeriesLoadTarget::a4000_a5000};
+    for (const bool create_new : {true, false}) {
+        SCOPED_TRACE(create_new ? "new_volume" : "existing_volume");
+        auto guarded = std::make_shared<MetadataReader>(axk::FileReader::open(target_path).value());
+        const auto opened_media = axk::open_media(guarded, target_path);
+        ASSERT_TRUE(opened_media) << opened_media.error().message;
+        const auto &container = std::get<axk::Container>(opened_media->storage());
+        const auto catalog = axk::detail::build_object_catalog(container, 64U * 1024U * 1024U, {},
+                                                               axk::MediaObjectReadMode::decoded_metadata);
+        ASSERT_TRUE(catalog) << catalog.error().message;
+        std::vector<const axk::ObjectSnapshot *> catalog_ptrs;
+        catalog_ptrs.reserve(catalog->objects.size());
+        for (const auto &object : catalog->objects)
+            catalog_ptrs.push_back(&object);
+
+        const auto &records = container.partitions().front().records;
+        const auto untouched_wave = std::ranges::find_if(records, [](const axk::IndexRecord &record) {
+            return record.object_type == "SMPL" && record.data_size > 200000U;
+        });
+        ASSERT_NE(untouched_wave, records.end());
+        const auto untouched_pcm_begin = physical_offset(container, *untouched_wave) + 0xacU;
+        const auto untouched_pcm_end = untouched_pcm_begin + 262144U;
+
+        axk::PackageImportRequest request;
+        axk::PackageRootDestination destination;
+        destination.package_index = 0U;
+        destination.root_index = 0U;
+        destination.partition_index = 0U;
+        destination.volume_name = create_new ? "FreshVol" : "Existing";
+        destination.create_destination = create_new;
+        request.root_destinations.push_back(destination);
+
+        const auto digest = axk::package_internal::sha256_reader(*axk::FileReader::open(target_path).value());
+        ASSERT_TRUE(digest) << digest.error().message;
+        const auto snapshot_id = axk::package_internal::hex_digest(*digest);
+        axk::package_import_internal::RetainedPackageImportStats stats;
+        const axk::package_import_internal::RetainedPackageImportTarget retained{
+            guarded, target_path, &*opened_media, snapshot_id, catalog_ptrs, catalog->issues, &stats, true};
+        const auto plan = axk::package_import_internal::plan_package_import_retained(retained, packages, request);
+        ASSERT_TRUE(plan) << plan.error().message;
+        ASSERT_TRUE(plan->valid()) << (plan->conflicts.empty() ? "" : plan->conflicts.front().message);
+
+        // New-volume planned capacity must perform zero reads on the target container;
+        // existing-volume planned capacity must never touch the large untouched SMPL PCM.
+        if (create_new) {
+            guarded->pcm_begin = 0U;
+            guarded->pcm_end = guarded->size();
+        } else {
+            guarded->pcm_begin = untouched_pcm_begin;
+            guarded->pcm_end = untouched_pcm_end;
+        }
+        guarded->armed = true;
+        const auto direct =
+            axk::detail::inspect_planned_sfs_package_capacity(container, packages, *plan, catalog_ptrs, policy);
+        ASSERT_TRUE(direct) << direct.error().message;
+
+        // Apply-time overlay preparation must also never read the untouched SMPL PCM.
+        guarded->pcm_begin = untouched_pcm_begin;
+        guarded->pcm_end = untouched_pcm_end;
+        const auto overlay = axk::detail::prepare_sfs_package_import_verified(guarded, target_path, packages, *plan,
+                                                                              snapshot_id, {}, nullptr, policy);
+        ASSERT_TRUE(overlay) << overlay.error().message;
+        assert_same_admission(*direct, overlay->capacity);
+    }
 }
 
 } // namespace

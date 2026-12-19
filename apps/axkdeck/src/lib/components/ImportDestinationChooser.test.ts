@@ -211,4 +211,53 @@ describe('ImportDestinationChooser', () => {
 
         style.remove();
     });
+
+    it('portals the volume listbox to an enclosing modal dialog, scrolls active options, and closes on Tab or disable', async () => {
+        const dialog = document.createElement('div');
+        dialog.setAttribute('role', 'dialog');
+        dialog.setAttribute('aria-modal', 'true');
+        const clipped = document.createElement('div');
+        clipped.style.overflow = 'hidden';
+        dialog.append(clipped);
+        document.body.append(dialog);
+
+        const manyVolumes = Array.from({ length: 40 }, (_, index) => ({
+            partitionIndex: 0,
+            name: 'SOUNDS 01',
+            volumeName: `VOL_${String(index + 1).padStart(2, '0')}`,
+            label: `SOUNDS 01 / VOL_${String(index + 1).padStart(2, '0')}`,
+        }));
+        const scrollSpy = vi.fn();
+        const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+        HTMLElement.prototype.scrollIntoView = scrollSpy;
+        try {
+            const result = render(ImportDestinationChooser, {
+                target: clipped,
+                props: props({ volumes: manyVolumes, volumeName: 'VOL_35' }),
+            });
+            const combobox = within(dialog).getByRole('combobox', { name: 'Destination volume' });
+            await fireEvent.click(combobox);
+
+            const listbox = within(dialog).getByRole('listbox', { name: 'Volumes' });
+            expect(listbox.parentElement).toBe(dialog);
+            expect(clipped.contains(listbox)).toBe(false);
+            expect(within(listbox).getAllByRole('option')).toHaveLength(40);
+            expect(destinationSource).toMatch(/\.volume-options\s*\{[^}]*position:\s*fixed;[^}]*z-index:\s*2000;/s);
+            expect(scrollSpy).toHaveBeenCalled();
+
+            await fireEvent.keyDown(combobox, { key: 'End' });
+            expect(combobox.getAttribute('aria-activedescendant')).toContain('-39');
+
+            await fireEvent.keyDown(combobox, { key: 'Tab' });
+            expect(within(dialog).queryByRole('listbox', { name: 'Volumes' })).toBeNull();
+
+            await fireEvent.click(combobox);
+            expect(within(dialog).getByRole('listbox', { name: 'Volumes' })).toBeTruthy();
+            await result.rerender({ ...props({ volumes: manyVolumes, volumeName: 'VOL_35', disabled: true }) });
+            expect(within(dialog).queryByRole('listbox', { name: 'Volumes' })).toBeNull();
+        } finally {
+            HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+            dialog.remove();
+        }
+    });
 });

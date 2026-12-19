@@ -61,7 +61,9 @@ Result<Json> load_json(const std::filesystem::path &path) {
         return std::unexpected(Error{"device_state_unavailable", read.error().message});
     auto parsed = Json::parse(text, nullptr, false);
     if (parsed.is_discarded() || !parsed.is_object())
-        return std::unexpected(Error{"device_state_unavailable", "device operation record is malformed"});
+        return std::unexpected(Error{"device_state_unavailable",
+                                     std::format("device operation record {}/{} is malformed JSON",
+                                                 path.parent_path().filename().string(), path.filename().string())});
     return parsed;
 }
 

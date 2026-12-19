@@ -340,10 +340,10 @@ Result<TransactionState> prepare_sfs_package_import_state(std::shared_ptr<const 
                                                           ProgressSink *progress);
 std::shared_ptr<const RandomAccessReader> patched_reader(std::shared_ptr<const RandomAccessReader> source,
                                                          std::span<const detail::AlterationPatch> patches);
-Result<void> validate_package_result(std::shared_ptr<const RandomAccessReader> reader,
-                                     const std::filesystem::path &source_path,
-                                     std::span<const PortablePackage> packages, const PackageImportPlan &plan,
-                                     const CancellationToken &cancellation);
+Result<Container> validate_package_result(std::shared_ptr<const RandomAccessReader> reader,
+                                          const std::filesystem::path &source_path,
+                                          std::span<const PortablePackage> packages, const PackageImportPlan &plan,
+                                          const CancellationToken &cancellation);
 Result<void> validate_package_result(const std::filesystem::path &temporary, std::span<const PortablePackage> packages,
                                      const PackageImportPlan &plan, const CancellationToken &cancellation);
 Result<std::string> file_snapshot_id(const std::filesystem::path &path, const CancellationToken &cancellation);
