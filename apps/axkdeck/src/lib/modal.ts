@@ -16,6 +16,10 @@ const modalStack: ModalEntry[] = [];
 const inertBackground = new Map<HTMLElement, boolean>();
 let activeModalCount = 0;
 
+export function hasOpenModal(): boolean {
+    return modalStack.length > 0;
+}
+
 function retainScrollbarMode(): () => void {
     if (activeModalCount === 0) {
         const measurement = document.createElement('div');

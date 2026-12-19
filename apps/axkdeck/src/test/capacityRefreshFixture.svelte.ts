@@ -221,7 +221,7 @@ export function capacityRefreshFixture() {
                 mediaConversionAvailable: false,
                 allocationInspectionAvailable: false,
                 samplerOrderingEnabled: true,
-                openConnectionSettings: noop,
+                openSettings: noop,
                 openImage: noop,
                 createImage: noop,
                 closeImage: noop,

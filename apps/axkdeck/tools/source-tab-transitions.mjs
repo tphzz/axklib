@@ -36,7 +36,7 @@ export async function checkSourceTabTransitions(browser, base, output) {
                 const style = getComputedStyle(node), line = getComputedStyle(node, '::after');
                 return { height: node.getBoundingClientRect().height, fontSize: style.fontSize, radius: style.borderRadius, left: line.left, right: line.right, lineHeight: line.height, color: line.backgroundColor };
             });
-            assert.deepEqual(geometry, { height: 32, fontSize: '11px', radius: '0px', left: '0px', right: '0px', lineHeight: '2px', color: 'rgb(104, 151, 187)' });
+            assert.deepEqual(geometry, { height: 32, fontSize: '11px', radius: '0px', left: '0px', right: '0px', lineHeight: '2px', color: 'rgb(101, 147, 184)' });
             assert.deepEqual(errors, []);
             await page.screenshot({ path: resolve(output, `source-tab-transition-${leaveFocus ? 'departed' : 'retained'}.png`) });
             results.push({ leaveFocus, busyFocus, geometry, passed: true });

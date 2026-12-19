@@ -230,11 +230,11 @@ describe('App panel layout', () => {
         dialog = await openBank();
         expect(within(dialog).getByRole('button', { name: 'a4k/a5k' }).getAttribute('aria-pressed')).toBe('true');
         await cancelDialog(dialog);
-        await fireEvent.click(screen.getByRole('button', { name: 'Preferences' }));
-        dialog = await screen.findByRole('dialog', { name: 'Preferences' });
+        await fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+        dialog = await screen.findByRole('dialog', { name: 'Settings' });
         await fireEvent.click(within(dialog).getByRole('button', { name: 'a3k' }));
         await fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-        await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Preferences' })).toBeNull());
+        await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull());
         expect(save).toHaveBeenCalledWith('A3000');
         dialog = await openImport();
         expect(
@@ -495,6 +495,27 @@ describe('App panel layout', () => {
         await fireEvent.click(brand);
         expect(await screen.findByRole('dialog', { name: 'About axkdeck' })).toBeTruthy();
         expect(mocks.desktopBuildInfo).toHaveBeenCalledOnce();
+    });
+
+    it('blocks Ctrl+, from stacking Settings over AboutDialog and opens Settings after About closes', async () => {
+        const runtime = window as unknown as { __TAURI_INTERNALS__?: unknown };
+        runtime.__TAURI_INTERNALS__ = {};
+        try {
+            renderAcknowledgedApp();
+            await fireEvent.click(screen.getByRole('button', { name: 'About axkdeck' }));
+            const about = await screen.findByRole('dialog', { name: 'About axkdeck' });
+
+            await fireEvent.keyDown(window, { key: ',', ctrlKey: true });
+            expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull();
+
+            await fireEvent.click(within(about).getByRole('button', { name: 'Close' }));
+            expect(screen.queryByRole('dialog', { name: 'About axkdeck' })).toBeNull();
+
+            await fireEvent.keyDown(window, { key: ',', ctrlKey: true });
+            expect(await screen.findByRole('dialog', { name: 'Settings' })).toBeTruthy();
+        } finally {
+            delete runtime.__TAURI_INTERNALS__;
+        }
     });
 
     it('keeps one stable toolbar across all side-panel combinations', async () => {

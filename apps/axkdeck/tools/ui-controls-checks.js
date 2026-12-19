@@ -9,21 +9,21 @@ window.runUiControlsChecks = async function () {
     for (let i = 0; i < 40 && !labelled('Output'); i++) await settle();
     for (const name of ['Image', 'Output', 'Controller', 'Destination partition', 'Destination volume', 'Import mode', 'Level']) {
         const control = labelled(name), style = getComputedStyle(control);
-        check(style.color === 'rgb(192, 200, 207)', `${name}: shared value color`);
+        check(style.color === 'rgb(200, 208, 216)', `${name}: shared value color`);
         check(style.fontSize === '11px' && style.fontWeight === '400', `${name}: shared 11px regular typography`);
-        check(style.backgroundColor === 'rgb(11, 13, 15)', `${name}: shared field background`);
+        check(style.backgroundColor === 'rgb(14, 16, 19)', `${name}: shared field background`);
         await click(control);
         const popup = document.getElementById(control.getAttribute('aria-controls'));
         if (!popup) throw new Error(`${name}: missing popup`);
         const bounds = popup.getBoundingClientRect(), popupStyle = getComputedStyle(popup);
-        check(popupStyle.backgroundColor === 'rgb(16, 21, 22)', `${name}: opaque shared popup background`);
+        check(popupStyle.backgroundColor === 'rgb(22, 26, 30)', `${name}: opaque shared popup background`);
         check(popupStyle.color === style.color && popupStyle.fontSize === style.fontSize, `${name}: matching popup typography`);
         check(bounds.left >= -1 && bounds.right <= innerWidth + 1 && bounds.top >= -1 && bounds.bottom <= innerHeight + 1, `${name}: viewport-clamped popup`);
         const active = popup.querySelector('.active');
         if (active) {
             const activeStyle = getComputedStyle(active);
-            check(activeStyle.backgroundColor === 'rgb(41, 73, 88)', `${name}: blue active background`);
-            check(activeStyle.color === 'rgb(192, 200, 207)', `${name}: readable active text`);
+            check(activeStyle.backgroundColor === 'rgb(35, 60, 80)', `${name}: blue active background`);
+            check(activeStyle.color === 'rgb(200, 208, 216)', `${name}: readable active text`);
         }
         measurements.push({ name, color: style.color, font: style.fontSize, weight: style.fontWeight, popup: popupStyle.backgroundColor, bounds: bounds.toJSON() });
         await key(control, 'Escape');

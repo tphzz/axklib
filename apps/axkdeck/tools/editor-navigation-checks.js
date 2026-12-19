@@ -61,7 +61,7 @@ window.runEditorNavigationChecks = async () => {
                 if (!active) continue;
                 const underline = getComputedStyle(active, '::after');
                 check(underline.left === '0px' && underline.right === '0px' && underline.height === '2px' && underline.borderRadius === '0px', `${label}: ${kind} full-width square underline`);
-                check(underline.backgroundColor === 'rgb(104, 151, 187)' && underline.opacity === '1', `${label}: ${kind} blue selected underline`);
+                check(underline.backgroundColor === 'rgb(101, 147, 184)' && underline.opacity === '1', `${label}: ${kind} blue selected underline`);
                 const button = getComputedStyle(active);
                 check(button.borderRadius === '0px' && button.borderLeftWidth === '0px' && button.fontSize === '11px', `${label}: ${kind} flat compact tabs at every level`);
                 check(Math.abs(parseFloat(getComputedStyle(strip).height) - 32) <= 0.01, `${label}: ${kind} matching tab-strip height`);

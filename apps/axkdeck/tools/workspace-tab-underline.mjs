@@ -29,6 +29,6 @@ export async function checkWorkspaceTabUnderline(tabs, label) {
     assert.equal(geometry.opacity, '1', `${label}: active underline is visible`);
     assert.equal(geometry.transform, 'none', `${label}: active underline is not shortened`);
     assert(Math.abs(geometry.buttonWidth - geometry.underlineWidth) < 0.5, `${label}: underline spans padding and icon`);
-    assert.equal(geometry.color, 'rgb(204, 120, 50)', `${label}: canonical brand underline`);
+    assert.equal(geometry.color, 'rgb(201, 138, 74)', `${label}: canonical brand underline`);
     return geometry;
 }

@@ -116,7 +116,7 @@ function setup() {
         sequenceExportAvailable: false,
         mediaConversionAvailable: false,
         allocationInspectionAvailable: false,
-        openConnectionSettings: vi.fn(),
+        openSettings: vi.fn(),
         openImage: vi.fn(),
         createImage: vi.fn(),
         closeImage: vi.fn(),

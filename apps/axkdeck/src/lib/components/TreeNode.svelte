@@ -314,8 +314,7 @@
                 >
                 <span class="tree-item-name" style:white-space="pre">{item.name}</span>
                 {#if metadata}<span class="tree-item-metadata">{metadata}</span>{/if}
-                {#if item.kind === 'disk'}<span class="size-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"
-                    ></span>{/if}
+                {#if item.kind === 'disk'}<span class="tree-disk-dot" aria-hidden="true"></span>{/if}
             </button>
             {#if loadCompletePartition}
                 {#if partitionCapacity}
@@ -408,6 +407,14 @@
 <style>
     .tree-row {
         position: relative;
+    }
+
+    .tree-disk-dot {
+        width: 5px;
+        height: 5px;
+        flex: none;
+        border-radius: 50%;
+        background: var(--color-success);
     }
 
     .partition-summary-row {

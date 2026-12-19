@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { onDestroy, tick, untrack } from 'svelte';
+    import { tick, untrack } from 'svelte';
     import WorkspaceShell from '../../workspace/WorkspaceShell.svelte';
     import DocumentSelector from '../../workspace/DocumentSelector.svelte';
     import ImageSelector from '../../workspace/ImageSelector.svelte';
@@ -86,9 +86,6 @@
     );
     const exportFiles = (entries: FilesystemEntry[]) => fileExporter?.open(files?.revision ?? 0, entries);
     const fileDiagnostics = $derived(source?.diagnostics ?? []);
-    onDestroy(() => {
-        void workspace.interfaceScaling?.dispose();
-    });
 
     $effect(() => {
         const sessionId = workspace.sessionId;
@@ -345,7 +342,6 @@
             {imageActions}
             documentSelector={documents}
             viewState={(mode === 'files' ? rememberFiles : remember)('shell', shellViewState)}
-            interfaceScaling={workspace.interfaceScaling}
             isDesktop={workspace.isDesktop}
             bind:inspectorOpen
             lowerOpen={state.lowerOpen}
@@ -362,7 +358,7 @@
             filesAvailable={Boolean(files?.available || files?.error)}
             onmodechange={(value) => void changeMode(value)}
             onabout={openAbout}
-            onconnection={workspace.openConnectionSettings}
+            onsettings={workspace.openSettings}
             presentation={mode === 'device'
                 ? presentation
                 : { navigation: fileNavigation, content: fileContent, inspector: fileInspector }}

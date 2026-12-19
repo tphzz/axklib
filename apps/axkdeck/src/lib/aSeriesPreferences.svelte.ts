@@ -11,6 +11,7 @@ interface PreferencesAdapter {
 export class ASeriesPreferences {
     generation = $state<ASeriesGeneration>('A3000');
     loadError = $state('');
+    loaded = $state(false);
     readonly ready: Promise<void>;
 
     constructor(
@@ -26,6 +27,9 @@ export class ASeriesPreferences {
             })
             .catch((error) => {
                 this.loadError = String(error);
+            })
+            .finally(() => {
+                this.loaded = true;
             });
     }
 

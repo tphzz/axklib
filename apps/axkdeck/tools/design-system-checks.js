@@ -40,7 +40,7 @@ window.runDesignSystemChecks = async function () {
     check(ratio(style(field).borderColor, style(field).backgroundColor) >= 3, 'Field boundary contrast');
     check(ratio(style(field, '::placeholder').color, style(field).backgroundColor) >= 4.5, 'Placeholder contrast');
     const selected = document.querySelector('[data-fixture=selected]');
-    check(style(selected).backgroundColor === 'rgb(41, 73, 88)' && style(selected).backgroundImage === 'none', 'Selected row uses the shared opaque surface');
+    check(style(selected).backgroundColor === 'rgb(35, 60, 80)' && style(selected).backgroundImage === 'none', 'Selected row uses the shared opaque surface');
     check(style(document.querySelector('[data-fixture=active]')).backgroundColor === 'rgba(0, 0, 0, 0)', 'Active-only row is not selected');
     const editor = document.querySelector('[aria-label="Editor switch"]'), diagnostic = document.querySelector('[aria-label="Diagnostic switch"]');
     check(editor.getBoundingClientRect().right <= diagnostic.getBoundingClientRect().left, 'Switch fixture hosts must not overlap');

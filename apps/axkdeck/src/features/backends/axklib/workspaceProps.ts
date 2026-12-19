@@ -3,7 +3,6 @@ import type { CatalogWorkflow } from '../../catalog/workflow.svelte';
 import type { AudioImportWorkflow } from '../../import/audioWorkflow.svelte';
 import type { SequenceImportWorkflow } from '../../import/sequenceWorkflow.svelte';
 import type { MutationWorkflow } from '../../mutation/workflow.svelte';
-import type { InterfaceScaleController } from '../../../lib/interfaceScale';
 import type { ImageLocation } from '../../../lib/storageLocations';
 import type { ImageTransport, OpenedImage } from '../../../lib/transport';
 import type {
@@ -47,7 +46,6 @@ export interface WorkspaceProps {
     filesMutations?: (sessionId: number) => FilesystemMutationDriver;
     filesExports?: (sessionId: number) => FilesystemExportActions;
     filesImports?: (sessionId: number) => AxklibFilesystemImports;
-    interfaceScaling?: InterfaceScaleController | null;
     isDesktop: boolean;
     workspaceTabs: WorkspaceTab[];
     workspaceView: WorkspaceView;
@@ -92,7 +90,7 @@ export interface WorkspaceProps {
     mediaConversionAvailable: boolean;
     allocationInspectionAvailable: boolean;
     samplerOrderingEnabled?: boolean;
-    openConnectionSettings: () => void;
+    openSettings: () => void;
     openImage: () => void;
     createImage: () => void;
     closeImage: () => void;

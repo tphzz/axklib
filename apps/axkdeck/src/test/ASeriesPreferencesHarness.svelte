@@ -8,7 +8,7 @@
     import type { SampleStorageFormat } from '../lib/objectEditing';
     import type { HardDiskCreationProfile, HardDiskCreationProfileId, ImageTransport } from '../lib/transport';
     import { serverDirectoryLocation } from '../lib/storageLocations';
-    import PreferencesDialog from '../lib/components/PreferencesDialog.svelte';
+    import SettingsDialog from '../lib/components/SettingsDialog.svelte';
     import AssignSampleBankDialog from '../lib/components/AssignSampleBankDialog.svelte';
     import CreateImagePanel from '../lib/components/CreateImagePanel.svelte';
     import { modal } from '../lib/modal';
@@ -112,7 +112,7 @@
 </main>
 
 {#if dialog === 'preferences'}
-    <PreferencesDialog {preferences} oncancel={() => (dialog = null)} onsaved={() => (dialog = null)} />
+    <SettingsDialog isDesktop={false} {preferences} onclose={() => (dialog = null)} />
 {:else if dialog === 'bank'}
     <AssignSampleBankDialog
         volumeName="Samples"

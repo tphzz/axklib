@@ -93,7 +93,7 @@
         grid-template-columns: 248px minmax(0, 1fr);
         align-items: stretch;
         border-bottom: 1px solid var(--color-border);
-        background: #1c1f21;
+        background: var(--color-panel);
     }
     .startup-brand {
         display: flex;

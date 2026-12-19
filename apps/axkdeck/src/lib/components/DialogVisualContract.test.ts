@@ -22,6 +22,7 @@ const segmentedControls = [
     'src/lib/components/SfsPartitionControls.svelte',
     'src/lib/components/ImportDestinationChooser.svelte',
     'src/lib/components/PackageBatchDestinationChooser.svelte',
+    'src/lib/components/SettingsDialog.svelte',
     'src/lib/components/SfzExportDialog.svelte',
 ];
 const componentDirectory = resolve(process.cwd(), 'src/lib/components');
@@ -55,12 +56,13 @@ describe('dialog visual contract', () => {
         expect(appStyles).toMatch(/--dialog-metadata-font-size:\s*10px/);
         expect(appStyles).toMatch(/\.dialog-shell\s*\{[^}]*font-size:\s*var\(--dialog-body-font-size\)/s);
 
-        const sharedDialogStyles = appStyles.slice(
-            appStyles.indexOf('.dialog-shell {'),
-            appStyles.indexOf('.connection-mode {'),
-        );
+        const start = appStyles.indexOf('.dialog-shell {');
+        const end = appStyles.indexOf('.storage-picker-location {');
+        expect(start).toBeGreaterThanOrEqual(0);
+        expect(end).toBeGreaterThan(start);
+        const sharedDialogStyles = appStyles.slice(start, end);
         expect(sharedDialogStyles).not.toMatch(/font-size:\s*\d+px/);
-        for (const path of dialogComponents) {
+        for (const path of [...dialogComponents, 'src/lib/components/ServerSettingsTab.svelte']) {
             expect(source(path), path).not.toMatch(/font-size:\s*\d+px/);
         }
     });

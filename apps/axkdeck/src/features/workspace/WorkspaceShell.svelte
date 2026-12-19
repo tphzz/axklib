@@ -3,8 +3,6 @@
     import { retainWorkspaceScroll, shellViewState, type ShellViewState } from './viewMemory';
     import Icon from '../../lib/components/Icon.svelte';
     import LayoutControls from '../../lib/components/LayoutControls.svelte';
-    import { useASeriesPreferences } from '../../lib/aSeriesPreferences.svelte';
-    import type { InterfaceScaleController, InterfaceScaleState } from '../../lib/interfaceScale';
     import type { WorkspaceMode, WorkspacePresentation } from './contracts';
     import { objectEditors } from '../object-editor/context';
     import { editorPaneHeight } from './paneLayout';
@@ -25,12 +23,11 @@
         filesAvailable?: boolean;
         inspectorOpen?: boolean;
         lowerOpen?: boolean;
-        interfaceScaling?: InterfaceScaleController | null;
         isDesktop?: boolean;
         onmodechange: (mode: WorkspaceMode) => void;
         onlowerchange?: (open: boolean) => void;
         onabout?: () => void;
-        onconnection?: () => void;
+        onsettings?: () => void;
     }
     let {
         mode,
@@ -46,36 +43,26 @@
         filesAvailable = true,
         inspectorOpen = $bindable(true),
         lowerOpen = $bindable(false),
-        interfaceScaling = null,
         isDesktop = false,
         onmodechange,
         onlowerchange,
         onabout = () => undefined,
-        onconnection = () => undefined,
+        onsettings = () => undefined,
     }: Props = $props();
     const retained = untrack(() => viewState);
     let sidebarOpen = $state(retained.sidebarOpen);
     let splitRatio = $state<number | null>(retained.splitRatio);
     let stageHeight = $state(0);
     let mainStage: HTMLElement;
-    let scale = $state<InterfaceScaleState | null>(null);
-    let unsubscribe: (() => void) | undefined;
-    const preferences = useASeriesPreferences();
-    let preferencesOpen = $state(false);
-    let preferencesReady = $state(false);
+    const settingsTitle = $derived(
+        isDesktop ? (/Mac|iPhone|iPad/.test(navigator.platform) ? 'Settings (⌘,)' : 'Settings (Ctrl+,)') : 'Settings',
+    );
     const editors = objectEditors();
     const playback = $derived(editors?.visible ? undefined : presentation.playback);
     const availableHeight = $derived(Math.max(0, stageHeight - 8 - (playback ? 30 : 0)));
     const lowerHeight = $derived(editorPaneHeight(availableHeight, splitRatio, presentation.lowerPreferredHeight));
     const upperHeight = $derived(availableHeight - lowerHeight);
     onMount(() => {
-        void preferences.ready.then(() => {
-            preferencesReady = true;
-        });
-        scale = interfaceScaling?.state() ?? null;
-        unsubscribe = interfaceScaling?.subscribe((value) => {
-            scale = value;
-        });
         const observer = new ResizeObserver(() => (stageHeight = mainStage.clientHeight));
         observer.observe(mainStage);
         stageHeight = mainStage.clientHeight;
@@ -84,7 +71,6 @@
     onDestroy(() => {
         retained.sidebarOpen = sidebarOpen;
         retained.splitRatio = splitRatio;
-        unsubscribe?.();
     });
     function resize(clientY: number): void {
         const bounds = mainStage.getBoundingClientRect();
@@ -124,34 +110,20 @@
                 </div>{/if}
         </div>
         <div class="global-controls">
-            {#if isDesktop}<button
-                    class="icon-button"
-                    type="button"
-                    title="Server connection settings"
-                    aria-label="Server connection settings"
-                    onclick={onconnection}><Icon name="server" size={17} /></button
-                >{/if}
-            <button
-                class="icon-button"
-                type="button"
-                aria-label="Preferences"
-                title="Preferences"
-                disabled={!preferencesReady}
-                onclick={() => (preferencesOpen = true)}><Icon name="settings" size={17} /></button
+            <button class="icon-button" type="button" aria-label="Settings" title={settingsTitle} onclick={onsettings}
+                ><Icon name="settings" size={17} /></button
             >
             <LayoutControls
                 libraryOpen={sidebarOpen}
                 editorOpen={lowerOpen && Boolean(presentation.lower)}
                 editorAvailable={Boolean(presentation.lower)}
                 {inspectorOpen}
-                interfaceScale={scale}
                 ontogglelibrary={() => (sidebarOpen = !sidebarOpen)}
                 ontoggleeditor={() => {
                     lowerOpen = !lowerOpen;
                     onlowerchange?.(lowerOpen);
                 }}
                 ontoggleinspector={() => (inspectorOpen = !inspectorOpen)}
-                oninterfacescalechange={(value) => void interfaceScaling?.setMode(value)}
             />
         </div>
         <div class="workspace-mode-switch" role="group" aria-label="Workspace mode">
@@ -218,20 +190,9 @@
     </footer>
 </div>
 
-<!-- Keep fixed overlays outside the filtered header's containing block. -->
-{#if preferencesOpen}
-    {#await import('../../lib/components/PreferencesDialog.svelte') then module}
-        <module.default
-            {preferences}
-            oncancel={() => (preferencesOpen = false)}
-            onsaved={() => (preferencesOpen = false)}
-        />
-    {/await}
-{/if}
-
 <style>
     .modular-shell {
-        --workspace-accent: #dc8b35;
+        --workspace-accent: var(--color-brand);
         --workspace-mode-background: var(--action-primary-background);
         --workspace-mode-text: var(--color-text-inverse);
         --workspace-inspector-width: 268px;
@@ -248,12 +209,12 @@
         grid-template-columns: minmax(0, 1fr);
     }
     .modular-shell[data-workspace-mode='files'] {
-        --workspace-accent: #58bdb4;
+        --workspace-accent: #4ea8a0;
         --workspace-mode-background: var(--workspace-accent);
-        --workspace-mode-text: #101214;
+        --workspace-mode-text: var(--color-action-text);
     }
     .app-header {
-        border-bottom: 2px solid var(--workspace-accent);
+        border-bottom: 1px solid var(--workspace-accent);
         column-gap: 8px;
         min-height: var(--density-app-header);
     }
@@ -285,7 +246,7 @@
         grid-column: 4;
         display: flex;
         gap: 2px;
-        border: 1px solid var(--color-border);
+        border: 1px solid var(--color-control-border);
         border-radius: 4px;
         padding: 2px;
     }

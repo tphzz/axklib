@@ -264,14 +264,14 @@
         display: grid;
         grid-template-columns: repeat(9, minmax(90px, 1fr));
         border-bottom: 1px solid var(--color-border);
-        background: #171a1c;
+        background: var(--color-panel);
     }
     .statistics div {
         display: grid;
         min-width: 0;
         gap: 2px;
         padding: 7px 10px;
-        border-right: 1px solid #303639;
+        border-right: 1px solid var(--color-border);
     }
     .statistics div:last-child {
         border-right: 0;
@@ -356,7 +356,7 @@
             grid-template-columns: repeat(5, minmax(100px, 1fr));
         }
         .statistics div {
-            border-bottom: 1px solid #303639;
+            border-bottom: 1px solid var(--color-border);
         }
     }
 </style>

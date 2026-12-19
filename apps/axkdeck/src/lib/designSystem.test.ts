@@ -69,6 +69,7 @@ describe('design system contract', () => {
             'features/object-editor/ParameterGroups.svelte',
             'features/dialogs/SourceTabs.svelte',
             'lib/components/ObjectEditor.svelte',
+            'lib/components/SettingsDialog.svelte',
         ])
             expect(sources.find((source) => source.path === path)?.source, path).toContain('<TabStrip');
     });
@@ -80,9 +81,9 @@ describe('design system contract', () => {
             expect.objectContaining({ property: 'box-shadow', value: 'inset 0 -1px var(--color-border)' }),
         );
         expect(sources.some(({ path }) => path.endsWith('/EditorHeader.svelte'))).toBe(false);
-        expect(sources.find(({ path }) => path === 'features/dialogs/SourceTabs.svelte')?.source).toContain(
-            '<TabBar context="dialog">',
-        );
+        for (const path of ['features/dialogs/SourceTabs.svelte', 'lib/components/SettingsDialog.svelte']) {
+            expect(sources.find((entry) => entry.path === path)?.source, path).toContain('<TabBar context="dialog">');
+        }
         for (const path of [
             'features/devices/a-series/sample/SampleEditor.svelte',
             'features/devices/a-series/program/ProgramEditor.svelte',
@@ -115,11 +116,13 @@ describe('design system contract', () => {
     });
 
     it('defines approved contrast and interaction roles once', () => {
-        expect(definitions.get('--color-warning')).toBe('#dfbd7b');
-        expect(definitions.get('--color-action-text')).toBe('#0b0d0f');
-        expect(definitions.get('--color-text-inverse')).toBe('#ffffff');
-        expect(definitions.get('--color-danger-surface')).toBe('#7c3030');
-        expect(definitions.get('--color-control-border')).toBe('#69747d');
+        expect(definitions.get('--color-warning')).toBe('#d4b26e');
+        expect(definitions.get('--color-action-text')).toBe('#0e1215');
+        expect(definitions.get('--color-text-inverse')).toBe('#f5f7fa');
+        expect(definitions.get('--color-danger-surface')).toBe('#873238');
+        expect(definitions.get('--color-danger-surface-hover')).toBe('#993c42');
+        expect(definitions.get('--color-danger-border')).toBe('#b85c62');
+        expect(definitions.get('--color-control-border')).toBe('#5e6a77');
         expect(definitions.get('--state-hover-surface')).toBe('var(--color-panel-raised)');
         expect(definitions.get('--state-selected-surface')).toBe('var(--color-selection)');
         expect(definitions.get('--state-active-border')).toBe('var(--color-accent)');
@@ -130,27 +133,25 @@ describe('design system contract', () => {
     });
 
     it('separates shared command paints from decorative and blue action roles', () => {
-        const stops = ['--color-primary-start', '--color-primary-end'];
-        const hoverStops = ['--color-primary-hover-start', '--color-primary-hover-end'];
-        for (const name of [...stops, ...hoverStops]) {
+        for (const name of [
+            '--color-primary',
+            '--color-primary-hover',
+            '--color-primary-border',
+            '--color-secondary',
+            '--color-secondary-hover',
+        ]) {
             const owners = sources.flatMap(({ path, declarations }) =>
                 declarations.filter(({ property }) => property === name).map(() => path),
             );
             expect(owners, name).toEqual(['app.css']);
         }
-        for (const [paint, names] of [
-            ['--action-primary-background', stops],
-            ['--action-primary-hover-background', hoverStops],
-        ] as const) {
-            const value = definitions.get(paint);
-            expect(value).toContain('linear-gradient(to bottom right');
-            for (const name of names) expect(value).toContain(`var(${name})`);
-        }
+        expect(definitions.get('--action-primary-background')).toBe('var(--color-primary)');
+        expect(definitions.get('--action-primary-hover-background')).toBe('var(--color-primary-hover)');
         expect(app).toMatch(
-            /\.secondary-button\s*\{[^}]*color:\s*var\(--color-text-inverse\)[^}]*background:\s*var\(--color-bg-deep\)/s,
+            /\.secondary-button\s*\{[^}]*color:\s*var\(--color-text-strong\)[^}]*background:\s*var\(--color-secondary\)/s,
         );
         expect(app).toMatch(
-            /\.secondary-button:hover:not\(:disabled\):not\(\[aria-disabled='true'\]\)\s*\{[^}]*background:\s*var\(--color-panel\)/s,
+            /\.secondary-button:hover:not\(:disabled\):not\(\[aria-disabled='true'\]\)\s*\{[^}]*background:\s*var\(--color-secondary-hover\)/s,
         );
         expect(app).toMatch(
             /\.primary-button:hover:not\(:disabled\):not\(\[aria-disabled='true'\]\)\s*\{\s*background:\s*var\(--action-primary-hover-background\);\s*\}/s,
@@ -170,7 +171,7 @@ describe('design system contract', () => {
         const workspace = sources.find(({ path }) => path.endsWith('/WorkspaceShell.svelte'))!;
         expect(workspace.source).toContain('--workspace-mode-background: var(--action-primary-background)');
         expect(workspace.source).toContain('--workspace-mode-background: var(--workspace-accent)');
-        expect(workspace.source).toContain('--workspace-mode-text: #101214');
+        expect(workspace.source).toContain('--workspace-mode-text: var(--color-action-text)');
         expect(app).not.toMatch(/\.(?:brand-mark|play-button)\s*\{/);
     });
 

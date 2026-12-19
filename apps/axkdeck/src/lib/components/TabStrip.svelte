@@ -262,4 +262,15 @@
             padding: 0 8px 2px;
         }
     }
+    @media (forced-colors: active) {
+        button.active::after,
+        [data-appearance='workspace'] button.active::after {
+            background: Highlight;
+            forced-color-adjust: none;
+        }
+        button:focus-visible {
+            outline: 2px solid Highlight;
+            outline-offset: -2px;
+        }
+    }
 </style>

@@ -270,7 +270,7 @@ export function imageScopeFixture(ambiguousCompanion = false) {
                 sequenceExportAvailable: false,
                 mediaConversionAvailable: false,
                 allocationInspectionAvailable: false,
-                openConnectionSettings: noop,
+                openSettings: noop,
                 openImage: noop,
                 createImage: noop,
                 closeImage: () => void workflow.close(),

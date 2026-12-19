@@ -8,10 +8,10 @@ window.runWorkspacePreferencesChecks = async () => {
             if (predicate()) return;
             await new Promise((resolve) => setTimeout(resolve, 25));
         }
-        throw new Error('Workspace Preferences did not reach the expected state');
+        throw new Error('Workspace Settings did not reach the expected state');
     };
-    const trigger = document.querySelector('button[aria-label="Preferences"]');
-    const dialog = () => document.querySelector('[role="dialog"][aria-label="Preferences"]');
+    const trigger = document.querySelector('button[aria-label="Settings"]');
+    const dialog = () => document.querySelector('[role="dialog"]');
     const button = (name) =>
         [...dialog().querySelectorAll('button')].find(
             (node) => (node.getAttribute('aria-label') || node.textContent).trim() === name,
@@ -30,6 +30,10 @@ window.runWorkspacePreferencesChecks = async () => {
         await wait(() => dialog()?.contains(document.activeElement));
     };
     await wait(() => trigger && !trigger.disabled);
+    check(
+        document.querySelectorAll('.global-controls button').length === 4,
+        'Header global controls must consolidate into exactly 4 icon buttons (Settings + 3 panel toggles)',
+    );
     await open();
     const shell = dialog();
     const bounds = shell.getBoundingClientRect();
@@ -56,23 +60,43 @@ window.runWorkspacePreferencesChecks = async () => {
     );
     check(
         Boolean(document.querySelector('.app-shell').closest('[inert]')),
-        'The entire workspace must be inert while Preferences is open',
+        'The entire workspace must be inert while Settings is open',
     );
     button('Save').focus();
     key(document.activeElement, 'Tab');
-    check(document.activeElement === button('Close'), 'Tab must wrap inside Preferences');
+    check(document.activeElement === button('Close'), 'Tab must wrap inside Settings');
+    button('150%').click();
     button('a4k/a5k').click();
+    check(
+        document.querySelector('output[aria-label="Saved scale"]').textContent === 'auto',
+        'Interface scale must apply on Save rather than immediately',
+    );
     key(shell, 'Escape');
     await wait(() => !dialog());
-    check(document.activeElement === trigger, 'Escape must restore focus to Preferences');
-    check(document.querySelector('output').textContent === 'A3000', 'Escape must discard draft');
+    check(document.activeElement === trigger, 'Escape must restore focus to Settings');
+    check(
+        document.querySelector('output[aria-label="Saved generation"]').textContent === 'A3000',
+        'Escape must discard generation draft',
+    );
+    check(
+        document.querySelector('output[aria-label="Saved scale"]').textContent === 'auto',
+        'Escape must discard scale draft',
+    );
     check(!document.querySelector('.app-shell').closest('[inert]'), 'Workspace must stop being inert on close');
     await open();
+    button('125%').click();
     button('a4k/a5k').click();
     button('Save').click();
     await wait(() => !dialog());
-    check(document.querySelector('output').textContent === 'A4000_A5000', 'Save must publish the preference');
-    check(document.activeElement === trigger, 'Save must restore focus to Preferences');
+    check(
+        document.querySelector('output[aria-label="Saved generation"]').textContent === 'A4000_A5000',
+        'Save must publish the preference',
+    );
+    check(
+        document.querySelector('output[aria-label="Saved scale"]').textContent === '1.25',
+        'Save must apply interface scale',
+    );
+    check(document.activeElement === trigger, 'Save must restore focus to Settings');
     await open();
     return {
         failures,

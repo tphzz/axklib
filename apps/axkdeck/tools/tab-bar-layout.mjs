@@ -52,7 +52,7 @@ async function checkBar(dialog) {
     near(geometry.right, 1, 'Separator right edge');
     assert.deepEqual(geometry.padding, ['12px', '12px']);
     assert.deepEqual(geometry.margins, ['10px', '10px']);
-    assert(geometry.separator.includes('inset') && geometry.separator.includes('rgb(61, 68, 72)'), 'Full-width quiet separator is missing');
+    assert(geometry.separator.includes('inset') && geometry.separator.includes('rgb(44, 50, 58)'), 'Full-width quiet separator is missing');
     near(geometry.tab.height, 32, 'Tab height');
     assert.deepEqual({ ...geometry.tab, height: undefined }, {
         height: undefined, font: '11px', radius: '0px', lineHeight: '2px', lineLeft: '0px', lineRight: '0px',

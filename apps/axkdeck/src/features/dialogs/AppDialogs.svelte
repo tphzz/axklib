@@ -37,13 +37,15 @@
     import MidiImportDialog from '../../lib/components/MidiImportDialog.svelte';
     import Tx16wImportDialog from '../../lib/components/Tx16wImportDialog.svelte';
     import MediaExportDialog from '../../lib/components/MediaExportDialog.svelte';
-    import ServerConnectionSettings from '../../lib/components/ServerConnectionSettings.svelte';
+    import SettingsDialog, { type SettingsTab } from '../../lib/components/SettingsDialog.svelte';
     import SfzExportDialog from '../../lib/components/SfzExportDialog.svelte';
     import VolumeActionDialog from '../../lib/components/VolumeActionDialog.svelte';
     import VolumePackageExportDialog from '../../lib/components/VolumePackageExportDialog.svelte';
     import VolumeFloppyExportDialog from '../../lib/components/VolumeFloppyExportDialog.svelte';
     import WaveDataCleanupDialog from '../../lib/components/WaveDataCleanupDialog.svelte';
-    import type { RemoteServerSettingsInput, RemoteServerSettingsView } from '../../lib/serverSettings';
+    import type { ASeriesPreferences } from '../../lib/aSeriesPreferences.svelte';
+    import type { ConnectionActions } from '../connection/actions';
+    import type { InterfaceScaleController } from '../../lib/interfaceScale';
     import type { DirectoryLocation, FileLocation, ImageLocation } from '../../lib/storageLocations';
     import type { CompanionSelection, ImageTransport } from '../../lib/transport';
     import {
@@ -78,10 +80,11 @@
         chooseCreateDirectory: () => void;
         finishHardDisk: (file: FileLocation) => void;
         openDeviceRecovery: () => void;
-        connectionSettings: RemoteServerSettingsView | null;
-        saveRemoteConnection: (input: RemoteServerSettingsInput) => Promise<void>;
-        switchToLocalConnection: () => Promise<void>;
-        closeConnectionSettings: () => void;
+        settingsTab: SettingsTab | null;
+        preferences: ASeriesPreferences;
+        interfaceScaling: InterfaceScaleController | null;
+        connectionActions: ConnectionActions;
+        closeSettings: () => void;
         mutation: MutationWorkflow;
         packageImport: PackageImportWorkflow;
         floppyImport: FloppyImportWorkflow;
@@ -119,10 +122,11 @@
         chooseCreateDirectory,
         finishHardDisk,
         openDeviceRecovery,
-        connectionSettings,
-        saveRemoteConnection,
-        switchToLocalConnection,
-        closeConnectionSettings,
+        settingsTab,
+        preferences,
+        interfaceScaling,
+        connectionActions,
+        closeSettings,
         mutation,
         packageImport,
         floppyImport,
@@ -233,12 +237,16 @@
         onrecovery={openDeviceRecovery}
     />
 {/if}
-{#if connectionSettings}
-    <ServerConnectionSettings
-        settings={connectionSettings}
-        onsave={saveRemoteConnection}
-        onuselocal={switchToLocalConnection}
-        oncancel={closeConnectionSettings}
+{#if settingsTab}
+    <SettingsDialog
+        {isDesktop}
+        initialTab={settingsTab}
+        {preferences}
+        {interfaceScaling}
+        loadServerSettings={() => connectionActions.load()}
+        saveRemoteConnection={(input) => connectionActions.saveRemote(input)}
+        switchToLocalConnection={() => connectionActions.useLocal()}
+        onclose={closeSettings}
     />
 {/if}
 {#if mutation.volumeAction}

@@ -33,7 +33,7 @@ interface AppDialogState {
     create: { visible: boolean };
     pickerRequest: unknown;
     imageSession: ImageSessionDialogState;
-    connectionSettings: unknown;
+    settingsTab: 'general' | 'server' | null;
     mutation: MutationDialogState;
     packageImport: RequestDialogState;
     floppyImport?: RequestDialogState;
@@ -55,7 +55,7 @@ export function hasOpenAppDialog(state: AppDialogState): boolean {
     return [
         state.imageSession.companionRequest,
         state.create.visible,
-        state.connectionSettings,
+        state.settingsTab,
         state.mutation.volumeAction,
         state.mutation.placementRepairRequest,
         state.mutation.objectRenameRequest,

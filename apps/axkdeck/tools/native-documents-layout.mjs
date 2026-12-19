@@ -155,7 +155,7 @@ try {
             await structureSearch.waitFor();
             assert.equal(await structureSearch.inputValue(), '/', 'Structure query survives source switching');
             await structureSearch.fill('');
-            assert.equal(await root.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(41, 73, 88)', 'Structural selection uses the canonical opaque selection surface');
+            assert.equal(await root.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(35, 60, 80)', 'Structural selection uses the canonical opaque selection surface');
             assert.equal(await root.evaluate(node => getComputedStyle(node).backgroundImage), 'none');
             await root.click({ button: 'right' });
             assert.equal(await page.getByRole('menuitem', { name: 'Add companion images...', exact: true }).count(), 0);
@@ -222,7 +222,7 @@ try {
         assert.equal(waveGeometry.playbackHeight, 26);
         assert(waveGeometry.waveformWidth >= 150, 'Native wave preview retains inspectable width');
         assert(Math.abs(waveGeometry.overlayWidth - waveGeometry.width) <= 2);
-        assert.equal(waveGeometry.selectionBackground, 'rgb(41, 73, 88)', 'Selected native object uses the canonical selection surface');
+        assert.equal(waveGeometry.selectionBackground, 'rgb(35, 60, 80)', 'Selected native object uses the canonical selection surface');
         assert.equal(waveGeometry.selectionImage, 'none');
         for (const item of waveGeometry.content) {
             assert(item.width > 0 && item.height > 0, `Wave content remains visible: ${JSON.stringify(item)}`);

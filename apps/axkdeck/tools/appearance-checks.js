@@ -45,11 +45,15 @@ window.runAppearanceChecks = async function () {
         for (const node of row.querySelectorAll('button')) {
             const value = paint(node, `${row.dataset.actionState}/${node.className}`);
             check(value.height === '30px' && value.marginTop === '0px' && value.marginBottom === '0px', 'Action geometry retained');
-            check(value.color === 'rgb(255, 255, 255)', 'Action foreground is white');
             check(value.filter === 'none', 'No action brightness filter');
             check(disabled ? Math.abs(Number(value.opacity) - 0.45) < 0.001 && node.disabled : value.opacity === '1', 'Disabled state distinct');
-            if (node.classList.contains('primary-button')) check(value.backgroundImage.startsWith('linear-gradient('), 'Primary is gradient');
-            else check(value.backgroundColor === 'rgb(11, 13, 15)', 'Secondary base is deep');
+            if (node.classList.contains('primary-button')) {
+                check(value.backgroundImage === 'none' && value.backgroundColor === 'rgb(55, 101, 137)', 'Primary uses flat Option 1 studio blue');
+                check(value.color === 'rgb(245, 247, 250)', 'Primary foreground is off-white inverse');
+            } else {
+                check(value.backgroundColor === 'rgb(33, 38, 44)', 'Secondary base is lifted slate');
+                check(value.color === 'rgb(238, 241, 244)', 'Secondary foreground is strong cool ink');
+            }
         }
     }
     for (const node of document.querySelectorAll('.image-empty-actions button')) {
@@ -63,19 +67,19 @@ window.runAppearanceChecks = async function () {
         check(node.scrollWidth <= node.clientWidth + 1, 'Long command label contained');
     }
     const blue = document.querySelector('[aria-label="Blue access choice"] [aria-pressed="true"]');
-    check(style(blue).color === 'rgb(11, 13, 15)' && style(blue).backgroundColor === 'rgb(104, 151, 187)', 'Blue control pairing unchanged');
+    check(style(blue).color === 'rgb(14, 18, 21)' && style(blue).backgroundColor === 'rgb(101, 147, 184)', 'Blue control pairing matches Option 1');
     const danger = footer.querySelector('.danger-button');
-    check(style(danger).backgroundColor === 'rgb(124, 48, 48)' && style(danger).color === 'rgb(255, 255, 255)', 'Danger pairing unchanged');
+    check(style(danger).backgroundColor === 'rgb(135, 50, 56)' && style(danger).color === 'rgb(245, 247, 250)', 'Danger pairing matches Option 1');
     const mode = document.querySelector('[aria-label="Workspace mode"]');
     const device = mode.querySelector('button:first-child'), files = mode.querySelector('button:last-child');
     device.click(); await settle();
     const selectedDevice = paint(device, 'Mode/Device');
-    check(selectedDevice.backgroundImage.startsWith('linear-gradient(') && selectedDevice.color === 'rgb(255, 255, 255)', 'Device shares primary paint');
-    check(style(document.querySelector('.app-header')).borderBottomColor === 'rgb(220, 139, 53)', 'Device decorative accent unchanged');
+    check(selectedDevice.backgroundImage === 'none' && selectedDevice.backgroundColor === 'rgb(55, 101, 137)' && selectedDevice.color === 'rgb(245, 247, 250)', 'Device shares Option 1 primary paint');
+    check(style(document.querySelector('.app-header')).borderBottomColor === 'rgb(201, 138, 74)' && parseFloat(style(document.querySelector('.app-header')).borderBottomWidth) > 0 && parseFloat(style(document.querySelector('.app-header')).borderBottomWidth) <= 1.05, 'Device decorative 1px amber accent matches Option 1');
     files.click(); await settle();
     const selectedFiles = paint(files, 'Mode/Files');
-    check(selectedFiles.backgroundImage === 'none' && selectedFiles.backgroundColor === 'rgb(88, 189, 180)' && selectedFiles.color === 'rgb(16, 18, 20)', 'Files pairing unchanged');
-    check(style(document.querySelector('.app-header')).borderBottomColor === 'rgb(88, 189, 180)', 'Files decorative accent unchanged');
+    check(selectedFiles.backgroundImage === 'none' && selectedFiles.backgroundColor === 'rgb(78, 168, 160)' && selectedFiles.color === 'rgb(14, 18, 21)', 'Files pairing matches Option 1');
+    check(style(document.querySelector('.app-header')).borderBottomColor === 'rgb(78, 168, 160)' && parseFloat(style(document.querySelector('.app-header')).borderBottomWidth) > 0 && parseFloat(style(document.querySelector('.app-header')).borderBottomWidth) <= 1.05, 'Files decorative 1px teal accent matches Option 1');
     device.click(); await settle();
     const focus = document.querySelector('[data-action-state="Focus"] .primary-button');
     focus.focus(); await settle();

@@ -36,6 +36,8 @@
     import WorkspaceShell from './Workspace.svelte';
     import EditorBoundary from '../../object-editor/EditorBoundary.svelte';
     import { createFilesystemBindings } from './filesBindings';
+    import { hasOpenFloatingOverlay, isSettingsShortcut } from '../../../features/workspace/shortcuts';
+    import { hasOpenModal } from '../../../lib/modal';
     import { workspaceTabs } from '../../../features/workspace/tabs';
     import ExperimentalWarningDialog from '../../../lib/components/ExperimentalWarningDialog.svelte';
     import SessionDialogs from '../../image-session/SessionDialogs.svelte';
@@ -44,7 +46,6 @@
     import DeviceDialog from '../../physical-devices/DeviceDialog.svelte';
     import WorkspaceGuard from '../../../lib/components/WorkspaceGuard.svelte';
     import { createCapacityConnection } from './capacityConnection';
-    import type { RemoteServerSettingsView } from '../../../lib/serverSettings';
     import { reportMutationTiming } from '../../../lib/diagnostics';
     import {
         emptyPackageExportSelection,
@@ -69,7 +70,7 @@
     let workspaceView = $state<WorkspaceView>('programs');
     let inspectorOpen = $state(true);
     let workspaceMode = $state<'device' | 'files'>('device');
-    let connectionSettings = $state<RemoteServerSettingsView | null>(null);
+    let settingsTab = $state<'general' | 'server' | null>(null);
     let workspaceManagerOpen = $state(false);
     let audioFileInput = $state<HTMLInputElement>();
     let sequenceFileInput = $state<HTMLInputElement>();
@@ -394,6 +395,7 @@
         void floppyImportWorkflow.dispose();
         void packageBatchImportWorkflow.close();
         void tx16wImportWorkflow.dispose();
+        void interfaceScaling?.dispose();
         void jobController.dispose();
         void imageSessionWorkflow
             .dispose()
@@ -418,7 +420,7 @@
                 })
                 .catch((error) => imageSessionWorkflow.setStatus(userFacingMessage(error)));
         const unmountNativeDrops = mediaDropWorkflow.mountNativeDrops();
-        if (openConnectionSettingsOnStart) void openConnectionSettings();
+        if (openConnectionSettingsOnStart) settingsTab = 'server';
         return unmountNativeDrops;
     });
 
@@ -437,7 +439,7 @@
             pickerRequest,
             create: createWorkflow,
             imageSession: imageSessionWorkflow,
-            connectionSettings,
+            settingsTab,
             mutation: mutationWorkflow,
             packageImport: packageImportWorkflow,
             floppyImport: floppyImportWorkflow,
@@ -511,38 +513,27 @@
     }
 
     function requestObjectDeletion(targets: PackageExportObject[]): void {
-        if (!imageSessionWorkflow.objectDeletionAvailable) return;
-        deletionWorkflow.requestObjects(targets);
+        if (imageSessionWorkflow.objectDeletionAvailable) deletionWorkflow.requestObjects(targets);
     }
     function requestWaveDataCleanup(): void {
-        if (!imageSessionWorkflow.waveDataCleanupAvailable) return;
-        deletionWorkflow.requestCleanup();
+        if (imageSessionWorkflow.waveDataCleanupAvailable) deletionWorkflow.requestCleanup();
     }
-
-    function suppressDesktopContextMenu(event: MouseEvent): void {
-        if (isDesktop) event.preventDefault();
-    }
-    async function openConnectionSettings(): Promise<void> {
-        try {
-            connectionSettings = await connectionActions.load();
-        } catch (error) {
-            imageSessionWorkflow.setStatus(userFacingMessage(error));
-        }
+    const canDropMedia = () => workspaceMode === 'device' || imageSessionWorkflow.sessionId === null;
+    function handleWindowKeydown(event: KeyboardEvent): void {
+        if (!isDesktop || experimentalWarningOpen || !isSettingsShortcut(event)) return;
+        if (hasOpenModal() || hasOpenFloatingOverlay() || !imageSessionWorkflow.canSwitchDocument()) return;
+        event.preventDefault();
+        settingsTab = 'general';
     }
 </script>
 
 <svelte:window
-    oncontextmenu={suppressDesktopContextMenu}
-    ondragenter={(event) => {
-        if (workspaceMode === 'device' || imageSessionWorkflow.sessionId === null) mediaDropWorkflow.drag(event);
-    }}
-    ondragover={(event) => {
-        if (workspaceMode === 'device' || imageSessionWorkflow.sessionId === null) mediaDropWorkflow.drag(event);
-    }}
+    oncontextmenu={(event) => isDesktop && event.preventDefault()}
+    onkeydown={handleWindowKeydown}
+    ondragenter={(event) => canDropMedia() && mediaDropWorkflow.drag(event)}
+    ondragover={(event) => canDropMedia() && mediaDropWorkflow.drag(event)}
     ondragleave={(event) => mediaDropWorkflow.leave(event)}
-    ondrop={(event) => {
-        if (workspaceMode === 'device' || imageSessionWorkflow.sessionId === null) mediaDropWorkflow.drop(event);
-    }}
+    ondrop={(event) => canDropMedia() && mediaDropWorkflow.drop(event)}
 />
 
 <ClientFileInputs
@@ -567,7 +558,6 @@
         {...documentBindings(imageSessionWorkflow)}
         {transport}
         {...fileBindings}
-        {interfaceScaling}
         {isDesktop}
         {workspaceTabs}
         {workspaceView}
@@ -608,7 +598,7 @@
         sourceStatus={imageSessionWorkflow.status}
         packageSelection={packageExportSelection}
         {...sessionCapabilities(imageSessionWorkflow)}
-        openConnectionSettings={() => void openConnectionSettings()}
+        openSettings={() => (settingsTab = 'general')}
         openImage={() => void imageSessionWorkflow.chooseAndOpen()}
         createImage={() => void createWorkflow.show()}
         closeImage={() => void imageSessionWorkflow.close().catch(() => undefined)}
@@ -670,10 +660,11 @@
             chooseCreateDirectory={() => void imageSessionWorkflow.chooseHardDiskDirectory()}
             finishHardDisk={(file) => imageSessionWorkflow.finishHardDiskCreation(file)}
             openDeviceRecovery={() => void physicalDevices?.show()}
-            {connectionSettings}
-            saveRemoteConnection={(input) => connectionActions.saveRemote(input)}
-            switchToLocalConnection={() => connectionActions.useLocal()}
-            closeConnectionSettings={() => (connectionSettings = null)}
+            {settingsTab}
+            {preferences}
+            {interfaceScaling}
+            {connectionActions}
+            closeSettings={() => (settingsTab = null)}
             mutation={mutationWorkflow}
             packageImport={packageImportWorkflow}
             floppyImport={floppyImportWorkflow}
