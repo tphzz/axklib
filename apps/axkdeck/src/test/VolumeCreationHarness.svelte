@@ -46,16 +46,22 @@
                     lastTarget = request.capacityPolicy.target;
                     await new Promise((resolve) => setTimeout(resolve, 80));
                     if (mode === 'ERROR') throw new Error('Capacity service disconnected');
+                    const fitsForTarget =
+                        mode === 'DENIED'
+                            ? false
+                            : mode === 'SWITCHABLE'
+                              ? request.capacityPolicy.target !== target
+                              : true;
                     return {
                         capacity: {
                             target: request.capacityPolicy.target,
-                            allowed: mode !== 'DENIED',
+                            allowed: fitsForTarget,
                             reports:
                                 pending[0]?.kind === 'delete'
                                     ? []
                                     : [
                                           {
-                                              ...volumeCapacityFixture(mode === 'DENIED' ? 'DOES_NOT_FIT' : 'FITS'),
+                                              ...volumeCapacityFixture(fitsForTarget ? 'FITS' : 'DOES_NOT_FIT'),
                                               volumeName: 'bar',
                                               objectCounts: mode === 'POPULATED' ? [{ type: 'SBNK', count: 40 }] : [],
                                           },
@@ -71,7 +77,7 @@
             isJob: (value: { jobId?: number }) => typeof value?.jobId === 'number',
             map: (value: JobState) => value,
         } as unknown as HttpJobController,
-        (check, context) => capacity.review(check, context),
+        (check) => capacity.review(check),
     );
     const transport = {
         inspectVolumeDeletion: async () => ({
@@ -156,9 +162,9 @@
             onclick={() => workflow.requestVolumeAction(volume, 'delete-volume')}>Delete bar</button
         >
         <select class="dialog-field-control" aria-label="Scenario" bind:value={mode}>
-            <option value="EMPTY">Empty</option><option value="POPULATED">Populated</option><option value="DENIED"
-                >Denied</option
-            ><option value="ERROR">Error</option>
+            <option value="EMPTY">Empty</option><option value="POPULATED">Populated</option><option value="SWITCHABLE"
+                >Switchable refusal</option
+            ><option value="DENIED">Denied</option><option value="ERROR">Error</option>
             <option value="LOST_WAIT">Lost job connection</option><option value="REFRESH_ERROR">Refresh error</option>
         </select>
         <select

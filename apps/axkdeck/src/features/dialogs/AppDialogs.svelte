@@ -297,18 +297,28 @@
     {/key}
 {/if}
 {#if mutation.sampleBankAssignmentRequest}
-    <AssignSampleBankDialog
-        initialSampleFormat={mutation.sampleBankAssignmentRequest.initialSampleFormat}
-        volumeName={mutation.sampleBankAssignmentRequest.volumeName}
-        sampleCount={mutation.sampleBankAssignmentRequest.samples.length}
-        assignedSampleCount={mutation.sampleBankAssignmentRequest.assignedSampleCount}
-        options={mutation.sampleBankAssignmentRequest.options}
-        blockers={mutation.sampleBankAssignmentRequest.blockers}
-        busy={mutation.sampleBankAssignmentRequest.busy}
-        error={mutation.sampleBankAssignmentRequest.error}
-        oncancel={() => mutation.cancelSampleBankAssignment()}
-        onsubmit={(target) => void mutation.submitSampleBankAssignment(target)}
-    />
+    {#key mutation.sampleBankAssignmentRequest}
+        <AssignSampleBankDialog
+            initialSampleFormat={mutation.sampleBankAssignmentRequest.initialSampleFormat}
+            volumeName={mutation.sampleBankAssignmentRequest.volumeName}
+            sampleCount={mutation.sampleBankAssignmentRequest.samples.length}
+            assignedSampleCount={mutation.sampleBankAssignmentRequest.assignedSampleCount}
+            options={mutation.sampleBankAssignmentRequest.options}
+            blockers={mutation.sampleBankAssignmentRequest.blockers}
+            busy={mutation.sampleBankAssignmentRequest.busy}
+            error={mutation.sampleBankAssignmentRequest.error}
+            capacityAvailable={mutation.sampleBankAssignmentRequest.capacityAvailable}
+            capacityTarget={mutation.sampleBankAssignmentRequest.capacityTarget}
+            capacityStatus={mutation.sampleBankAssignmentRequest.capacityStatus}
+            capacityAdmission={mutation.sampleBankAssignmentRequest.capacityAdmission}
+            capacityError={mutation.sampleBankAssignmentRequest.capacityError}
+            capacityKey={mutation.sampleBankAssignmentRequest.capacityKey}
+            oninspectcapacity={(check, target, options) =>
+                void mutation.inspectSampleBankAssignmentCapacity(check, target, options)}
+            oncancel={() => mutation.cancelSampleBankAssignment()}
+            onsubmit={(target) => void mutation.submitSampleBankAssignment(target)}
+        />
+    {/key}
 {/if}
 {#if floppyImport.request && pickerRequest?.parentDialog !== 'floppy-import'}<FloppyImportDialog
         workflow={floppyImport}

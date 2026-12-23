@@ -84,6 +84,7 @@ import { HttpConversionTransport } from './httpConversionTransport';
 import { DepartingImageSessions } from './departingImageSessions';
 import { HttpImageSessions } from './httpImageSessions';
 import { HttpImportOperations } from './httpImportOperations';
+import type { CapacityImport, CapacityPolicy } from './importCapacity';
 import { HttpCapacityGate, type CapacityReviewHandler } from './httpCapacityGate';
 import { HttpJobController } from './httpJobController';
 import { createHttpDeviceConnection, type HttpDevices } from './httpDevices';
@@ -101,11 +102,7 @@ import {
 } from './httpTransportWire';
 type HttpImageTransportConnection = AxklibApiConnection & { mode: Exclude<ConnectionMode, 'unavailable'> };
 export class HttpImageTransport extends HttpConversionTransport implements ImageTransport {
-    inspectImportCapacity(
-        sessionId: number,
-        request: import('./importCapacity').CapacityImport,
-        policy: import('./importCapacity').CapacityPolicy,
-    ) {
+    inspectImportCapacity(sessionId: number, request: CapacityImport, policy: CapacityPolicy) {
         return this.imports.inspectCapacity(sessionId, request, policy);
     }
     readonly storageMode = 'server' as const;
@@ -192,23 +189,31 @@ export class HttpImageTransport extends HttpConversionTransport implements Image
         target: VolumeImportDestination,
         items: AudioImportItem[],
         options: AudioImportOptions,
-        policy?: import('./importCapacity').CapacityPolicy,
+        policy?: CapacityPolicy,
     ): Promise<JobState> {
         return this.imports.startAudioImport(sessionId, target, items, options, policy);
     }
 
-    startSampleBankCreation(sessionId: number, creation: SampleBankCreation): Promise<JobState> {
-        return this.imports.startSampleBankCreation(sessionId, creation);
+    startSampleBankCreation(
+        sessionId: number,
+        creation: SampleBankCreation,
+        policy?: CapacityPolicy,
+    ): Promise<JobState> {
+        return this.imports.startSampleBankCreation(sessionId, creation, policy);
     }
-    startSampleBankAssignment(sessionId: number, assignment: SampleBankAssignment): Promise<JobState> {
-        return this.imports.startSampleBankAssignment(sessionId, assignment);
+    startSampleBankAssignment(
+        sessionId: number,
+        assignment: SampleBankAssignment,
+        policy?: CapacityPolicy,
+    ): Promise<JobState> {
+        return this.imports.startSampleBankAssignment(sessionId, assignment, policy);
     }
     startSequenceImport(
         sessionId: number,
         target: VolumeImportDestination,
         items: SequenceImportItem[],
         systemExclusivePolicy: SequenceSystemExclusivePolicy,
-        policy?: import('./importCapacity').CapacityPolicy,
+        policy?: CapacityPolicy,
     ): Promise<JobState> {
         return this.imports.startSequenceImport(sessionId, target, items, systemExclusivePolicy, policy);
     }
@@ -685,11 +690,9 @@ export class HttpImageTransport extends HttpConversionTransport implements Image
     jobStatus(jobId: number): Promise<JobState> {
         return this.jobs.status(jobId);
     }
-
     waitForJob(jobId: number, onUpdate: (job: JobState) => void, signal?: AbortSignal): Promise<JobState> {
         return this.jobs.wait(jobId, onUpdate, signal);
     }
-
     cancelJob(jobId?: number): Promise<void> {
         return this.jobs.cancel(jobId);
     }

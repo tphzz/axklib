@@ -17,17 +17,19 @@ import type {
     SampleStructureItem,
     WorkspaceView,
 } from '../../lib/types';
+import type { ASeriesGeneration } from '../../lib/aSeriesPreferences.svelte';
 import { userFacingMessage } from '../../lib/userFacingMessage';
 import { VolumeActionExecution } from './volumeActionExecution.svelte';
 import {
     SampleBankAssignmentWorkflow,
     type SampleBankAssignmentRequest,
     type SampleBankAssignmentTarget,
+    type SampleBankCapacityCheck,
 } from './sampleBankAssignmentWorkflow.svelte';
 
 interface MutationWorkflowDependencies {
     confirmEditorLeave?: () => Promise<boolean>;
-    preferredASeriesGeneration?: () => import('../../lib/aSeriesPreferences.svelte').ASeriesGeneration;
+    preferredASeriesGeneration?: () => ASeriesGeneration;
     transport: ImageTransport;
     jobs: JobController;
     catalog: CatalogWorkflow;
@@ -211,6 +213,14 @@ export class MutationWorkflow {
 
     submitSampleBankAssignment(target: SampleBankAssignmentTarget): Promise<void> {
         return this.sampleBankAssignment.submit(target);
+    }
+
+    inspectSampleBankAssignmentCapacity(
+        check: SampleBankCapacityCheck,
+        target?: ASeriesGeneration,
+        options?: { force?: boolean },
+    ): Promise<void> {
+        return this.sampleBankAssignment.inspectCapacity(check, target, options).then(() => undefined);
     }
 
     cancelVolumeAction(): void {

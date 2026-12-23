@@ -582,12 +582,26 @@ export class InMemoryImageTransport implements ImageTransport {
         return this.invoke('startAudioImport', [sessionId, target, items, options, policy]);
     }
 
-    startSampleBankCreation(sessionId: number, creation: SampleBankCreation): Promise<JobState> {
-        return this.invoke('startSampleBankCreation', [sessionId, creation]);
+    startSampleBankCreation(
+        sessionId: number,
+        creation: SampleBankCreation,
+        policy?: import('../importCapacity').CapacityPolicy,
+    ): Promise<JobState> {
+        return this.invoke(
+            'startSampleBankCreation',
+            policy === undefined ? [sessionId, creation] : [sessionId, creation, policy],
+        );
     }
 
-    startSampleBankAssignment(sessionId: number, assignment: SampleBankAssignment): Promise<JobState> {
-        return this.invoke('startSampleBankAssignment', [sessionId, assignment]);
+    startSampleBankAssignment(
+        sessionId: number,
+        assignment: SampleBankAssignment,
+        policy?: import('../importCapacity').CapacityPolicy,
+    ): Promise<JobState> {
+        return this.invoke(
+            'startSampleBankAssignment',
+            policy === undefined ? [sessionId, assignment] : [sessionId, assignment, policy],
+        );
     }
 
     startSequenceImport(

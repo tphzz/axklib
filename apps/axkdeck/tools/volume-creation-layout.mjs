@@ -46,6 +46,7 @@ try {
             await parent.getByRole('button', { name: 'Add', exact: true }).click();
             const childDialog = page.getByRole('dialog', { name: 'Sampler load capacity' });
             await childDialog.waitFor();
+            await childDialog.getByRole('button', { name: 'a3k', exact: true }).click();
             await childDialog.getByRole('button', { name: 'Continue', exact: true }).click();
             await parent.waitFor({ state: 'detached' });
             assert.equal(await page.locator('[data-volume-state]').evaluate(node => JSON.parse(node.textContent).writes), entry.state.writes + 1);

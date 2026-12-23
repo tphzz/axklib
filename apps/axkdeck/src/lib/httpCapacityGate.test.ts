@@ -20,50 +20,19 @@ function setup(reviewer?: ConstructorParameters<typeof HttpCapacityGate>[2]) {
 }
 
 describe('HTTP capacity mutation gate', () => {
-    it('passes empty-volume context from the frozen canonical manifest, not later caller edits', async () => {
-        const operation = volumeMutationOperation({ kind: 'add', partitionIndex: 0, volumeName: 'bar' });
-        const request = { manifest: { inline: { operations: [operation] } }, inputBindings: [] };
-        const reviewer = vi.fn(async (check, context) => {
-            (operation.volume as { samples: unknown[] }).samples.push({ name: 'later edit' });
-            expect(context).toEqual({ emptyVolumeCreation: true });
-            await check({ target: 'A3000' });
-            return { target: 'A3000' as const };
-        });
-        const { gate } = setup(reviewer);
-        await gate.admit(request);
-    });
-
-    it.each([
-        [{ type: 'rename_volume', volume: { samples: [], waveforms: [] } }],
-        [{ type: 'insert_volume', volume: { samples: [{}], waveforms: [] } }],
-        [{ type: 'insert_volume', volume: { samples: [], waveforms: [], programs: [{}] } }],
-        [{ type: 'insert_volume', volume: { samples: [], waveforms: [], sample_banks: [{}] } }],
-        [{ type: 'insert_volume', volume: { samples: [] } }],
-        [{ type: 'insert_volume', volume: { samples: [], waveforms: [] } }, { type: 'delete_volume' }],
-        [],
-    ])(
-        'does not treat nonempty, mixed or malformed manifests as automatic empty creation (%j)',
-        async (...operations) => {
-            const reviewer = vi.fn<CapacityReviewHandler>(async () => ({ target: 'A3000' as const }));
-            const { gate } = setup(reviewer);
-            await gate.admit({ manifest: { inline: { operations } } });
-            expect(reviewer.mock.calls[0][1]).toEqual({ emptyVolumeCreation: false });
-        },
-    );
-
     it.each(['A3000', 'A4000_A5000'] as const)(
-        'validates and writes an empty bar once for %s without a review dialog',
+        'validates and writes a fitting mutation once for %s without a review dialog',
         async (target) => {
             const review = new MutationCapacityWorkflow(
                 new ASeriesPreferences({ load: async () => target, save: async () => {} }),
             );
-            const { gate, invoke } = setup((check, context) => review.review(check, context));
+            const { gate, invoke } = setup((check) => review.review(check));
             invoke
                 .mockResolvedValueOnce({
                     capacity: {
                         ...fitsCapacity,
                         target,
-                        reports: [{ ...volumeCapacityFixture(), volumeName: 'bar', objectCounts: [] }],
+                        reports: [{ ...volumeCapacityFixture(), volumeName: 'bar' }],
                     },
                 })
                 .mockResolvedValueOnce({ jobId: 'j' });
@@ -84,6 +53,23 @@ describe('HTTP capacity mutation gate', () => {
             expect(invoke.mock.calls[1][1].expectedRevision).toBe(3);
         },
     );
+
+    it('skips the reviewer when the request already carries an approved capacityPolicy', async () => {
+        const reviewer = vi.fn<CapacityReviewHandler>(async () => ({ target: 'A3000' as const }));
+        const { gate, invoke } = setup(reviewer);
+        invoke.mockResolvedValueOnce({ jobId: 'j' });
+        await gate.start({
+            imageId: 'i',
+            expectedRevision: 3,
+            capacityPolicy: { target: 'A4000_A5000' },
+            manifest: { inline: { operations: [] } },
+            inputBindings: [],
+        });
+        expect(reviewer).not.toHaveBeenCalled();
+        expect(invoke).toHaveBeenCalledTimes(1);
+        expect(invoke.mock.calls[0][0]).toBe('images.alter');
+        expect(invoke.mock.calls[0][1].capacityPolicy).toEqual({ target: 'A4000_A5000' });
+    });
 
     it('freezes the request before review and sends only the approved policy', async () => {
         const request = { imageId: 'i', manifest: { value: 'original' } };

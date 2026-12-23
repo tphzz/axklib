@@ -1,12 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { clientUploadLocation, serverFileLocation } from './storageLocations';
 import {
+    HttpImportOperations,
     audioImportRequest,
     sampleBankAssignmentRequest,
     sampleBankCreationRequest,
     sequenceImportRequest,
 } from './httpImportOperations';
+import { HttpCapacityGate } from './httpCapacityGate';
+import { fitsCapacity } from '../test/samplerCapacityFixture';
 
 describe('audioImportRequest', () => {
     it('creates a new volume and imports its audio in one alteration manifest', () => {
@@ -166,5 +169,90 @@ describe('sampleBankAssignmentRequest', () => {
             },
             inputBindings: [],
         });
+    });
+});
+
+describe('HttpImportOperations sample bank capacity inspection and policy forwarding', () => {
+    it('inspects SAMPLE_BANK_CREATE and SAMPLE_BANK_ASSIGN via images.alter.inspect and forwards explicit policy without invoking MutationCapacityWorkflow', async () => {
+        const invoke = vi.fn();
+        const jobs = { isJob: (value: { jobId?: number }) => typeof value?.jobId === 'number', map: (v: unknown) => v };
+        const reviewer = vi.fn();
+        const gate = new HttpCapacityGate({ invoke } as never, jobs as never, reviewer);
+        const sessions = {
+            get: () => ({
+                remoteId: 'image-1',
+                documentId: 'document-a-series-source-1',
+                revision: 7,
+                summary: { documents: [{ id: 'document-a-series-source-1' }] },
+            }),
+            mutations: gate,
+        };
+        const operations = new HttpImportOperations({ invoke } as never, jobs as never, sessions as never);
+
+        invoke.mockResolvedValueOnce({ capacity: { ...fitsCapacity, target: 'A4000_A5000' } });
+        const created = await operations.inspectCapacity(
+            1,
+            {
+                kind: 'SAMPLE_BANK_CREATE',
+                creation: {
+                    partitionIndex: 0,
+                    volumeName: 'test',
+                    sampleBankName: '__axk_cap_0',
+                    sampleFormat: 'A4000_A5000_224',
+                    sampleNames: ['S1'],
+                },
+            },
+            { target: 'A4000_A5000' },
+        );
+        expect(created.allowed).toBe(true);
+        expect(invoke).toHaveBeenLastCalledWith(
+            'images.alter.inspect',
+            expect.objectContaining({
+                capacityPolicy: { target: 'A4000_A5000' },
+            }),
+        );
+
+        invoke.mockResolvedValueOnce({ capacity: { ...fitsCapacity, target: 'A3000' } });
+        const assigned = await operations.inspectCapacity(
+            1,
+            {
+                kind: 'SAMPLE_BANK_ASSIGN',
+                assignment: {
+                    partitionIndex: 0,
+                    volumeName: 'test',
+                    sampleBankName: 'Existing',
+                    sampleNames: ['S1'],
+                },
+            },
+            { target: 'A3000' },
+        );
+        expect(assigned.target).toBe('A3000');
+
+        invoke.mockResolvedValueOnce({ jobId: 11, status: 'queued' });
+        await operations.startSampleBankCreation(
+            1,
+            {
+                partitionIndex: 0,
+                volumeName: 'test',
+                sampleBankName: 'foo',
+                sampleFormat: 'A4000_A5000_224',
+                sampleNames: ['S1'],
+            },
+            { target: 'A4000_A5000' },
+        );
+        invoke.mockResolvedValueOnce({ jobId: 12, status: 'queued' });
+        await operations.startSampleBankAssignment(
+            1,
+            {
+                partitionIndex: 0,
+                volumeName: 'test',
+                sampleBankName: 'Existing',
+                sampleNames: ['S1'],
+            },
+            { target: 'A3000' },
+        );
+        expect(reviewer).not.toHaveBeenCalled();
+        expect(invoke.mock.calls[2][1].capacityPolicy).toEqual({ target: 'A4000_A5000' });
+        expect(invoke.mock.calls[3][1].capacityPolicy).toEqual({ target: 'A3000' });
     });
 });

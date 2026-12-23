@@ -59,12 +59,16 @@ export class HttpImportOperations {
                         input.items,
                         input.systemExclusivePolicy,
                     )
-                  : {
-                        imageId: session.remoteId,
-                        expectedRevision: input.expectedRevision,
-                        acknowledgeDeviceRelationships: true,
-                        edits: input.edits.map(filesystemEditWire),
-                    };
+                  : input.kind === 'SAMPLE_BANK_CREATE'
+                    ? sampleBankCreationRequest(documentTarget(session), session.revision, input.creation)
+                    : input.kind === 'SAMPLE_BANK_ASSIGN'
+                      ? sampleBankAssignmentRequest(documentTarget(session), session.revision, input.assignment)
+                      : {
+                            imageId: session.remoteId,
+                            expectedRevision: input.expectedRevision,
+                            acknowledgeDeviceRelationships: true,
+                            edits: input.edits.map(filesystemEditWire),
+                        };
         const result = await this.client.invoke<{ capacity: CapacityAdmission }>(
             input.kind === 'FILES' ? 'images.filesystem.edit.inspect' : 'images.alter.inspect',
             { ...request, capacityPolicy: policy },
@@ -114,14 +118,22 @@ export class HttpImportOperations {
         );
     }
 
-    startSampleBankCreation(sessionId: number, creation: SampleBankCreation): Promise<JobState> {
+    startSampleBankCreation(
+        sessionId: number,
+        creation: SampleBankCreation,
+        policy?: CapacityPolicy,
+    ): Promise<JobState> {
         const session = this.imageSessions.get(sessionId);
-        return this.start(sampleBankCreationRequest(documentTarget(session), session.revision, creation));
+        return this.start(sampleBankCreationRequest(documentTarget(session), session.revision, creation), policy);
     }
 
-    startSampleBankAssignment(sessionId: number, assignment: SampleBankAssignment): Promise<JobState> {
+    startSampleBankAssignment(
+        sessionId: number,
+        assignment: SampleBankAssignment,
+        policy?: CapacityPolicy,
+    ): Promise<JobState> {
         const session = this.imageSessions.get(sessionId);
-        return this.start(sampleBankAssignmentRequest(documentTarget(session), session.revision, assignment));
+        return this.start(sampleBankAssignmentRequest(documentTarget(session), session.revision, assignment), policy);
     }
 
     startSequenceImport(

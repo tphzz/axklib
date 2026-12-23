@@ -19,6 +19,7 @@ const checkboxDialogs = [
 ];
 const segmentedControls = [
     'src/lib/components/AssignSampleBankDialog.svelte',
+    'src/lib/components/SampleBankCapacityCard.svelte',
     'src/lib/components/SfsPartitionControls.svelte',
     'src/lib/components/ImportDestinationChooser.svelte',
     'src/lib/components/PackageBatchDestinationChooser.svelte',
@@ -62,7 +63,11 @@ describe('dialog visual contract', () => {
         expect(end).toBeGreaterThan(start);
         const sharedDialogStyles = appStyles.slice(start, end);
         expect(sharedDialogStyles).not.toMatch(/font-size:\s*\d+px/);
-        for (const path of [...dialogComponents, 'src/lib/components/ServerSettingsTab.svelte']) {
+        for (const path of [
+            ...dialogComponents,
+            'src/lib/components/SampleBankCapacityCard.svelte',
+            'src/lib/components/ServerSettingsTab.svelte',
+        ]) {
             expect(source(path), path).not.toMatch(/font-size:\s*\d+px/);
         }
     });

@@ -23,7 +23,9 @@ export type CapacityImport =
           items: SequenceImportItem[];
           systemExclusivePolicy: SequenceSystemExclusivePolicy;
       }
-    | { kind: 'FILES'; expectedRevision: number; edits: FilesystemEdit[] };
+    | { kind: 'FILES'; expectedRevision: number; edits: FilesystemEdit[] }
+    | { kind: 'SAMPLE_BANK_CREATE'; creation: SampleBankCreation }
+    | { kind: 'SAMPLE_BANK_ASSIGN'; assignment: SampleBankAssignment };
 
 export interface ImportMutationTransport {
     inspectImportCapacity(
@@ -38,8 +40,16 @@ export interface ImportMutationTransport {
         options: AudioImportOptions,
         policy?: CapacityPolicy,
     ): Promise<JobState>;
-    startSampleBankCreation(sessionId: number, creation: SampleBankCreation): Promise<JobState>;
-    startSampleBankAssignment(sessionId: number, assignment: SampleBankAssignment): Promise<JobState>;
+    startSampleBankCreation(
+        sessionId: number,
+        creation: SampleBankCreation,
+        policy?: CapacityPolicy,
+    ): Promise<JobState>;
+    startSampleBankAssignment(
+        sessionId: number,
+        assignment: SampleBankAssignment,
+        policy?: CapacityPolicy,
+    ): Promise<JobState>;
     startSequenceImport(
         sessionId: number,
         target: VolumeImportDestination,

@@ -1,7 +1,7 @@
 import { ImportCapacityReview } from '../import/importCapacityReview.svelte';
 import type { ASeriesPreferences } from '../../lib/aSeriesPreferences.svelte';
-import type { CapacityAdmission, CapacityPolicy } from '../../lib/importCapacity';
-import { CapacityWriteRejected, type CapacityReviewContext } from '../../lib/httpCapacityGate';
+import { capacityFailure, type CapacityAdmission, type CapacityPolicy } from '../../lib/importCapacity';
+import { CapacityWriteRejected } from '../../lib/httpCapacityGate';
 
 interface CapacityMutationRequest {
     review: ImportCapacityReview;
@@ -17,10 +17,7 @@ export class MutationCapacityWorkflow {
 
     constructor(private readonly preferences: ASeriesPreferences) {}
 
-    async review(
-        check: CapacityMutationRequest['check'],
-        context: CapacityReviewContext = { emptyVolumeCreation: false },
-    ): Promise<CapacityPolicy> {
+    async review(check: CapacityMutationRequest['check']): Promise<CapacityPolicy> {
         if (this.pending || this.disposed) throw new CapacityWriteRejected('Sampler capacity review is unavailable');
         this.pending = true;
         try {
@@ -30,11 +27,9 @@ export class MutationCapacityWorkflow {
             const initial = await check(review.policy());
             if (this.disposed) throw new CapacityWriteRejected('Capacity review was closed; nothing was written');
             if (initial.target !== review.target) throw new CapacityWriteRejected('Capacity target does not match');
-            const emptyVolumes =
-                context.emptyVolumeCreation &&
-                initial.reports.every((report) => report.objectCounts.every((objects) => objects.count === 0));
-            if (initial.allowed && (!initial.reports.length || emptyVolumes)) return review.policy();
+            if (initial.allowed) return review.policy();
             review.admission = initial;
+            review.message = capacityFailure(initial);
             const policy = await new Promise<CapacityPolicy | null>((resolve) => {
                 this.request = { review, checking: false, check, resolve };
             });
@@ -57,6 +52,7 @@ export class MutationCapacityWorkflow {
             if (this.request !== request) return;
             if (admission.target !== policy.target) throw new Error('Capacity target does not match');
             request.review.admission = admission;
+            request.review.message = admission.allowed ? '' : capacityFailure(admission);
         } catch (error) {
             if (this.request === request)
                 request.review.message = error instanceof Error ? error.message : 'Capacity inspection failed';
