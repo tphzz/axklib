@@ -10,6 +10,13 @@ TEST(DevicePlatform, CompiledProviderAvailabilityDoesNotEnumerateHardware) {
     ASSERT_TRUE(provider);
 #if defined(AXK_BUILD_DEVICES)
     EXPECT_TRUE(provider->available());
+    EXPECT_TRUE(provider->formatting_supported());
+    EXPECT_FALSE(provider->formatting_unavailable_reason().has_value());
+#if defined(_WIN32)
+    EXPECT_TRUE(provider->refuses_existing_os_filesystems());
+#else
+    EXPECT_FALSE(provider->refuses_existing_os_filesystems());
+#endif
 #else
     EXPECT_FALSE(provider->available());
 #endif

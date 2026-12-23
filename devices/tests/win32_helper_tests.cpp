@@ -155,6 +155,12 @@ void test_session_and_rejected_device(const std::filesystem::path &helper) {
         invalid.size_bytes = 512;
         CHECK(err((*session)->open(invalid, Access::ReadOnly)) == Errc::device_changed);
         CHECK(!(*session)->broken());
+        CHECK(err((*session)->inventory(invalid)) == Errc::device_identity_unavailable);
+        CHECK(!(*session)->broken());
+        invalid.carrier_id = "USB\\VID_0000&PID_0000\\synthetic";
+        invalid.connection_id = "synthetic-connection";
+        CHECK(err((*session)->inventory(invalid)) == Errc::not_a_usb_disk);
+        CHECK(!(*session)->broken());
     }
     child.expect_exit(0);
 }

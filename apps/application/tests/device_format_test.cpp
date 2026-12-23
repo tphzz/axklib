@@ -1,11 +1,18 @@
 #include "device_format_test_support.hpp"
 
 #include "axklib/catalog.hpp"
+#include "axklib/package_archive.hpp"
 #include "axklib/sfs.hpp"
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <fstream>
 #include <iterator>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace device_format_test {
 using DeviceFormat = Fixture;
@@ -236,5 +243,212 @@ TEST_F(DeviceFormat, ResolvingAnUnknownRequestCannotOverflowTheGlobalLedger) {
     EXPECT_EQ(std::distance(std::filesystem::directory_iterator{operations}, std::filesystem::directory_iterator{}),
               std::ptrdiff_t{4096});
     EXPECT_EQ(provider->disk->writes, 0U);
+}
+
+namespace {
+void put_le32(std::vector<std::byte> &data, std::size_t offset, std::uint32_t value) {
+    for (unsigned i = 0; i < 4U; ++i)
+        data[offset + i] = static_cast<std::byte>(value >> (i * 8U));
+}
+
+void put_ascii(std::vector<std::byte> &data, std::size_t offset, std::string_view value) {
+    for (std::size_t i = 0; i < value.size(); ++i)
+        data[offset + i] = static_cast<std::byte>(value[i]);
+}
+
+void write_valid_gpt(Disk &disk, bool with_partition = true) {
+    disk.changes.clear();
+    const auto sectors = static_cast<std::uint32_t>(disk.size / 512U);
+    std::vector<std::byte> entries(512U, std::byte{});
+    if (with_partition) {
+        entries[0] = std::byte{1};
+        put_le32(entries, 32U, 34U);
+        put_le32(entries, 40U, 100U);
+    }
+    disk.put(2U * 512U, entries);
+    disk.put(static_cast<std::uint64_t>(sectors - 2U) * 512U, entries);
+    const auto entries_crc = axk::package_internal::crc32(entries);
+    for (const auto sector : {1U, sectors - 1U}) {
+        std::vector<std::byte> hdr(512U, std::byte{});
+        put_ascii(hdr, 0U, "EFI PART");
+        put_le32(hdr, 8U, 0x00010000U);
+        put_le32(hdr, 12U, 92U);
+        put_le32(hdr, 24U, sector);
+        put_le32(hdr, 32U, sector == 1U ? sectors - 1U : 1U);
+        put_le32(hdr, 40U, 3U);
+        put_le32(hdr, 48U, sectors - 3U);
+        put_le32(hdr, 72U, sector == 1U ? 2U : sectors - 2U);
+        put_le32(hdr, 80U, 4U);
+        put_le32(hdr, 84U, 128U);
+        put_le32(hdr, 88U, entries_crc);
+        put_le32(hdr, 16U, axk::package_internal::crc32(std::span{hdr}.first(92U)));
+        disk.put(static_cast<std::uint64_t>(sector) * 512U, hdr);
+    }
+}
+
+bool any_reason_contains(const Json &reasons, std::string_view needle) {
+    for (const auto &entry : reasons) {
+        if (entry.get<std::string>().find(needle) != std::string::npos)
+            return true;
+    }
+    return false;
+}
+} // namespace
+
+TEST_F(DeviceFormat, GptPartitionTablesAreBlockedOnAllPlatformsWithSafeGuidance) {
+    write_valid_gpt(*provider->disk);
+
+    for (const bool windows_policy : {false, true}) {
+        provider->refuses_os_filesystems = windows_policy;
+        provider->custom_targets.clear();
+        connect();
+        const auto inspected = inspect();
+        ASSERT_TRUE(inspected) << inspected.error().message;
+        const auto &reasons = inspected->at("blockedReasons");
+        EXPECT_FALSE(reasons.empty());
+        EXPECT_TRUE(any_reason_contains(reasons, "GPT partition table"));
+        if (windows_policy)
+            EXPECT_TRUE(any_reason_contains(reasons, "diskpart"));
+        else
+            EXPECT_TRUE(any_reason_contains(reasons, "primary and backup GPT"));
+        EXPECT_FALSE(formats->plan({{"sessionId", session.session_id},
+                                    {"inspectionToken", inspected->at("inspectionToken")},
+                                    {"partitionCount", 1}},
+                                   context));
+
+        // SCSI2SD target slice must never advise diskpart or Disk Management.
+        provider->custom_targets = {{"1", "SCSI 1", 1024U * 1024U, 1024U * 1024U, 512U, false, {}}};
+        connect();
+        const auto slice_inspected = formats->inspect({{"sessionId", session.session_id}, {"targetId", "1"}}, context);
+        ASSERT_TRUE(slice_inspected) << slice_inspected.error().message;
+        const auto &slice_reasons = slice_inspected->at("blockedReasons");
+        EXPECT_FALSE(slice_reasons.empty());
+        EXPECT_TRUE(any_reason_contains(slice_reasons, "GPT partition table"));
+        EXPECT_FALSE(any_reason_contains(slice_reasons, "diskpart"));
+        EXPECT_FALSE(any_reason_contains(slice_reasons, "Disk Management"));
+    }
+
+    // Empty 0-partition GPT (after Disk Management "Delete Volume") and orphaned Backup GPT must both emit GPT
+    // guidance.
+    for (const bool orphaned_backup_only : {false, true}) {
+        write_valid_gpt(*provider->disk, false);
+        if (orphaned_backup_only)
+            provider->disk->put(512U, std::vector<std::byte>(512U, std::byte{}));
+        provider->refuses_os_filesystems = true;
+        provider->custom_targets.clear();
+        connect();
+        const auto inspected = inspect();
+        ASSERT_TRUE(inspected) << inspected.error().message;
+        EXPECT_TRUE(any_reason_contains(inspected->at("blockedReasons"), "GPT partition table"));
+        EXPECT_TRUE(any_reason_contains(inspected->at("blockedReasons"), "diskpart"));
+    }
+    EXPECT_EQ(provider->disk->writes, 0U);
+}
+
+TEST_F(DeviceFormat, WindowsPolicyBlocksOsFilesystemsAndActiveMbrAndAllowsBlankDeletedMbrAndSfs) {
+    provider->refuses_os_filesystems = true;
+
+    struct SignatureCase {
+        std::size_t offset;
+        std::string_view magic;
+        std::string_view label;
+    };
+    for (const auto &sc : std::array<SignatureCase, 10>{{{3U, "NTFS    ", "NTFS"},
+                                                         {3U, "EXFAT   ", "exFAT"},
+                                                         {82U, "FAT32   ", "FAT32"},
+                                                         {54U, "FAT16   ", "FAT16"},
+                                                         {54U, "FAT12   ", "FAT12"},
+                                                         {3U, "-FVE-FS-", "BitLocker"},
+                                                         {0U, "LUKS\xba\xbe", "LUKS"},
+                                                         {32U, "NXSB", "APFS"},
+                                                         {1024U, "H+", "HFS+"},
+                                                         {1080U, "\x53\xef", "ext-family"}}}) {
+        provider->disk->changes.clear();
+        std::vector<std::byte> head(4096U, std::byte{});
+        put_ascii(head, sc.offset, sc.magic);
+        provider->disk->put(0U, head);
+        connect();
+        const auto inspected = inspect();
+        ASSERT_TRUE(inspected) << sc.label;
+        const auto &reasons = inspected->at("blockedReasons");
+        EXPECT_FALSE(reasons.empty()) << sc.label;
+        EXPECT_TRUE(any_reason_contains(reasons, sc.label)) << sc.label;
+    }
+
+    // Active MBR partition with an unrecognized OS filesystem (e.g. Linux/ReFS/VeraCrypt) must be blocked.
+    provider->disk->changes.clear();
+    std::vector<std::byte> mbr_active(512U, std::byte{});
+    mbr_active[510] = std::byte{0x55};
+    mbr_active[511] = std::byte{0xaa};
+    mbr_active[0x1c2] = std::byte{0x83};
+    put_le32(mbr_active, 0x1c6, 1024U);
+    put_le32(mbr_active, 0x1ca, 1024U);
+    provider->disk->put(0U, mbr_active);
+    connect();
+    const auto mbr_inspected = inspect();
+    ASSERT_TRUE(mbr_inspected);
+    EXPECT_TRUE(any_reason_contains(mbr_inspected->at("blockedReasons"), "MBR partition table"));
+
+    // Empty post-"Delete Volume" MBR (0x55 0xAA present, all four partition slots zeroed) must be allowed.
+    provider->disk->changes.clear();
+    std::vector<std::byte> mbr_deleted(512U, std::byte{});
+    mbr_deleted[510] = std::byte{0x55};
+    mbr_deleted[511] = std::byte{0xaa};
+    provider->disk->put(0U, mbr_deleted);
+    connect();
+    const auto deleted_mbr = review();
+    ASSERT_TRUE(deleted_mbr) << deleted_mbr.error().message;
+    EXPECT_TRUE(deleted_mbr->at("inspection").at("blockedReasons").empty());
+
+    // Formatting into Yamaha SFS succeeds, and the resulting Yamaha SFS card can be inspected & reformatted.
+    const auto input = consent(*deleted_mbr);
+    auto admitted = formats->admit(input, context);
+    ASSERT_TRUE(admitted) << admitted.error().message;
+    const auto formatted = formats->execute(input, context);
+    ASSERT_TRUE(formatted) << formatted.error().message;
+    admitted->reset();
+
+    connect();
+    const auto sfs_reformat = review();
+    ASSERT_TRUE(sfs_reformat) << sfs_reformat.error().message;
+    EXPECT_TRUE(sfs_reformat->at("inspection").at("blockedReasons").empty());
+
+    // Non-zero SCSI2SD slice: FAT16 inside slice is permitted while NTFS inside slice is blocked with slice-safe copy.
+    provider->disk->changes.clear();
+    provider->disk->put(0U, std::vector<std::byte>(4096U, std::byte{}));
+    std::vector<std::byte> fat16_slice(4096U, std::byte{});
+    put_ascii(fat16_slice, 54U, "FAT16   ");
+    provider->disk->put(1024U * 1024U, fat16_slice);
+    provider->custom_targets = {{"1", "SCSI 1", 1024U * 1024U, 1024U * 1024U, 512U, false, {}}};
+    connect();
+    const auto slice_fat16 = formats->inspect({{"sessionId", session.session_id}, {"targetId", "1"}}, context);
+    ASSERT_TRUE(slice_fat16) << slice_fat16.error().message;
+    EXPECT_TRUE(slice_fat16->at("blockedReasons").empty());
+
+    std::vector<std::byte> ntfs_slice(4096U, std::byte{});
+    put_ascii(ntfs_slice, 3U, "NTFS    ");
+    provider->disk->put(1024U * 1024U, ntfs_slice);
+    connect();
+    const auto slice_ntfs = formats->inspect({{"sessionId", session.session_id}, {"targetId", "1"}}, context);
+    ASSERT_TRUE(slice_ntfs) << slice_ntfs.error().message;
+    const auto &ntfs_reasons = slice_ntfs->at("blockedReasons");
+    EXPECT_TRUE(any_reason_contains(ntfs_reasons, "NTFS"));
+    EXPECT_FALSE(any_reason_contains(ntfs_reasons, "diskpart"));
+    EXPECT_FALSE(any_reason_contains(ntfs_reasons, "Disk Management"));
+
+    // Carrier-start FAT16 on blank SCSI Target 1 is blocked with carrier-start wording (not blaming the blank slice).
+    provider->disk->changes.clear();
+    std::vector<std::byte> carrier_fat16(4096U, std::byte{});
+    put_ascii(carrier_fat16, 54U, "FAT16   ");
+    provider->disk->put(0U, carrier_fat16);
+    provider->disk->put(1024U * 1024U, std::vector<std::byte>(4096U, std::byte{}));
+    connect();
+    const auto slice_carrier_fat16 = formats->inspect({{"sessionId", session.session_id}, {"targetId", "1"}}, context);
+    ASSERT_TRUE(slice_carrier_fat16) << slice_carrier_fat16.error().message;
+    const auto &carrier_fat_reasons = slice_carrier_fat16->at("blockedReasons");
+    EXPECT_TRUE(any_reason_contains(carrier_fat_reasons, "FAT16"));
+    EXPECT_TRUE(any_reason_contains(carrier_fat_reasons, "at the start of this carrier"));
+    EXPECT_FALSE(any_reason_contains(carrier_fat_reasons, "diskpart"));
+    EXPECT_FALSE(any_reason_contains(carrier_fat_reasons, "Disk Management"));
 }
 } // namespace device_format_test

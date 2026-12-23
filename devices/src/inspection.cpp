@@ -16,36 +16,33 @@ Result<DeviceInventory> inspect_usb_device(const DeviceInfo &expected, BlockDevi
         auto devices = list_usb_devices();
         if (!devices)
             return detail::fail(devices.error());
-        if (std::ranges::none_of(*devices, [&](const auto &device) { return detail::same_identity(device, expected); }))
+        const auto match_count = std::ranges::count_if(
+            *devices, [&](const auto &device) { return detail::same_identity(device, expected); });
+        if (match_count != 1)
             return detail::fail(Errc::device_changed);
+        const auto target =
+            std::ranges::find_if(*devices, [&](const auto &device) { return detail::same_identity(device, expected); });
         if (retained_claim) {
             if (auto claimed = retained_claim->verify_non_dismounting_claim(expected); !claimed)
                 return detail::fail(claimed.error());
         }
         DeviceInventory inventory;
-        inventory.complete = true;
-        inventory.non_dismounting_claim_supported = true;
         if (auto presentation = detail::presentation_platform(expected); presentation)
             inventory.presentation = std::move(*presentation);
-        for (const auto &device : *devices) {
-            if (device.carrier_id != expected.carrier_id)
-                continue;
-            auto member = detail::inventory_platform(device, retained_claim && detail::same_identity(device, expected),
-                                                     authorization);
-            if (!member)
-                return detail::fail(member.error());
-            inventory.members.push_back(device);
-            inventory.complete = inventory.complete && member->complete;
-            inventory.non_dismounting_claim_supported =
-                inventory.non_dismounting_claim_supported && member->non_dismounting_claim_supported;
-            inventory.mounted.insert(inventory.mounted.end(), member->mounted.begin(), member->mounted.end());
-            inventory.notices.insert(inventory.notices.end(), member->notices.begin(), member->notices.end());
-        }
-        // Native claims currently protect one OS whole disk. Never pretend this
-        // establishes mount inhibition on a sibling LUN of the same USB carrier.
-        if (inventory.members.size() != 1U) {
-            inventory.non_dismounting_claim_supported = false;
-            inventory.notices.push_back("Formatting is unavailable: this USB carrier exposes multiple OS disks.");
+        auto member = detail::inventory_platform(*target, retained_claim, authorization);
+        if (!member)
+            return detail::fail(member.error());
+        inventory.members.push_back(*target);
+        inventory.complete = member->complete;
+        inventory.non_dismounting_claim_supported = member->non_dismounting_claim_supported;
+        inventory.mounted = std::move(member->mounted);
+        inventory.notices = std::move(member->notices);
+        const bool has_sibling_lun = std::ranges::any_of(*devices, [&](const auto &device) {
+            return device.carrier_id == expected.carrier_id && !detail::same_identity(device, expected);
+        });
+        if (has_sibling_lun) {
+            inventory.notices.push_back("Another card or disk is active on the same USB reader; verify the device "
+                                        "path and capacity before formatting.");
         }
         return inventory;
     });

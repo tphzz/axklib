@@ -3,8 +3,10 @@
 // behind a fake USB sysfs tree).
 #include "detail.hpp"
 #include "rawdisk/block_device.hpp"
+#include "rawdisk/inspection.hpp"
 #include "remote.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <cstdio>
@@ -128,6 +130,33 @@ make_pipe(std::shared_ptr<void> client_lifetime = {}) {
     return {std::make_unique<MemStream>(a, b, std::move(client_lifetime)), std::make_unique<MemStream>(b, a)};
 }
 
+class ClaimableDevice final : public BlockDevice {
+  public:
+    ClaimableDevice(std::unique_ptr<BlockDevice> inner, DeviceInfo expected)
+        : inner_(std::move(inner)), expected_(std::move(expected)) {}
+    std::uint32_t sector_size() const noexcept override { return inner_->sector_size(); }
+    std::uint64_t sector_count() const noexcept override { return inner_->sector_count(); }
+    bool writable() const noexcept override { return inner_->writable(); }
+
+  protected:
+    Result<void> read_raw(std::uint64_t off, std::span<std::byte> out) override {
+        return inner_->read(off / sector_size(), out);
+    }
+    Result<void> write_raw(std::uint64_t off, std::span<const std::byte> in) override {
+        return inner_->write(off / sector_size(), in);
+    }
+    Result<void> flush_raw() override { return inner_->flush(); }
+    Result<void> verify_non_dismounting_claim_raw(const DeviceInfo &expected) override {
+        if (!detail::same_identity(expected, expected_))
+            return detail::fail(Errc::device_busy);
+        return {};
+    }
+
+  private:
+    std::unique_ptr<BlockDevice> inner_;
+    DeviceInfo expected_;
+};
+
 // Server whose "devices" are image files; DeviceInfo.path is the image path.
 struct TestServer {
     std::unique_ptr<MemStream> server_side;
@@ -137,7 +166,8 @@ struct TestServer {
     explicit TestServer(std::unique_ptr<MemStream> s) : server_side(std::move(s)) {
         thread = std::thread([this] {
             result = detail::serve(
-                *server_side, [](const DeviceInfo &info, Access access) -> Result<std::unique_ptr<BlockDevice>> {
+                *server_side,
+                [](const DeviceInfo &info, Access access) -> Result<std::unique_ptr<BlockDevice>> {
                     if (info.model == "fail-generic")
                         return detail::fail(std::make_error_code(std::errc::no_such_file_or_directory));
                     if (info.model == "fail-system")
@@ -147,7 +177,24 @@ struct TestServer {
                     if (info.model == "identity-bound" &&
                         (info.carrier_id != "usb-parent" || info.connection_id != std::string(1000, 'D')))
                         return detail::fail(Errc::device_connection_changed);
-                    return open_image(info.path, access, info.sector_size ? info.sector_size : 512);
+                    auto opened = open_image(info.path, access, info.sector_size ? info.sector_size : 512);
+                    if (!opened)
+                        return opened;
+                    if (info.model == "claimable" && access == Access::ReadWriteUnmounted)
+                        return std::make_unique<ClaimableDevice>(std::move(*opened), info);
+                    return opened;
+                },
+                [](const DeviceInfo &info) -> Result<DeviceInventory> {
+                    if (info.model == "inventory-error")
+                        return detail::fail(Errc::device_changed);
+                    DeviceInventory inv;
+                    inv.complete = info.model != "inventory-incomplete";
+                    inv.non_dismounting_claim_supported = inv.complete;
+                    if (info.model == "inventory-mounted")
+                        inv.mounted.push_back({"vol-dev", "/media/card", "FAT32", "CARD"});
+                    if (!inv.complete)
+                        inv.notices.push_back("Incomplete synthetic inventory");
+                    return inv;
                 });
             server_side->shutdown();
         });
@@ -400,6 +447,54 @@ static void test_remote_preserves_non_dismounting_policy() {
     CHECK((*device)->flush().has_value());
 }
 
+static void test_remote_verify_claim_and_inventory() {
+    auto [client, server] = make_pipe();
+    TestServer srv(std::move(server));
+    auto session = detail::RemoteSession::start(std::move(client));
+    CHECK(session.has_value());
+    if (!session)
+        return;
+
+    DeviceInfo info{.path = make_image("claimable.img", 4096).string(),
+                    .model = "claimable",
+                    .serial = "claim-serial",
+                    .size_bytes = 4096U,
+                    .sector_size = 512U,
+                    .removable = true,
+                    .carrier_id = "usb-parent",
+                    .connection_id = "conn-1"};
+    auto device = (*session)->open(info, Access::ReadWriteUnmounted);
+    CHECK(device.has_value());
+    if (device) {
+        CHECK((*device)->verify_non_dismounting_claim(info).has_value());
+        DeviceInfo mismatched = info;
+        mismatched.connection_id = "conn-2";
+        CHECK(err((*device)->verify_non_dismounting_claim(mismatched)) == Errc::device_busy);
+        CHECK(!(*session)->broken());
+        CHECK((*device)->verify_non_dismounting_claim(info).has_value());
+    }
+
+    auto clean = (*session)->inventory(info);
+    CHECK(clean.has_value() && clean->complete && clean->non_dismounting_claim_supported && clean->mounted.empty());
+
+    DeviceInfo mounted_info = info;
+    mounted_info.model = "inventory-mounted";
+    auto mounted = (*session)->inventory(mounted_info);
+    CHECK(mounted.has_value() && mounted->complete && mounted->mounted.size() == 1U &&
+          mounted->mounted[0].filesystem == "FAT32" && mounted->mounted[0].label == "CARD");
+
+    DeviceInfo incomplete_info = info;
+    incomplete_info.model = "inventory-incomplete";
+    auto incomplete = (*session)->inventory(incomplete_info);
+    CHECK(incomplete.has_value() && !incomplete->complete && !incomplete->non_dismounting_claim_supported &&
+          incomplete->notices.size() == 1U);
+
+    DeviceInfo failing_info = info;
+    failing_info.model = "inventory-error";
+    CHECK(err((*session)->inventory(failing_info)) == Errc::device_changed);
+    CHECK(!(*session)->broken());
+}
+
 static void test_remote_handle_limit() {
     auto [client, server] = make_pipe();
     TestServer srv(std::move(server));
@@ -496,6 +591,14 @@ static void test_server_robustness() {
     nul.insert(nul.end(), n.begin(), n.end());
     CHECK(err(serve_raw(nul)) == Errc::helper_protocol);
 
+    // Non-zero handle for Op::inventory must be rejected as protocol violation.
+    auto bad_inv = hello();
+    std::vector<std::byte> inv_payload;
+    inv_payload.insert(inv_payload.end(), 8 + 4 + 4 + 4 + 4 + 1 + 4 + 4, std::byte{0});
+    auto bi = frame(static_cast<std::uint16_t>(detail::Op::inventory), 1, inv_payload);
+    bad_inv.insert(bad_inv.end(), bi.begin(), bi.end());
+    CHECK(err(serve_raw(bad_inv)) == Errc::helper_protocol);
+
     // Fuzz: random garbage (sometimes behind a valid hello) never crashes or hangs the server.
     std::mt19937 rng(12345);
     int ended = 0;
@@ -506,7 +609,7 @@ static void test_server_robustness() {
             b = static_cast<std::byte>(rng());
         if (i % 3 == 0 && junk.size() >= 16) { // make some of them look like frames
             const auto hdr =
-                detail::encode_header({static_cast<std::uint16_t>(1 + rng() % 7), static_cast<std::uint32_t>(rng() % 3),
+                detail::encode_header({static_cast<std::uint16_t>(1 + rng() % 9), static_cast<std::uint32_t>(rng() % 3),
                                        static_cast<std::uint32_t>(rng() % 40)});
             std::copy(hdr.begin(), hdr.end(), junk.begin());
         }
@@ -572,6 +675,25 @@ static void test_client_robustness() {
         CHECK(err((*s)->open(info, Access::ReadOnly)) == Errc::helper_protocol);
         CHECK((*s)->broken());
         CHECK(err((*s)->open(info, Access::ReadOnly)) == Errc::elevation_failed); // fails fast now
+    }
+
+    // Good hello, then oversized mounted_count in Op::inventory reply: session must become broken.
+    auto inv_script = reply(1, 0, ok_hello_body);
+    std::vector<std::byte> inv_body(5, std::byte{0});
+    inv_body.push_back(std::byte{1}); // complete
+    inv_body.push_back(std::byte{1}); // claim supported
+    inv_body.push_back(std::byte{200});
+    inv_body.push_back(std::byte{0});
+    inv_body.push_back(std::byte{0});
+    inv_body.push_back(std::byte{0});
+    auto iv = reply(static_cast<std::uint16_t>(detail::Op::inventory), 0, inv_body);
+    inv_script.insert(inv_script.end(), iv.begin(), iv.end());
+    auto s2 = client_against(inv_script, keep);
+    CHECK(s2.has_value());
+    if (s2) {
+        DeviceInfo info{.path = "x", .model = {}, .serial = {}, .size_bytes = 512, .sector_size = 512};
+        CHECK(err((*s2)->inventory(info)) == Errc::helper_protocol);
+        CHECK((*s2)->broken());
     }
 }
 
@@ -740,6 +862,66 @@ static void test_linux_enumeration() {
     detail::set_sysfs_root("/sys");
 }
 
+static void test_linux_multi_lun_inspection() {
+    const auto root = temp_dir() / "sys-multi-lun";
+    fs::remove_all(root);
+    const auto usbdev = root / "devices/pci0000:00/0000:00:14.0/usb1/1-1";
+    write_file(usbdev / "idVendor", "05e3");
+    write_file(usbdev / "idProduct", "0748");
+    write_file(usbdev / "serial", "READERSER");
+
+    auto add_lun = [&](const std::string &name, const std::string &lun, const std::string &majmin,
+                       const std::string &diskseq, std::uint64_t sectors) {
+        const auto scsi = usbdev / ("1-1:1.0/host6/target6:0:0/6:0:0:" + lun);
+        const auto blk = scsi / "block" / name;
+        write_file(scsi / "type", "0");
+        write_file(scsi / "vendor", "Generic ");
+        write_file(scsi / "model", "Card Reader     ");
+        write_file(blk / "size", std::to_string(sectors));
+        write_file(blk / "removable", "1");
+        write_file(blk / "queue/logical_block_size", "512");
+        write_file(blk / "dev", majmin);
+        write_file(blk / "diskseq", diskseq);
+        fs::create_directories(blk / "holders");
+        fs::create_directory_symlink("../..", blk / "device");
+        fs::create_directories(root / "block");
+        fs::create_directory_symlink(fs::relative(blk, root / "block"), root / "block" / name);
+        fs::create_directories(root / "dev/block");
+        fs::create_directory_symlink(fs::relative(blk, root / "dev/block"), root / "dev/block" / majmin);
+    };
+    add_lun("sdz", "0", "8:410", "41", 2048);
+    add_lun("sdy", "1", "8:411", "42", 4096);
+
+    detail::set_sysfs_root(root);
+    auto list = list_usb_devices();
+    CHECK(list.has_value() && list->size() == 2U);
+    if (list && list->size() == 2U) {
+        const auto sdz = std::ranges::find_if(*list, [](const DeviceInfo &d) { return d.path == "/dev/sdz"; });
+        const auto sdy = std::ranges::find_if(*list, [](const DeviceInfo &d) { return d.path == "/dev/sdy"; });
+        CHECK(sdz != list->end() && sdy != list->end());
+        if (sdz != list->end() && sdy != list->end()) {
+            CHECK(sdz->carrier_id == sdy->carrier_id);
+            auto inspected = inspect_usb_device(*sdz);
+            CHECK(inspected.has_value());
+            if (inspected) {
+                // Scoped strictly to the selected OS disk, not both LUNs.
+                CHECK(inspected->members.size() == 1U);
+                if (inspected->members.size() == 1U)
+                    CHECK(inspected->members.front().path == "/dev/sdz");
+                const bool has_sibling_warning = std::ranges::any_of(inspected->notices, [](const std::string &n) {
+                    return n.find("Another card or disk is active on the same USB reader") != std::string::npos;
+                });
+                const bool has_old_multilun_block = std::ranges::any_of(inspected->notices, [](const std::string &n) {
+                    return n.find("this USB carrier exposes multiple OS disks") != std::string::npos;
+                });
+                CHECK(has_sibling_warning);
+                CHECK(!has_old_multilun_block);
+            }
+        }
+    }
+    detail::set_sysfs_root("/sys");
+}
+
 // Full production path on a real block device (loop), behind a fake USB sysfs.
 static void test_linux_loop_device() {
     const char *enabled = std::getenv("RAWDISK_TEST_LOOP_DEVICE");
@@ -826,6 +1008,7 @@ int main() {
     test_remote_roundtrip();
     test_remote_connection_identity();
     test_remote_preserves_non_dismounting_policy();
+    test_remote_verify_claim_and_inventory();
     test_remote_handle_limit();
     test_broken_session_releases_transport();
     test_failed_close_releases_transport();
@@ -833,6 +1016,7 @@ int main() {
     test_client_robustness();
 #if defined(__linux__)
     test_linux_enumeration();
+    test_linux_multi_lun_inspection();
     test_linux_loop_device();
 #endif
     std::error_code ec;

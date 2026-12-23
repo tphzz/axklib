@@ -401,11 +401,15 @@ format. Retain recovery journals. **Device operation status** requires a fresh
 read-only connection and a separate typed confirmation for format recovery.
 After confirmed formatting, a failed reopen offers **Open**, never another write.
 
-Windows formatting is unavailable until non-dismounting mount inspection and
-automatic-remount inhibition are qualified. Linux refuses inaccessible mount
-metadata or storage-layer consumers and requires a direct read-only exclusive
-kernel claim. UDisks-only access may therefore leave formatting unavailable.
-Multi-LUN carriers, incomplete inspections,
+Windows x64 formatting targets blank, unallocated/RAW, and existing Yamaha SFS
+cards only without dismounting OS filesystems; disks with Windows volumes,
+active carrier MBR partitions, or OS filesystem signatures must be cleared
+first. Across all platforms, disks with GPT partition tables are blocked until
+both primary and backup GPT headers are cleared. Linux refuses inaccessible
+mount metadata or storage-layer consumers and requires a direct read-only
+exclusive kernel claim; UDisks-only access may therefore leave formatting
+unavailable. Multi-slot USB card readers are supported per disk with a warning
+when another card is active on the same reader. Incomplete inspections,
 unsupported target layouts and the existing ARM64 write restrictions remain
 blocked. See the [device initialization contract](../../docs/device-formatting.md)
 for the native policies, journal boundaries and outstanding hardware acceptance.

@@ -83,7 +83,7 @@ Result<DevicePresentation> presentation_platform(const DeviceInfo &info) {
                               line(usb / "idVendor"), line(usb / "idProduct")};
 }
 
-Result<DeviceInventory> inventory_platform(const DeviceInfo &info, bool retained_claim,
+Result<DeviceInventory> inventory_platform(const DeviceInfo &info, BlockDevice *retained_claim,
                                            AuthorizationSession *authorization) {
     DeviceInventory result;
     const auto name = std::filesystem::path{info.path}.filename();

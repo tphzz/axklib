@@ -77,13 +77,108 @@ Result<Json> DeviceFormatService::inspect(const Json &input, const OperationCont
         blocked.push_back("Native device safety inspection is incomplete.");
     if (!inspected->non_dismounting_claim_supported)
         blocked.push_back("A complete non-dismounting carrier claim cannot be established.");
-    if (!inspected->mounted.empty())
-        blocked.push_back("Unmount all volumes on this USB carrier using the operating system, then inspect again.");
+    const bool refuses_os_fs = state_->devices.implementation_->provider->refuses_existing_os_filesystems();
+    const bool whole_disk = target->id == "disk";
+    if (!inspected->mounted.empty()) {
+        if (refuses_os_fs) {
+            if (whole_disk) {
+                blocked.push_back("Windows volumes are present on this device. Formatting on Windows only targets "
+                                  "blank, RAW, or existing Yamaha SFS cards; delete existing volumes in Disk "
+                                  "Management or clean the disk with diskpart first, then inspect again.");
+            } else {
+                blocked.push_back("Windows volumes are present on this carrier. Formatting this SCSI target while "
+                                  "host volumes exist is blocked on Windows.");
+            }
+        } else {
+            blocked.push_back("Unmount all volumes on this device using the operating system, then inspect again.");
+        }
+    }
     if (!contents->complete)
         blocked.push_back("Existing partition or filesystem inspection is incomplete.");
     if (contents->crosses_target || contents->shared_partition_metadata)
         blocked.push_back(
             "Existing structures cross the selected target boundary or share outside partition metadata.");
+    const bool has_gpt = std::ranges::any_of(contents->contents, [](const auto &entry) {
+        return (entry.kind == "partition-table" && (entry.type == "GPT" || entry.type == "GPT backup")) ||
+               (entry.kind == "partition-table-signature" && entry.type == "GPT (inconsistent)");
+    });
+    if (has_gpt) {
+        if (whole_disk) {
+            if (refuses_os_fs) {
+                blocked.push_back("A GPT partition table was detected on this device. Yamaha SFS formatting does not "
+                                  "overwrite the backup GPT header at the end of the disk. Clear the disk with "
+                                  "diskpart (clean) first, then inspect again.");
+            } else {
+                blocked.push_back("A GPT partition table was detected on this device. Yamaha SFS formatting does not "
+                                  "overwrite the backup GPT header at the end of the disk. Clear both primary and "
+                                  "backup GPT headers (for example using wipefs -a or sgdisk --zap-all on Linux, or "
+                                  "erasing and reinitializing without GPT on macOS), then inspect again.");
+            }
+        } else {
+            blocked.push_back("A GPT partition table was detected on this carrier. Formatting this target while GPT "
+                              "metadata exists is blocked.");
+        }
+    }
+    if (refuses_os_fs) {
+        const bool has_carrier_mbr = std::ranges::any_of(contents->contents, [&](const auto &entry) {
+            return entry.kind == "partition-table" && entry.type == "MBR" && (whole_disk || entry.offset == 0U);
+        });
+        if (has_carrier_mbr) {
+            if (whole_disk) {
+                blocked.push_back("An existing MBR partition table with active partitions was detected on this "
+                                  "device. Formatting on Windows only targets blank, RAW, or existing Yamaha SFS "
+                                  "cards; delete existing volumes in Disk Management or clean the disk with diskpart "
+                                  "first.");
+            } else {
+                blocked.push_back("An existing MBR partition table was detected at the start of this carrier. "
+                                  "Formatting this SCSI target is blocked on Windows.");
+            }
+        }
+        std::vector<std::string> os_filesystems;
+        bool os_fs_in_target = false;
+        bool os_fs_at_carrier_start = false;
+        for (const auto &entry : contents->contents) {
+            if (entry.kind != "filesystem-signature")
+                continue;
+            const bool is_always_blocked = entry.type == "NTFS" || entry.type == "exFAT" || entry.type == "FAT32" ||
+                                           entry.type == "BitLocker" || entry.type == "LUKS" || entry.type == "APFS" ||
+                                           entry.type == "HFS+" || entry.type == "ext-family";
+            const bool is_carrier_fat =
+                (whole_disk || entry.offset == 0U) && (entry.type == "FAT16" || entry.type == "FAT12");
+            if (is_always_blocked || is_carrier_fat) {
+                if (std::ranges::find(os_filesystems, entry.type) == os_filesystems.end())
+                    os_filesystems.push_back(entry.type);
+                const bool inside_target =
+                    entry.offset >= target->offset && entry.offset - target->offset < target->size_bytes;
+                if (inside_target)
+                    os_fs_in_target = true;
+                else
+                    os_fs_at_carrier_start = true;
+            }
+        }
+        if (!os_filesystems.empty()) {
+            std::string joined;
+            for (std::size_t i = 0U; i < os_filesystems.size(); ++i) {
+                if (i != 0U)
+                    joined += ", ";
+                joined += os_filesystems[i];
+            }
+            if (whole_disk) {
+                blocked.push_back("An existing operating-system filesystem (" + joined +
+                                  ") was detected on this device. Formatting on Windows only targets blank, RAW, or "
+                                  "existing Yamaha SFS cards; delete existing volumes in Disk Management or clean the "
+                                  "disk with diskpart first.");
+            } else if (os_fs_at_carrier_start && !os_fs_in_target) {
+                blocked.push_back("An existing operating-system filesystem (" + joined +
+                                  ") was detected at the start of this carrier. Formatting this SCSI target is "
+                                  "blocked on Windows.");
+            } else {
+                blocked.push_back("An existing operating-system filesystem (" + joined +
+                                  ") was detected on this SCSI target. Formatting OS-formatted targets is blocked on "
+                                  "Windows.");
+            }
+        }
+    }
     if (!options || options->empty())
         blocked.push_back("The target capacity cannot contain a supported SFS layout.");
     if (inspected->identity.device_path.empty())

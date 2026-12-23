@@ -131,6 +131,7 @@ class DeviceProvider {
     virtual ~DeviceProvider() = default;
     virtual bool available() const noexcept { return true; }
     virtual bool formatting_supported() const noexcept { return true; }
+    virtual bool refuses_existing_os_filesystems() const noexcept { return false; }
     virtual std::optional<std::string> formatting_unavailable_reason() const { return std::nullopt; }
     virtual std::optional<std::string> carrier_identity_for_candidate(std::string_view) const { return std::nullopt; }
     virtual Result<std::vector<DeviceCandidate>> list() = 0;

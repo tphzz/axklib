@@ -9,6 +9,7 @@
 #pragma once
 
 #include "rawdisk/block_device.hpp"
+#include "rawdisk/inspection.hpp"
 
 #include <array>
 #include <atomic>
@@ -31,7 +32,20 @@ inline constexpr std::uint32_t kMaxPayload = kMaxIoBytes + 64;
 inline constexpr std::size_t kMaxString = 4096;
 inline constexpr std::size_t kMaxOpenHandles = 16;
 
-enum class Op : std::uint16_t { hello = 1, open = 2, read = 3, write = 4, flush = 5, close = 6, verify = 7 };
+inline constexpr std::size_t kMaxInventoryMounts = 128;
+inline constexpr std::size_t kMaxInventoryNotices = 64;
+
+enum class Op : std::uint16_t {
+    hello = 1,
+    open = 2,
+    read = 3,
+    write = 4,
+    flush = 5,
+    close = 6,
+    verify = 7,
+    verify_claim = 8,
+    inventory = 9
+};
 
 struct Header {
     std::uint16_t op = 0;
@@ -59,6 +73,7 @@ class RemoteSession : public std::enable_shared_from_this<RemoteSession> {
     static Result<std::shared_ptr<RemoteSession>> start(std::unique_ptr<Stream> stream);
 
     Result<std::unique_ptr<BlockDevice>> open(const DeviceInfo &info, Access access);
+    Result<DeviceInventory> inventory(const DeviceInfo &info);
     bool broken() const noexcept { return broken_; }
 
     // Used by the remote BlockDevice.
@@ -66,6 +81,7 @@ class RemoteSession : public std::enable_shared_from_this<RemoteSession> {
     Result<void> write(std::uint32_t handle, std::uint64_t lba, std::span<const std::byte> in);
     Result<void> flush(std::uint32_t handle);
     Result<void> verify_binding(std::uint32_t handle);
+    Result<void> verify_non_dismounting_claim(std::uint32_t handle, const DeviceInfo &expected);
     void close(std::uint32_t handle) noexcept;
 
   private:
@@ -85,9 +101,10 @@ class RemoteSession : public std::enable_shared_from_this<RemoteSession> {
 };
 
 using Opener = std::function<Result<std::unique_ptr<BlockDevice>>(const DeviceInfo &, Access)>;
+using Inspector = std::function<Result<DeviceInventory>(const DeviceInfo &)>;
 
 // Server side: runs until the client disconnects (returns success) or sends something
 // malformed (returns Errc::helper_protocol). Closes all devices on return.
-Result<void> serve(Stream &stream, const Opener &opener) noexcept;
+Result<void> serve(Stream &stream, const Opener &opener, const Inspector &inspector = {}) noexcept;
 
 } // namespace rawdisk::detail

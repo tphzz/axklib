@@ -84,6 +84,37 @@ class Reader {
     bool ok_ = true;
 };
 
+bool valid_device_info_strings(const DeviceInfo &info) noexcept {
+    return info.path.size() <= kMaxString && info.model.size() <= kMaxString && info.serial.size() <= kMaxString &&
+           info.carrier_id.size() <= kMaxString && info.connection_id.size() <= kMaxString;
+}
+
+void write_device_info(Writer &w, const DeviceInfo &info) {
+    w.u64(info.size_bytes);
+    w.u32(info.sector_size);
+    w.str(info.path);
+    w.str(info.model);
+    w.str(info.serial);
+    w.u8(info.removable ? 1 : 0);
+    w.str(info.carrier_id);
+    w.str(info.connection_id);
+}
+
+bool read_device_info(Reader &in, DeviceInfo &info) {
+    info.size_bytes = in.u64();
+    info.sector_size = in.u32();
+    info.path = in.str();
+    info.model = in.str();
+    info.serial = in.str();
+    const std::uint8_t removable = in.u8();
+    info.carrier_id = in.str();
+    info.connection_id = in.str();
+    if (!in.ok() || removable > 1)
+        return false;
+    info.removable = removable == 1;
+    return true;
+}
+
 enum : std::uint8_t { kCatOk = 0, kCatGeneric = 1, kCatSystem = 2, kCatRawdisk = 3 };
 
 std::pair<std::uint8_t, std::int32_t> encode_error(std::error_code ec) {
@@ -146,6 +177,9 @@ class RemoteDisk final : public BlockDevice {
     }
     Result<void> flush_raw() override { return session_->flush(handle_); }
     Result<void> verify_binding_raw() override { return session_->verify_binding(handle_); }
+    Result<void> verify_non_dismounting_claim_raw(const DeviceInfo &expected) override {
+        return session_->verify_non_dismounting_claim(handle_, expected);
+    }
 
   private:
     std::shared_ptr<RemoteSession> session_;
@@ -268,20 +302,12 @@ Result<RemoteSession::Reply> RemoteSession::call(Op op, std::uint32_t handle, st
 }
 
 Result<std::unique_ptr<BlockDevice>> RemoteSession::open(const DeviceInfo &info, Access access) {
-    if (info.path.size() > kMaxString || info.model.size() > kMaxString || info.serial.size() > kMaxString ||
-        info.carrier_id.size() > kMaxString || info.connection_id.size() > kMaxString)
+    if (!valid_device_info_strings(info))
         return fail(Errc::invalid_argument);
     std::vector<std::byte> p;
     Writer w(p);
     w.u8(static_cast<std::uint8_t>(access));
-    w.u64(info.size_bytes);
-    w.u32(info.sector_size);
-    w.str(info.path);
-    w.str(info.model);
-    w.str(info.serial);
-    w.u8(info.removable ? 1 : 0);
-    w.str(info.carrier_id);
-    w.str(info.connection_id);
+    write_device_info(w, info);
 
     auto reply = call(Op::open, 0, p);
     if (!reply)
@@ -365,9 +391,70 @@ Result<void> RemoteSession::verify_binding(std::uint32_t handle) {
     return {};
 }
 
+Result<void> RemoteSession::verify_non_dismounting_claim(std::uint32_t handle, const DeviceInfo &expected) {
+    if (!valid_device_info_strings(expected))
+        return fail(Errc::invalid_argument);
+    std::vector<std::byte> p;
+    Writer w(p);
+    write_device_info(w, expected);
+    auto reply = call(Op::verify_claim, handle, p);
+    if (!reply)
+        return fail(reply.error());
+    if (!reply->body.empty())
+        return mark_broken(make_error_code(Errc::helper_protocol));
+    return {};
+}
+
+Result<DeviceInventory> RemoteSession::inventory(const DeviceInfo &info) {
+    if (!valid_device_info_strings(info))
+        return fail(Errc::invalid_argument);
+    std::vector<std::byte> p;
+    Writer w(p);
+    write_device_info(w, info);
+    auto reply = call(Op::inventory, 0, p);
+    if (!reply)
+        return fail(reply.error());
+
+    Reader r(reply->body);
+    const std::uint8_t complete = r.u8();
+    const std::uint8_t claim_supported = r.u8();
+    const std::uint32_t mounted_count = r.u32();
+    if (!r.ok() || complete > 1 || claim_supported > 1 || mounted_count > kMaxInventoryMounts)
+        return mark_broken(make_error_code(Errc::helper_protocol));
+
+    DeviceInventory out;
+    out.complete = complete == 1;
+    out.non_dismounting_claim_supported = claim_supported == 1;
+    out.mounted.reserve(mounted_count);
+    for (std::uint32_t i = 0; i < mounted_count; ++i) {
+        HostVolume vol;
+        vol.device = r.str();
+        vol.mount_point = r.str();
+        vol.filesystem = r.str();
+        vol.label = r.str();
+        if (!r.ok())
+            return mark_broken(make_error_code(Errc::helper_protocol));
+        out.mounted.push_back(std::move(vol));
+    }
+
+    const std::uint32_t notice_count = r.u32();
+    if (!r.ok() || notice_count > kMaxInventoryNotices)
+        return mark_broken(make_error_code(Errc::helper_protocol));
+    out.notices.reserve(notice_count);
+    for (std::uint32_t i = 0; i < notice_count; ++i) {
+        std::string text = r.str();
+        if (!r.ok())
+            return mark_broken(make_error_code(Errc::helper_protocol));
+        out.notices.push_back(std::move(text));
+    }
+    if (!r.done())
+        return mark_broken(make_error_code(Errc::helper_protocol));
+    return out;
+}
+
 // ---- server ----------------------------------------------------------------------------------
 
-Result<void> serve(Stream &stream, const Opener &opener) noexcept {
+Result<void> serve(Stream &stream, const Opener &opener, const Inspector &inspector) noexcept {
     return guard([&]() -> Result<void> {
         std::map<std::uint32_t, std::unique_ptr<BlockDevice>> handles;
         std::uint32_t next_handle = 1;
@@ -429,17 +516,8 @@ Result<void> serve(Stream &stream, const Opener &opener) noexcept {
             case Op::open: {
                 const std::uint8_t access = in.u8();
                 DeviceInfo info;
-                info.size_bytes = in.u64();
-                info.sector_size = in.u32();
-                info.path = in.str();
-                info.model = in.str();
-                info.serial = in.str();
-                const std::uint8_t removable = in.u8();
-                info.carrier_id = in.str();
-                info.connection_id = in.str();
-                if (!in.done() || access > 2 || removable > 1 || h->handle != 0)
+                if (!read_device_info(in, info) || !in.done() || access > 2 || h->handle != 0)
                     return violation();
-                info.removable = removable == 1;
                 reply_handle = 0;
                 if (handles.size() >= kMaxOpenHandles) {
                     ec = Errc::too_many_handles;
@@ -501,6 +579,67 @@ Result<void> serve(Stream &stream, const Opener &opener) noexcept {
                 if (auto r = found->second->verify_binding(); !r)
                     ec = r.error();
                 break;
+            case Op::verify_claim: {
+                DeviceInfo expected;
+                if (!read_device_info(in, expected) || !in.done())
+                    return violation();
+                if (found == handles.end()) {
+                    ec = Errc::invalid_argument;
+                    break;
+                }
+                if (auto r = found->second->verify_non_dismounting_claim(expected); !r)
+                    ec = r.error();
+                break;
+            }
+            case Op::inventory: {
+                DeviceInfo info;
+                if (!read_device_info(in, info) || !in.done() || h->handle != 0)
+                    return violation();
+                reply_handle = 0;
+                if (!inspector) {
+                    ec = Errc::internal_error;
+                    break;
+                }
+                auto inv = inspector(info);
+                if (!inv) {
+                    ec = inv.error();
+                    break;
+                }
+                if (inv->mounted.size() > kMaxInventoryMounts || inv->notices.size() > kMaxInventoryNotices) {
+                    ec = Errc::internal_error;
+                    break;
+                }
+                const auto strings_valid = [&]() {
+                    for (const auto &v : inv->mounted) {
+                        if (v.device.size() > kMaxString || v.mount_point.size() > kMaxString ||
+                            v.filesystem.size() > kMaxString || v.label.size() > kMaxString)
+                            return false;
+                    }
+                    for (const auto &n : inv->notices) {
+                        if (n.size() > kMaxString)
+                            return false;
+                    }
+                    return true;
+                }();
+                if (!strings_valid) {
+                    ec = Errc::internal_error;
+                    break;
+                }
+                Writer w(reply);
+                w.u8(inv->complete ? 1 : 0);
+                w.u8(inv->non_dismounting_claim_supported ? 1 : 0);
+                w.u32(static_cast<std::uint32_t>(inv->mounted.size()));
+                for (const auto &v : inv->mounted) {
+                    w.str(v.device);
+                    w.str(v.mount_point);
+                    w.str(v.filesystem);
+                    w.str(v.label);
+                }
+                w.u32(static_cast<std::uint32_t>(inv->notices.size()));
+                for (const auto &n : inv->notices)
+                    w.str(n);
+                break;
+            }
             case Op::flush:
                 if (!in.done())
                     return violation();

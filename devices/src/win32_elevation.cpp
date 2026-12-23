@@ -209,9 +209,12 @@ int helper_main(int argc, wchar_t **argv) noexcept {
         auto stream = detail::make_pipe_stream(std::move(pipe), INFINITE);
         if (!stream)
             return 5;
-        const auto result = detail::serve(**stream, [&](const DeviceInfo &info, Access access) {
-            return open_device(info, access, *authorization); // full enumeration + identity + capacity checks
-        });
+        const auto result = detail::serve(
+            **stream,
+            [&](const DeviceInfo &info, Access access) {
+                return open_device(info, access, *authorization); // full enumeration + identity + capacity checks
+            },
+            [](const DeviceInfo &info) { return detail::inventory_platform(info, nullptr, nullptr); });
         return result ? 0 : 6;
     } catch (...) {
         return 7;

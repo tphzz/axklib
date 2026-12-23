@@ -47,6 +47,7 @@ Handle open_path(const std::wstring &path, DWORD access, DWORD share, DWORD flag
 }
 
 constexpr DWORD kShareAll = FILE_SHARE_READ | FILE_SHARE_WRITE;
+constexpr DWORD kShareAllMetadata = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
 
 struct Geometry {
     std::uint32_t sector_size = 0;
@@ -125,12 +126,12 @@ Result<std::vector<Handle>> lock_and_dismount_volumes(DWORD disk) {
         if (!vol.empty() && vol.back() == L'\\')
             vol.pop_back(); // CreateFile wants no trailing '\'
 
-        Handle probe = open_path(vol, 0, kShareAll);
-        if (!probe.valid())
+        Handle meta = open_path(vol, 0, kShareAllMetadata);
+        if (!meta.valid())
             continue;
         alignas(VOLUME_DISK_EXTENTS) std::byte buf[sizeof(VOLUME_DISK_EXTENTS) + 31 * sizeof(DISK_EXTENT)]{};
         DWORD n = 0;
-        if (!::DeviceIoControl(probe.h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nullptr, 0, buf, sizeof buf, &n, nullptr))
+        if (!::DeviceIoControl(meta.h, IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS, nullptr, 0, buf, sizeof buf, &n, nullptr))
             continue; // e.g. optical drives; they cannot live on our disk
         const auto *ext = reinterpret_cast<const VOLUME_DISK_EXTENTS *>(buf);
         bool ours = false;
@@ -170,9 +171,11 @@ class Win32Disk final : public BlockDevice {
   public:
     Win32Disk(Handle h, std::vector<Handle> locked, std::uint32_t ss, std::uint64_t count, bool writable,
               bool is_device, std::optional<DeviceInfo> expected = {},
-              std::optional<detail::Win32UsbIdentity> identity = {})
+              std::optional<detail::Win32UsbIdentity> identity = {}, bool non_dismounting_claim = false,
+              std::set<std::string> locked_volume_guids = {})
         : locked_(std::move(locked)), disk_(std::move(h)), ss_(ss), count_(count), writable_(writable),
-          is_device_(is_device), expected_(std::move(expected)), identity_(std::move(identity)) {}
+          is_device_(is_device), non_dismounting_claim_(non_dismounting_claim), expected_(std::move(expected)),
+          identity_(std::move(identity)), locked_volume_guids_(std::move(locked_volume_guids)) {}
 
     ~Win32Disk() override {
         if (is_device_ && written_) { // let Windows re-read a partition table we may have changed
@@ -207,6 +210,26 @@ class Win32Disk final : public BlockDevice {
         if (geo->sector_size != expected_->sector_size || geo->size_bytes != expected_->size_bytes)
             return fail(Errc::device_geometry_changed);
         return detail::win32_verify_usb_identity(*identity_);
+    }
+
+    Result<void> verify_non_dismounting_claim_raw(const DeviceInfo &expected) override {
+        if (!is_device_ || !writable_ || !non_dismounting_claim_ || !expected_ ||
+            !detail::same_identity(*expected_, expected))
+            return fail(Errc::device_busy);
+        if (auto bound = verify_binding_raw(); !bound)
+            return bound;
+        const auto num = disk_number(disk_.h);
+        if (!num)
+            return fail(num.error());
+        for (const auto &vol : locked_) {
+            if (!detail::win32_volume_handle_belongs_to_disk(vol.h, static_cast<std::uint32_t>(*num)))
+                return fail(Errc::device_changed);
+        }
+        const auto strict = detail::win32_inspect_strict_volumes(static_cast<std::uint32_t>(*num), disk_.h,
+                                                                 expected.removable, locked_volume_guids_);
+        if (!strict.complete || !strict.mounted.empty() || !strict.raw_volumes.empty())
+            return fail(Errc::device_busy);
+        return {};
     }
 
     Result<void> read_raw(std::uint64_t off, std::span<std::byte> out) override {
@@ -252,36 +275,74 @@ class Win32Disk final : public BlockDevice {
     std::uint64_t count_;
     bool writable_;
     bool is_device_;
+    bool non_dismounting_claim_ = false;
     bool written_ = false;
     std::optional<DeviceInfo> expected_;
     std::optional<detail::Win32UsbIdentity> identity_;
+    std::set<std::string> locked_volume_guids_;
 };
+
+Result<detail::Win32UsbIdentity> verify_handle_identity(HANDLE h, const DeviceInfo &info) {
+    auto desc = query_descriptor(h);
+    if (!desc)
+        return fail(desc.error());
+    auto geo = query_geometry(h);
+    if (!geo)
+        return fail(geo.error());
+    if (!desc->usb || desc->model != info.model || desc->serial != info.serial || desc->removable != info.removable)
+        return fail(Errc::device_descriptor_changed);
+    if (geo->sector_size != info.sector_size || geo->size_bytes != info.size_bytes ||
+        !detail::valid_sector_size(geo->sector_size) || geo->size_bytes % geo->sector_size != 0)
+        return fail(Errc::device_geometry_changed);
+    const auto identity = detail::win32_usb_identity(h);
+    if (!identity)
+        return fail(identity.error());
+    if (identity->carrier_id != info.carrier_id || identity->connection_id != info.connection_id)
+        return fail(Errc::device_connection_changed);
+    return *identity;
+}
 
 // Opens the device in this process. Fails with ERROR_ACCESS_DENIED when not elevated.
 Result<std::unique_ptr<BlockDevice>> open_direct(const DeviceInfo &info, Access access) {
     const bool rw = access != Access::ReadOnly;
     if (!is_physical_drive_path(info.path))
         return fail(Errc::not_a_usb_disk);
+    if (access == Access::ReadWriteUnmounted && !detail::is_elevated())
+        return fail(win_error(ERROR_ACCESS_DENIED));
     const std::wstring path = widen_ascii(info.path);
 
     std::vector<Handle> locked;
+    std::set<std::string> locked_guids;
     if (rw) {
-        Handle probe = open_path(path, 0, kShareAll);
-        if (!probe.valid())
+        Handle meta = open_path(path, 0, kShareAllMetadata);
+        if (!meta.valid())
             return fail(last_error());
-        auto num = disk_number(probe.h);
+        auto num = disk_number(meta.h);
         if (!num)
             return fail(num.error());
         if (access == Access::ReadWriteUnmounted) {
-            auto inventory = detail::inventory_platform(info, false);
-            if (!inventory || !inventory->complete || !inventory->non_dismounting_claim_supported)
+            if (auto checked = verify_handle_identity(meta.h, info); !checked)
+                return fail(checked.error());
+            const auto strict =
+                detail::win32_inspect_strict_volumes(static_cast<std::uint32_t>(*num), meta.h, info.removable);
+            if (!strict.complete || !strict.mounted.empty())
                 return fail(Errc::device_busy);
+            auto raw_locked =
+                detail::win32_lock_raw_volumes_without_dismount(static_cast<std::uint32_t>(*num), strict.raw_volumes);
+            if (!raw_locked)
+                return fail(raw_locked.error());
+            locked.reserve(raw_locked->size());
+            for (auto &entry : *raw_locked) {
+                locked_guids.insert(std::move(entry.canonical_guid));
+                locked.push_back(std::move(entry.handle));
+            }
         } else {
             auto l = lock_and_dismount_volumes(*num);
             if (!l)
                 return fail(l.error());
             locked = std::move(*l);
         }
+        meta.reset();
     }
 
     Handle h = open_path(path, GENERIC_READ | (rw ? GENERIC_WRITE : 0), rw ? 0 : kShareAll,
@@ -294,23 +355,9 @@ Result<std::unique_ptr<BlockDevice>> open_direct(const DeviceInfo &info, Access 
     }
 
     // Identity on the opened handle: catches a device swapped since enumeration.
-    auto desc = query_descriptor(h.h);
-    if (!desc)
-        return fail(desc.error());
-    auto geo = query_geometry(h.h);
-    if (!geo)
-        return fail(geo.error());
-    if (!desc->usb || desc->model != info.model || desc->serial != info.serial)
-        return fail(Errc::device_descriptor_changed);
-    if (geo->sector_size != info.sector_size || geo->size_bytes != info.size_bytes)
-        return fail(Errc::device_geometry_changed);
-    const auto identity = detail::win32_usb_identity(h.h);
+    const auto identity = verify_handle_identity(h.h, info);
     if (!identity)
         return fail(identity.error());
-    if (identity->carrier_id != info.carrier_id || identity->connection_id != info.connection_id)
-        return fail(Errc::device_connection_changed);
-    if (!detail::valid_sector_size(geo->sector_size) || geo->size_bytes % geo->sector_size != 0)
-        return fail(Errc::device_geometry_changed);
 
     if (rw) {
         DWORD n = 0;
@@ -320,8 +367,19 @@ Result<std::unique_ptr<BlockDevice>> open_direct(const DeviceInfo &info, Access 
         }
     }
 
-    return std::make_unique<Win32Disk>(std::move(h), std::move(locked), geo->sector_size,
-                                       geo->size_bytes / geo->sector_size, rw, true, info, *identity);
+    if (access == Access::ReadWriteUnmounted) {
+        auto num = disk_number(h.h);
+        if (!num)
+            return fail(num.error());
+        const auto post =
+            detail::win32_inspect_strict_volumes(static_cast<std::uint32_t>(*num), h.h, info.removable, locked_guids);
+        if (!post.complete || !post.mounted.empty() || !post.raw_volumes.empty())
+            return fail(Errc::device_busy);
+    }
+
+    return std::make_unique<Win32Disk>(std::move(h), std::move(locked), info.sector_size,
+                                       info.size_bytes / info.sector_size, rw, true, info, *identity,
+                                       access == Access::ReadWriteUnmounted, std::move(locked_guids));
 }
 
 bool is_access_denied(const std::error_code &ec) {
@@ -386,12 +444,50 @@ Result<std::vector<DeviceInfo>> detail::list_platform() {
     return out;
 }
 
-Result<DeviceInventory> detail::inventory_platform(const DeviceInfo &, bool, AuthorizationSession *) {
+Result<DeviceInventory> detail::inventory_platform(const DeviceInfo &info, BlockDevice *retained_claim,
+                                                   AuthorizationSession *authorization) {
+    if (info.carrier_id.empty() || info.connection_id.empty())
+        return fail(Errc::device_identity_unavailable);
+    if (!is_physical_drive_path(info.path))
+        return fail(Errc::not_a_usb_disk);
+
+    if (retained_claim != nullptr) {
+        // inspect_usb_device() already verified retained_claim->verify_non_dismounting_claim(info)
+        // inside the elevated helper, including the strict volume scan skipping owned locked RAW GUIDs.
+        DeviceInventory result;
+        result.complete = true;
+        result.non_dismounting_claim_supported = true;
+        return result;
+    }
+
+    if (!detail::is_elevated()) {
+        if (!authorization || !AuthorizationSessionAccess::options(*authorization).allow) {
+            DeviceInventory result;
+            result.notices.push_back(
+                "Administrator authorization is required to verify Windows volume safety; formatting is blocked.");
+            return result;
+        }
+        auto session = win32_elevated_session(*authorization);
+        if (!session)
+            return fail(session.error());
+        return (*session)->inventory(info);
+    }
+
+    Handle meta = open_path(widen_ascii(info.path), 0, kShareAllMetadata);
+    if (!meta.valid())
+        return fail(Errc::device_changed);
+    const auto num = disk_number(meta.h);
+    if (!num)
+        return fail(num.error());
+    if (auto checked = verify_handle_identity(meta.h, info); !checked)
+        return fail(checked.error());
+
+    const auto strict = detail::win32_inspect_strict_volumes(static_cast<std::uint32_t>(*num), meta.h, info.removable);
     DeviceInventory result;
-    // PhysicalDrive sharing is not a volume mount-inhibition claim. Do not
-    // inspect volume filesystem handles as a substitute for a retained mount guard.
-    result.notices.push_back("Windows formatting is unavailable: complete non-dismounting mount inspection and "
-                             "automatic-remount inhibition are not qualified.");
+    result.mounted = strict.mounted;
+    result.notices = strict.notices;
+    result.complete = strict.complete;
+    result.non_dismounting_claim_supported = strict.complete;
     return result;
 }
 

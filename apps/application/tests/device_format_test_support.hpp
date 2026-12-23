@@ -118,6 +118,9 @@ class Provider final : public axk::app::DeviceProvider {
     std::shared_ptr<Disk> disk = std::make_shared<Disk>();
     std::shared_ptr<Transport> transport;
     std::string carrier = "carrier";
+    bool refuses_os_filesystems = false;
+    std::vector<axk::app::DeviceTargetDescription> custom_targets;
+    bool refuses_existing_os_filesystems() const noexcept override { return refuses_os_filesystems; }
     axk::app::DeviceCandidate candidate() const {
         return {"candidate", "Synthetic disk", "disk-serial", disk->size, 512U, disk->safety.identity};
     }
@@ -126,8 +129,15 @@ class Provider final : public axk::app::DeviceProvider {
         disk->writable = false;
         disk->claimed = false;
         transport = std::make_shared<Transport>(disk, carrier);
-        return axk::app::ConnectedDevice{
-            transport, candidate(), {{"disk", "Whole disk", 0U, disk->size, 512U, false, {}}}};
+        auto targets = custom_targets.empty() ? std::vector<axk::app::DeviceTargetDescription>{{"disk",
+                                                                                                "Whole disk",
+                                                                                                0U,
+                                                                                                disk->size,
+                                                                                                512U,
+                                                                                                false,
+                                                                                                {}}}
+                                              : custom_targets;
+        return axk::app::ConnectedDevice{transport, candidate(), std::move(targets)};
     }
 };
 

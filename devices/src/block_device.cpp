@@ -179,7 +179,8 @@ Result<std::unique_ptr<BlockDevice>> open_device(const DeviceInfo &expected, Acc
             if (!inventory)
                 return detail::fail(inventory.error());
             if (!inventory->complete || !inventory->non_dismounting_claim_supported ||
-                inventory->members.size() != 1U || !inventory->mounted.empty())
+                inventory->members.size() != 1U || !detail::same_identity(inventory->members.front(), *it) ||
+                !inventory->mounted.empty())
                 return detail::fail(Errc::device_busy);
             return {};
         };

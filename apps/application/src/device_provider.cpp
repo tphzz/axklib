@@ -254,21 +254,15 @@ class NativeProvider final : public DeviceProvider {
   public:
     explicit NativeProvider(const std::filesystem::path &helper, std::uint64_t parent_window = 0U)
         : helper_(helper), parent_window_(parent_window) {}
-    bool formatting_supported() const noexcept override {
+    bool formatting_supported() const noexcept override { return true; }
+    bool refuses_existing_os_filesystems() const noexcept override {
 #if defined(_WIN32)
-        return false;
-#else
         return true;
-#endif
-    }
-    std::optional<std::string> formatting_unavailable_reason() const override {
-#if defined(_WIN32)
-        return "Windows formatting is unavailable: complete non-dismounting mount inspection and "
-               "automatic-remount inhibition are not qualified.";
 #else
-        return std::nullopt;
+        return false;
 #endif
     }
+    std::optional<std::string> formatting_unavailable_reason() const override { return std::nullopt; }
     std::optional<std::string> carrier_identity_for_candidate(std::string_view candidate_id) const override {
         const std::scoped_lock lock{mutex_};
         const auto found = candidates_.find(candidate_id);

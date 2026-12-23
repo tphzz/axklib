@@ -22,8 +22,11 @@ Write access is requested only after explicit destructive consent.
 
 The native policy is `ReadWriteUnmounted`, carried unchanged through the helper
 protocol. It must refuse mounted or otherwise busy storage without dismounting
-anything. Current native claims cover one OS disk, so multi-LUN USB carriers
-are refused even when their individual mount inventories are available.
+anything. Native mount inspection and claims are scoped to the selected OS whole
+disk so multi-slot USB card readers can format one slot while another card is
+present in a sibling slot; a non-blocking warning reminds the user to verify the
+device path and capacity whenever another active disk shares the same USB
+reader. Active axkdeck sessions remain serialized per USB carrier.
 
 On macOS, the retained Disk Arbitration claim and mount-approval callback are
 used. Linux checks whole-disk and partition holders, visible mount namespaces
@@ -34,11 +37,27 @@ the visible mount list. An unavailable read-only claim or inaccessible metadata
 makes inspection incomplete and blocks formatting. After consent, the writable
 exclusive claim is retained and its opened physical identity is rechecked. See
 the [kernel block-device claim contract](https://origin.kernel.org/doc/html/v6.8/core-api/kernel-api.html#c.bd_prepare_to_claim).
-Windows formatting is currently unavailable: neither a complete non-dismounting
-mount inventory nor a retained automatic-remount guard has been qualified.
-An exclusive PhysicalDrive handle alone does not establish that protection. Ordinary
-device editing is unchanged. See Microsoft's
+
+On Windows x64, physical formatting targets blank, unallocated/RAW, and existing
+Yamaha SFS cards only and never calls `FSCTL_DISMOUNT_VOLUME`. Elevated volume
+inspection verifies that no recognized OS volumes (drive letters, folder mounts,
+or unlettered volumes) exist on the target disk, and raw-sector inspection
+refuses active carrier MBR partitions and OS filesystem signatures (`NTFS`,
+`exFAT`, `FAT32`, `BitLocker`, `LUKS`, `APFS`, `HFS+`, `ext-family`, and
+carrier-level `FAT12`/`FAT16`). Any Windows `RAW` volumes on the target disk are
+locked via `FSCTL_LOCK_VOLUME` (without dismounting) alongside an exclusive
+(`share = 0`) whole-disk handle and re-verified inside `axklib_helper.exe`
+before writes. Because Windows provides no user-mode kernel mount-approval
+callback equivalent to macOS Disk Arbitration, protection relies on this
+strict elevated inspection, retained `RAW` volume locks, exclusive whole-disk
+access, and pre-write re-verification. Ordinary device editing is unchanged. See
+Microsoft's
 [volume-lock requirements](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ni-winioctl-fsctl_lock_volume).
+
+Across all platforms, disks with a GPT partition table (primary or backup header)
+are blocked from formatting until both primary and backup GPT headers are
+cleared, because Yamaha SFS formatting never overwrites the final sector where
+the backup GPT header resides.
 
 Automatic dismount, a mounted-volume override, ordinary-write authorization
 reuse and filesystem-signature-only permission were rejected because they
@@ -57,8 +76,9 @@ native I/O cannot be forcibly interrupted at that deadline. Header-only SFS,
 ordinary MBR and primary/backup GPT structures are checked; common filesystem
 headers are labelled as signatures rather than full filesystem validation.
 Unknown contents are never described as blank. Malformed, ambiguous or
-unsupported partition structures block formatting. All native carrier members
-are inspected, and any mounted member blocks formatting.
+unsupported partition structures, as well as GPT partition tables, block
+formatting. The selected OS whole disk is inspected, and any mounted volume on
+that disk blocks formatting.
 
 Partition and filesystem ranges use absolute carrier coordinates, including
 partitions starting outside a selected SCSI slice and both GPT metadata copies.
@@ -112,10 +132,9 @@ and target geometry, independently of the logical filesystem extent.
 - Run all six native build workflows without weakening their write gates.
 - Qualify packaged focus, cancellation, approval and retained-session cleanup
   on native WebView2 and WKWebView; Chromium is not native acceptance.
-- Establish a non-dismounting Windows mount inventory and automatic-remount
-  guard before enabling Windows formatting.
 - Separately approve sacrificial media before any physical format or recovery
-  acceptance. Check mounted siblings, late mounts, reconnects, rollback,
+  acceptance on Windows x64, Linux x64, and macOS. Check mounted volumes,
+  multi-slot card readers, GPT and MBR cards, late mounts, reconnects, rollback,
   recovery, unused suffixes and protected SCSI2SD configuration sectors.
 
 No real disk is modified by the default regression campaign. The optional
