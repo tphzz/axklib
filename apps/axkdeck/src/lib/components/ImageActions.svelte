@@ -248,8 +248,14 @@
         border-color: color-mix(in srgb, var(--color-warning) 48%, transparent);
         background: color-mix(in srgb, var(--color-warning) 12%, var(--color-panel));
     }
+    .live-device-strip-header {
+        display: flex;
+        align-items: center;
+    }
     .live-device-strip-header strong {
+        display: block;
         font-size: 8.5px;
+        line-height: 1.25;
         color: var(--color-text-strong);
     }
     .live-device-strip.live-device-rw .live-device-strip-header strong {

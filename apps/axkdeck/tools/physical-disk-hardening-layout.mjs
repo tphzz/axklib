@@ -45,6 +45,20 @@ try {
         await page.getByText('USB · READ-ONLY', { exact: true }).waitFor();
         await page.getByText('USB · R/O', { exact: true }).waitFor();
         await page.getByRole('button', { name: 'Eject device', exact: true }).waitFor();
+        const roStripMetrics = await page.locator('.live-device-strip').evaluate((strip) => {
+            const sRect = strip.getBoundingClientRect();
+            const heading = strip.querySelector('.live-device-strip-header strong').getBoundingClientRect();
+            const last = strip.lastElementChild.getBoundingClientRect();
+            return {
+                topInset: heading.top - sRect.top,
+                bottomInset: sRect.bottom - last.bottom,
+                headingHeight: heading.height,
+            };
+        });
+        assert(
+            Math.abs(roStripMetrics.topInset - roStripMetrics.bottomInset) <= 2,
+            `USB Read-Only strip vertical padding must be symmetric: ${JSON.stringify(roStripMetrics)}`,
+        );
         await page.screenshot({ path: resolve(output, 'board1-live-usb-ro-1366.png'), animations: 'disabled' });
 
         await page.getByRole('button', { name: 'Enable Read & Write…', exact: true }).click();
@@ -61,6 +75,20 @@ try {
         await modal.getByRole('button', { name: 'Enable Read & Write', exact: true }).click();
         await page.getByText('LIVE USB · READ & WRITE', { exact: true }).waitFor();
         await page.getByText('LIVE USB · R/W', { exact: true }).waitFor();
+        const rwStripMetrics = await page.locator('.live-device-strip').evaluate((strip) => {
+            const sRect = strip.getBoundingClientRect();
+            const heading = strip.querySelector('.live-device-strip-header strong').getBoundingClientRect();
+            const last = strip.lastElementChild.getBoundingClientRect();
+            return {
+                topInset: heading.top - sRect.top,
+                bottomInset: sRect.bottom - last.bottom,
+                headingHeight: heading.height,
+            };
+        });
+        assert(
+            Math.abs(rwStripMetrics.topInset - rwStripMetrics.bottomInset) <= 2,
+            `Live USB Read & Write strip vertical padding must be symmetric: ${JSON.stringify(rwStripMetrics)}`,
+        );
         await page.screenshot({ path: resolve(output, 'board1-live-usb-rw-1366.png'), animations: 'disabled' });
 
         // Verify header stays single-row with real ImageSelector at 915px (1366px @ 150% scale)
