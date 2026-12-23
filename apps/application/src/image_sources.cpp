@@ -3,12 +3,14 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <limits>
 #include <ranges>
 #include <span>
 #include <unordered_map>
 #include <utility>
 
+#include "device_content_inspection.hpp"
 #include "image_filesystem_internal.hpp"
 #include "image_sessions_internal.hpp"
 #include "source_verification_test_access.hpp"
@@ -229,7 +231,8 @@ Result<AdmittedImageSources> admit_image_sources(const Sandbox &sandbox, PathRes
             if (reference.kind == ImageSourceKind::device) {
                 if (!devices)
                     return std::unexpected(Error{"devices_unavailable", "Device sources are unavailable"});
-                auto opened = devices->open_source(reference.device_session_id, reference.device_target_id, owner_id);
+                auto opened = devices->open_source(reference.device_session_id, reference.device_target_id, owner_id,
+                                                   cancellation);
                 if (!opened)
                     return std::unexpected(opened.error());
                 member->reader = std::move(opened->reader);
@@ -258,6 +261,23 @@ Result<AdmittedImageSources> admit_image_sources(const Sandbox &sandbox, PathRes
             if (media) {
                 member->format = media_kind_name(media->kind());
                 member->media = std::make_shared<MediaContainer>(std::move(*media));
+            } else if (reference.kind == ImageSourceKind::device) {
+                if (media.error().code == ErrorCode::container_unrecognized ||
+                    media.error().code == ErrorCode::unsupported_profile ||
+                    media.error().code == ErrorCode::container_invalid_geometry) {
+                    if (const auto fs = device_detail::detect_non_sampler_filesystem(*member->reader)) {
+                        return std::unexpected(
+                            Error{"device_unsupported_filesystem",
+                                  std::format("Cannot open this device: detected {} filesystem, which is not a "
+                                              "supported Yamaha sampler filesystem.",
+                                              *fs)});
+                    }
+                    return std::unexpected(
+                        Error{"device_unsupported_filesystem",
+                              "Cannot open this device: no supported Yamaha sampler filesystem (SFS, FAT12/FAT16, or "
+                              "ISO9660) was found."});
+                }
+                return std::unexpected(core_error(media.error(), reference));
             } else if (media.error().code != ErrorCode::container_unrecognized) {
                 return std::unexpected(core_error(media.error(), reference));
             } else {

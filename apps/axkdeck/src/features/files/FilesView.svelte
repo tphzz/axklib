@@ -548,7 +548,8 @@
         cursor: default;
     }
     .file-row.selected {
-        background: var(--state-selected-surface);
+        color: #e8edf1;
+        background: var(--state-selected-row-surface);
         outline: 1px solid var(--state-active-border);
         border-radius: 4px;
     }

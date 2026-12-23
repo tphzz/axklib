@@ -124,7 +124,11 @@ export class HttpImageTransport extends HttpConversionTransport implements Image
             client,
             jobs,
             new HttpCapacityGate(client, jobs, capacityReviewer),
-            new DepartingImageSessions(connection.baseUrl, (id, keepalive) => client.closeDepartedImage(id, keepalive)),
+            new DepartingImageSessions(
+                connection.baseUrl,
+                (id, keepalive) => client.closeDepartedImage(id, keepalive),
+                (deviceSessionId, keepalive) => client.closeDepartedDevice(deviceSessionId, keepalive),
+            ),
         );
         super(client, jobs, imageSessions);
         this.client = client;

@@ -6,6 +6,7 @@
 #include "rawdisk/block_device.hpp"
 #include "remote.hpp"
 #include "win32_common.hpp"
+#include "win32_host_volumes.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -13,6 +14,7 @@
 #include <cwchar>
 #include <format>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -340,6 +342,8 @@ bool detail::is_elevated() noexcept {
 
 Result<std::vector<DeviceInfo>> detail::list_platform() {
     std::vector<DeviceInfo> out;
+    std::vector<std::uint32_t> disk_numbers;
+    std::set<std::uint32_t> usb_disks;
     for (int i = 0; i < 128; ++i) { // numbering can have gaps: don't stop at the first miss
         const std::string path = std::format(R"(\\.\PhysicalDrive{})", i);
         Handle h = open_path(widen_ascii(path), 0, kShareAll); // access 0 = query only, no admin needed
@@ -367,12 +371,22 @@ Result<std::vector<DeviceInfo>> detail::list_platform() {
             d.connection_id = std::move(identity->connection_id);
         }
         // Unidentifiable disks are not selectable, but preserve the descriptor for stale-open diagnostics.
+        const auto disk_number = static_cast<std::uint32_t>(i);
+        usb_disks.insert(disk_number);
+        disk_numbers.push_back(disk_number);
         out.push_back(std::move(d));
+    }
+    if (!usb_disks.empty()) {
+        auto volumes_by_disk = win32_enumerate_host_volumes(usb_disks);
+        for (std::size_t idx = 0; idx < out.size(); ++idx) {
+            if (const auto found = volumes_by_disk.find(disk_numbers[idx]); found != volumes_by_disk.end())
+                out[idx].host_volumes = found->second;
+        }
     }
     return out;
 }
 
-Result<DeviceInventory> detail::inventory_platform(const DeviceInfo &, bool) {
+Result<DeviceInventory> detail::inventory_platform(const DeviceInfo &, bool, AuthorizationSession *) {
     DeviceInventory result;
     // PhysicalDrive sharing is not a volume mount-inhibition claim. Do not
     // inspect volume filesystem handles as a substitute for a retained mount guard.

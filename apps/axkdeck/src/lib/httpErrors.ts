@@ -22,3 +22,7 @@ export class AxklibApiError extends Error {
         this.retryable = retryable;
     }
 }
+
+export function definiteDeviceRefusal(error: unknown): boolean {
+    return error instanceof AxklibApiError && error.status >= 400 && error.status < 500 && error.status !== 408;
+}

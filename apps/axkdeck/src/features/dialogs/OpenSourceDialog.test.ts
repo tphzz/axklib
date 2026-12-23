@@ -4,22 +4,27 @@ import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import OpenSourceHarness from '../../test/OpenSourceHarness.svelte';
 import { storagePickerFixture } from '../../test/storagePickerFixture';
-import type { DeviceService, DeviceSession } from '../../lib/httpDevices';
+import type { DeviceCandidate, DeviceService, DeviceSession } from '../../lib/httpDevices';
 
 function fixture() {
     const transport = storagePickerFixture();
-    const candidate = {
+    const candidate: DeviceCandidate = {
         identity: deviceIdentity,
         id: 'test',
         model: 'USB test',
         serial: 'unit-only',
         sizeBytes: 1024,
         sectorSize: 512,
+        removable: true,
+        hostVolumes: [],
     };
     const service = {
         available: vi.fn(async () => true),
         list: vi.fn(async () => ({
-            devices: [candidate, { ...candidate, id: 'large', model: 'Large card', sizeBytes: 32_000_000_000 }],
+            devices: [
+                candidate,
+                { ...candidate, id: 'large', model: 'Large card', sizeBytes: 32_000_000_000, removable: true },
+            ],
             writesSupported: true,
         })),
         inspectXml: vi.fn(async () => ({
@@ -57,8 +62,35 @@ function fixture() {
             writesAuthorized: false,
             invalidated: false,
         })),
+        inspectContents: vi.fn(async (sessionId, targetId) => ({
+            sessionId,
+            targetId,
+            openable: true,
+            detectedFormat: 'Yamaha SFS',
+            summary: 'Yamaha SFS · 1 partition: PART A (2 volumes)',
+            partitions: [{ index: 0, name: 'PART A', volumeCount: 2, volumeNames: ['VOL_PIANO', 'VOL_DRUMS'] }],
+        })),
         close: vi.fn(),
-        status: vi.fn(),
+        status: vi.fn(async (): Promise<DeviceSession> => ({
+            sessionId: 'owned',
+            candidate,
+            targets: [
+                {
+                    id: 'disk',
+                    recoveryConfirmationText: 'RESTORE /dev/synthetic',
+                    label: 'Disk',
+                    sizeBytes: 1024,
+                    offsetBytes: 0,
+                    scsi: null,
+                    sectorSize: 512,
+                    readOnly: false,
+                    notices: [],
+                },
+            ],
+            writesSupported: true,
+            writesAuthorized: false,
+            invalidated: false,
+        })),
         authorize: vi.fn(),
         recover: vi.fn(),
         operations: vi.fn(),
@@ -202,7 +234,9 @@ describe('Open dialog', () => {
         await fireEvent.click(device);
         await waitFor(() => expect(service.list).toHaveBeenCalledOnce());
         expect((view.getByRole('combobox', { name: 'Device' }) as HTMLButtonElement).value).toBe('');
-        expect(view.queryByRole('option', { name: /Large card/ })).toBeNull();
+        await openSelect(view.getByRole('combobox', { name: 'Device' }));
+        expect(view.getByRole('option', { name: /Large card/ })).toBeTruthy();
+        await fireEvent.keyDown(view.getByRole('combobox', { name: 'Device' }), { key: 'Escape' });
         await fireEvent.keyDown(device, { key: 'ArrowLeft' });
         expect(view.getByRole('tab', { name: 'Image' }).getAttribute('aria-selected')).toBe('true');
         expect(view.getByRole('button', { name: 'Add current folder' })).toBeTruthy();
@@ -252,6 +286,8 @@ describe('Open dialog', () => {
                 serial: 'unit-only',
                 sizeBytes: 32_000_000_000,
                 sectorSize: 512,
+                removable: true,
+                hostVolumes: [],
             },
             targets: [
                 {
@@ -290,7 +326,7 @@ describe('Open dialog', () => {
         );
         await openSelect(view.getByRole('combobox', { name: 'SCSI target' }));
         expect(view.getByRole('option', { name: /SCSI ID 2 \/ CD-ROM.*\[1536000, 3584000\)/ })).toBeTruthy();
-        expect(service.connect).toHaveBeenCalledWith('large', 'SCSI2SD_V6');
+        expect(service.connect).toHaveBeenCalledWith('large', 'SCSI2SD_V6', undefined, expect.any(Function));
         expect((view.getByRole('button', { name: 'Open' }) as HTMLButtonElement).disabled).toBe(true);
         await selectValue(view.getByRole('combobox', { name: 'SCSI target' }), '2');
         const details = within(view.getByLabelText('Configured target details'));
@@ -321,5 +357,145 @@ describe('Open dialog', () => {
         expect(targets.textContent?.trim()).toBe('Select a configured target');
         expect((view.getByRole('button', { name: 'Open' }) as HTMLButtonElement).disabled).toBe(true);
         expect(service.authorize).not.toHaveBeenCalled();
+    });
+
+    it('hides mounted exFAT USB drives by default and reveals them with caution via Show all USB drives', async () => {
+        const { transport, service } = fixture();
+        service.list.mockResolvedValue({
+            devices: [
+                {
+                    identity: deviceIdentity,
+                    id: 'cf',
+                    model: 'Generic MassStorageClass',
+                    serial: '000000001210',
+                    sizeBytes: 256_901_120,
+                    sectorSize: 512,
+                    removable: true,
+                    hostVolumes: [],
+                },
+                {
+                    identity: { ...deviceIdentity, devicePath: '\\\\.\\PhysicalDrive4' },
+                    id: 'thumb',
+                    model: 'Samsung Flash Drive FIT',
+                    serial: 'AA00000000000489',
+                    sizeBytes: 128_320_801_792,
+                    sectorSize: 512,
+                    removable: true,
+                    hostVolumes: [
+                        {
+                            device: '/dev/sdb1',
+                            mountPoint: '/media/usb/USB_BACKUP',
+                            filesystem: 'exFAT',
+                            label: 'USB_BACKUP',
+                            mounted: true,
+                        },
+                    ],
+                },
+            ],
+            writesSupported: true,
+        });
+        const view = render(OpenSourceHarness, { transport, service });
+        const tab = view.getByRole('tab', { name: 'Device' });
+        await waitFor(() => expect((tab as HTMLButtonElement).disabled).toBe(false));
+        await fireEvent.click(tab);
+        const panel = within(view.getByRole('tabpanel'));
+        await panel.findByText('1 mounted or OS-formatted USB drive hidden');
+
+        await openSelect(panel.getByRole('combobox', { name: 'Device' }));
+        expect(view.queryByRole('option', { name: /Samsung Flash Drive FIT/ })).toBeNull();
+        expect(view.getByRole('option', { name: /Generic MassStorageClass/ })).toBeTruthy();
+        await fireEvent.keyDown(panel.getByRole('combobox', { name: 'Device' }), { key: 'Escape' });
+
+        await fireEvent.click(panel.getByRole('checkbox', { name: 'Show all USB drives' }));
+        expect(panel.getByText('Showing 1 mounted or OS-formatted USB drive')).toBeTruthy();
+        await selectValue(panel.getByRole('combobox', { name: 'Device' }), 'thumb');
+        expect(panel.getByText(/currently mounted by the operating system/)).toBeTruthy();
+        expect(
+            within(panel.getByLabelText('Device identity')).getByText(/\/media\/usb\/USB_BACKUP \("USB_BACKUP"\)/),
+        ).toBeTruthy();
+        expect(service.connect).not.toHaveBeenCalled();
+    });
+
+    it('inspects a selected device read-only on explicit Inspect click and reuses the session on Open', async () => {
+        const { transport, service } = fixture();
+        const oncancel = vi.fn();
+        const view = render(OpenSourceHarness, { transport, service, oncancel });
+        const tab = view.getByRole('tab', { name: 'Device' });
+        await waitFor(() => expect((tab as HTMLButtonElement).disabled).toBe(false));
+        await fireEvent.click(tab);
+        const panel = within(view.getByRole('tabpanel'));
+        await selectValue(panel.getByRole('combobox', { name: 'Device' }), 'test');
+        expect(service.connect).not.toHaveBeenCalled();
+
+        await fireEvent.click(panel.getByRole('button', { name: 'Inspect' }));
+        expect(await panel.findByText('PART A')).toBeTruthy();
+        expect(service.inspectContents).toHaveBeenCalledWith('owned', 'disk', expect.any(Function));
+        expect(panel.getByText(/VOL_PIANO, VOL_DRUMS/)).toBeTruthy();
+
+        await fireEvent.click(panel.getByRole('button', { name: 'Read only' }));
+        await fireEvent.click(panel.getByRole('button', { name: 'Open' }));
+        await waitFor(() => expect(oncancel).toHaveBeenCalledOnce());
+        expect(service.connect).toHaveBeenCalledTimes(1);
+        expect(service.status).toHaveBeenCalledWith('owned');
+    });
+
+    it('renders Inspect on SCSI2SDv6 and disables Open on Damaged Yamaha SFS without losing target selection', async () => {
+        const { transport, service } = fixture();
+        service.connect.mockResolvedValue({
+            sessionId: 'v6-preview',
+            candidate: {
+                identity: deviceIdentity,
+                id: 'large',
+                model: 'Large card',
+                serial: 'unit-only',
+                sizeBytes: 32_000_000_000,
+                sectorSize: 512,
+                removable: true,
+                hostVolumes: [],
+            },
+            targets: [
+                {
+                    recoveryConfirmationText: 'RESTORE /dev/synthetic',
+                    id: '0',
+                    label: 'SCSI ID 0',
+                    sizeBytes: 2_000_000_000,
+                    offsetBytes: 0,
+                    sectorSize: 512,
+                    readOnly: false,
+                    notices: [],
+                    scsi: null,
+                },
+            ],
+            writesSupported: true,
+            writesAuthorized: false,
+            invalidated: false,
+        });
+        service.inspectContents.mockResolvedValueOnce({
+            sessionId: 'v6-preview',
+            targetId: '0',
+            openable: false,
+            detectedFormat: 'Damaged Yamaha SFS',
+            summary: 'Found a Yamaha SFS header, but its >8 GiB declaration is damaged.',
+            partitions: [],
+        });
+        const view = render(OpenSourceHarness, { transport, service });
+        const tab = view.getByRole('tab', { name: 'SCSI2SDv6' });
+        await waitFor(() => expect((tab as HTMLButtonElement).disabled).toBe(false));
+        await fireEvent.click(tab);
+        const panel = within(view.getByRole('tabpanel'));
+        await selectValue(panel.getByRole('combobox', { name: 'Device' }), 'large');
+        await waitFor(() =>
+            expect((panel.getByRole('combobox', { name: 'SCSI target' }) as HTMLButtonElement).disabled).toBe(false),
+        );
+        expect((panel.getByRole('button', { name: 'Inspect' }) as HTMLButtonElement).disabled).toBe(true);
+        await selectValue(panel.getByRole('combobox', { name: 'SCSI target' }), '0');
+        await fireEvent.click(panel.getByRole('button', { name: 'Read only' }));
+        expect((panel.getByRole('button', { name: 'Inspect' }) as HTMLButtonElement).disabled).toBe(false);
+
+        await fireEvent.click(panel.getByRole('button', { name: 'Inspect' }));
+        expect(await panel.findByText('Damaged Yamaha SFS')).toBeTruthy();
+        expect(panel.getByText('Not openable')).toBeTruthy();
+        expect((panel.getByRole('button', { name: 'Open' }) as HTMLButtonElement).disabled).toBe(true);
+        expect(service.close).not.toHaveBeenCalled();
     });
 });

@@ -16,7 +16,8 @@ DeviceSessionSummary summary(const device_detail::Connection &connection) {
             !connection.authorized_target.empty(), connection.invalidated};
 }
 
-Result<void> require_target(const device_detail::Connection &connection, const DeviceTargetDescription *target) {
+Result<void> require_target_geometry(const device_detail::Connection &connection,
+                                     const DeviceTargetDescription *target) {
     if (connection.invalidated)
         return std::unexpected(Error{"device_disconnected", "device session is invalidated; select it again"});
     if (!target)
@@ -26,6 +27,12 @@ Result<void> require_target(const device_detail::Connection &connection, const D
         target->offset % connection.device.transport->sector_size() != 0U ||
         target->size_bytes % connection.device.transport->sector_size() != 0U)
         return std::unexpected(Error{"device_layout_invalid", "device target geometry is invalid"});
+    return {};
+}
+
+Result<void> require_target(const device_detail::Connection &connection, const DeviceTargetDescription *target) {
+    if (auto geometry = require_target_geometry(connection, target); !geometry)
+        return geometry;
     return device_detail::verify_bound(connection);
 }
 
@@ -48,6 +55,27 @@ DeviceSessionManager::DeviceSessionManager(std::filesystem::path directory, bool
 DeviceSessionManager::~DeviceSessionManager() = default;
 bool DeviceSessionManager::enabled() const noexcept { return implementation_->enabled && implementation_->ready; }
 bool DeviceSessionManager::writes_supported() const noexcept { return enabled() && implementation_->allow_writes; }
+bool DeviceSessionManager::formatting_supported() const noexcept {
+    return writes_supported() && implementation_->provider && implementation_->provider->formatting_supported();
+}
+std::optional<std::string> DeviceSessionManager::formatting_unavailable_reason() const {
+    if (!enabled())
+        return "Device access is disabled for this server.";
+    if (!implementation_->allow_writes)
+        return "Device writing is not qualified on this host platform.";
+    if (!implementation_->provider || !implementation_->provider->formatting_supported()) {
+        if (implementation_->provider) {
+            if (auto reason = implementation_->provider->formatting_unavailable_reason())
+                return reason;
+        }
+        return "Device formatting is unavailable on this host platform.";
+    }
+    return std::nullopt;
+}
+void DeviceSessionManager::set_idle_image_reaper(std::function<void()> reaper) {
+    const std::scoped_lock lock{implementation_->mutex};
+    implementation_->idle_image_reaper = std::move(reaper);
+}
 
 Result<std::shared_ptr<device_detail::Connection>>
 DeviceSessionManager::Implementation::owned(std::string_view id, std::string_view owner) const {
@@ -61,10 +89,11 @@ DeviceSessionManager::Implementation::owned(std::string_view id, std::string_vie
 Result<std::vector<DeviceCandidate>> DeviceSessionManager::list(std::string_view owner) {
     if (!enabled() || owner.empty())
         return std::unexpected(Error{"devices_unavailable", "device access is disabled for this server"});
-    const std::scoped_lock lock{implementation_->mutex};
+    // Keep implementation_->mutex as a leaf lock: never hold it across OS/USB enumeration.
     auto candidates = implementation_->provider->list();
     if (!candidates)
         return candidates;
+    const std::scoped_lock lock{implementation_->mutex};
     auto &owned = implementation_->candidates[std::string{owner}];
     owned.clear();
     for (const auto &candidate : *candidates)
@@ -76,23 +105,63 @@ Result<DeviceSessionSummary> DeviceSessionManager::connect(std::string_view cand
                                                            std::string_view layout, std::string_view xml) {
     if (!enabled() || owner.empty())
         return std::unexpected(Error{"devices_unavailable", "device access is disabled for this server"});
-    const std::scoped_lock lock{implementation_->mutex};
-    if (implementation_->sessions.size() >= 8U)
-        return std::unexpected(Error{"device_capacity_exhausted", "close an owned device before opening another"});
-    const auto candidates = implementation_->candidates.find(owner);
-    if (candidates == implementation_->candidates.end() || !candidates->second.contains(std::string{candidate_id}))
-        return std::unexpected(Error{"device_selection_stale", "refresh the device list and select again"});
+    std::function<void()> reaper;
+    {
+        const std::scoped_lock lock{implementation_->mutex};
+        reaper = implementation_->idle_image_reaper;
+    }
+    if (reaper)
+        reaper();
+    const auto expected_carrier = implementation_->provider->carrier_identity_for_candidate(candidate_id);
+    std::shared_ptr<device_detail::Connection> reclaimed;
+    struct PendingConnectGuard {
+        Implementation *impl{};
+        bool active{};
+        ~PendingConnectGuard() {
+            if (!active || !impl)
+                return;
+            const std::scoped_lock lock{impl->mutex};
+            if (impl->pending_connects > 0U)
+                --impl->pending_connects;
+        }
+    } pending_guard{implementation_.get(), false};
+    {
+        const std::scoped_lock lock{implementation_->mutex};
+        const auto candidates = implementation_->candidates.find(owner);
+        if (candidates == implementation_->candidates.end() || !candidates->second.contains(std::string{candidate_id}))
+            return std::unexpected(Error{"device_selection_stale", "refresh the device list and select again"});
+        // Reclaim an orphaned same-owner session for this candidate/carrier when nothing references it
+        // (use_count() == 1 proves no ImageSession, active Mutation, format Lease, or concurrent owned() exists).
+        for (auto it = implementation_->sessions.begin(); it != implementation_->sessions.end(); ++it) {
+            auto &existing = it->second;
+            if (existing->owner != owner || existing.use_count() != 1)
+                continue;
+            const bool same_candidate = existing->device.candidate.id == candidate_id;
+            const bool same_carrier = expected_carrier && existing->device.transport &&
+                                      existing->device.transport->carrier_identity() == *expected_carrier;
+            if (!same_candidate && !same_carrier)
+                continue;
+            const std::unique_lock io_lock{existing->io, std::try_to_lock};
+            if (!io_lock || existing->mutation_active || !existing->initialization_operation.empty())
+                continue;
+            reclaimed = std::move(existing);
+            implementation_->sessions.erase(it);
+            break;
+        }
+        if (implementation_->sessions.size() + implementation_->pending_connects >= 8U)
+            return std::unexpected(Error{"device_capacity_exhausted", "close an owned device before opening another"});
+        ++implementation_->pending_connects;
+        pending_guard.active = true;
+    }
+    // Destroy any reclaimed orphaned connection outside mutex so its carrier lease & OS handles close first.
+    reclaimed.reset();
+
     auto connected = implementation_->provider->connect(candidate_id, layout, xml);
     if (!connected)
         return std::unexpected(connected.error());
     if (!connected->transport || connected->transport->carrier_identity().empty() ||
         connected->transport->sector_size() == 0U)
         return std::unexpected(Error{"device_identity_unavailable", "device carrier identity is unavailable"});
-    for (const auto &[id, existing] : implementation_->sessions) {
-        static_cast<void>(id);
-        if (existing->device.transport->carrier_identity() == connected->transport->carrier_identity())
-            return std::unexpected(Error{"device_busy", "another session already owns this USB carrier"});
-    }
     auto id = secure_random_hex(16U);
     if (!id)
         return std::unexpected(id.error());
@@ -100,11 +169,24 @@ Result<DeviceSessionSummary> DeviceSessionManager::connect(std::string_view cand
     connection->id = *id;
     connection->owner = owner;
     connection->device = std::move(*connected);
-    for (auto &target : connection->device.targets) {
-        if (auto checked = require_target(*connection, &target); !checked)
+    for (const auto &target : connection->device.targets) {
+        if (auto checked = require_target_geometry(*connection, &target); !checked)
             return std::unexpected(checked.error());
     }
-    implementation_->sessions.emplace(connection->id, connection);
+    if (auto bound = device_detail::verify_bound(*connection); !bound)
+        return std::unexpected(bound.error());
+    {
+        const std::scoped_lock lock{implementation_->mutex};
+        for (const auto &[existing_id, existing] : implementation_->sessions) {
+            static_cast<void>(existing_id);
+            if (existing->device.transport->carrier_identity() == connection->device.transport->carrier_identity())
+                return std::unexpected(Error{"device_busy", "another session already owns this USB carrier"});
+        }
+        implementation_->sessions.emplace(connection->id, connection);
+        if (implementation_->pending_connects > 0U)
+            --implementation_->pending_connects;
+        pending_guard.active = false;
+    }
     return summary(*connection);
 }
 
@@ -129,13 +211,25 @@ Result<DeviceSessionSummary> DeviceSessionManager::status_snapshot(std::string_v
 }
 
 Result<void> DeviceSessionManager::close(std::string_view id, std::string_view owner) {
-    const std::scoped_lock lock{implementation_->mutex};
-    const auto found = implementation_->sessions.find(id);
-    if (found == implementation_->sessions.end() || found->second->owner != owner)
-        return std::unexpected(Error{"device_session_missing", "owned device session is unavailable"});
-    if (found->second.use_count() > 1)
-        return std::unexpected(Error{"device_busy", "close device image sessions before releasing the device"});
-    implementation_->sessions.erase(found);
+    std::function<void()> reaper;
+    {
+        const std::scoped_lock lock{implementation_->mutex};
+        reaper = implementation_->idle_image_reaper;
+    }
+    if (reaper)
+        reaper();
+    std::shared_ptr<device_detail::Connection> released;
+    {
+        const std::scoped_lock lock{implementation_->mutex};
+        const auto found = implementation_->sessions.find(id);
+        if (found == implementation_->sessions.end() || found->second->owner != owner)
+            return std::unexpected(Error{"device_session_missing", "owned device session is unavailable"});
+        if (found->second.use_count() > 1)
+            return std::unexpected(Error{"device_busy", "close device image sessions before releasing the device"});
+        released = std::move(found->second);
+        implementation_->sessions.erase(found);
+    }
+    released.reset();
     return {};
 }
 
@@ -166,7 +260,8 @@ Result<void> DeviceSessionManager::authorize_writes(std::string_view id, std::st
     if (const auto active = cancellation.check(); !active)
         return std::unexpected(Error{"operation_cancelled", active.error().message});
     if (auto authorized = (*connection)->device.transport->authorize_writes(); !authorized) {
-        (*connection)->invalidated = true;
+        if ((*connection)->device.transport->invalidated())
+            (*connection)->invalidated = true;
         return authorized;
     }
     if (auto checked =
@@ -181,7 +276,8 @@ Result<void> DeviceSessionManager::authorize_writes(std::string_view id, std::st
 }
 
 Result<OpenedDeviceSource> DeviceSessionManager::open_source(std::string_view id, std::string_view target_id,
-                                                             std::string_view owner) {
+                                                             std::string_view owner,
+                                                             const CancellationToken &cancellation) {
     auto connection = implementation_->owned(id, owner);
     if (!connection)
         return std::unexpected(connection.error());
@@ -191,7 +287,7 @@ Result<OpenedDeviceSource> DeviceSessionManager::open_source(std::string_view id
         return std::unexpected(checked.error());
     if (!(*connection)->initialization_operation.empty())
         return std::unexpected(Error{"device_busy", "A device initialization owns this carrier"});
-    auto prepared = device_detail::prepare_source(*connection, *target);
+    auto prepared = device_detail::prepare_source(*connection, *target, cancellation, true);
     if (!prepared)
         return std::unexpected(prepared.error());
     auto source = std::move(*prepared);
@@ -213,8 +309,8 @@ Result<OpenedDeviceSource> DeviceSessionManager::open_source(std::string_view id
             }
             return checked;
         },
-        [source](const CancellationToken &cancellation, ProgressSink *progress) {
-            return source->seal(cancellation, progress);
+        [source](const CancellationToken &seal_cancellation, ProgressSink *progress) {
+            return source->seal(seal_cancellation, progress);
         },
         std::format("{}:{}", id, (*connection)->revision)};
 }
@@ -241,7 +337,8 @@ Result<std::shared_ptr<MutationTarget>> DeviceSessionManager::begin_mutation(std
     const auto key = std::format("{}:{}", owner, operation_id);
     const auto directory = implementation_->directory / "operations" /
                            *device_detail::digest(std::as_bytes(std::span{key.data(), key.size()}));
-    const std::scoped_lock admission{implementation_->operation_admission};
+    std::unique_lock admission{implementation_->operation_admission};
+    device_detail::prune_terminal_operations(implementation_->directory / "operations");
     if (auto clear = device_detail::require_clear_carrier(implementation_->directory / "operations",
                                                           device_detail::carrier_fence(**connection));
         !clear)
@@ -269,6 +366,7 @@ Result<std::shared_ptr<MutationTarget>> DeviceSessionManager::begin_mutation(std
                                      {"carrierFence", device_detail::carrier_fence(**connection)},
                                      {"owner", owner},
                                      {"state", "no_write"},
+                                     {"updatedAt", device_detail::operation_timestamp_ms()},
                                      {"model", (*connection)->device.candidate.model},
                                      {"serial", (*connection)->device.candidate.serial},
                                      {"targetLabel", target->label},
@@ -279,8 +377,19 @@ Result<std::shared_ptr<MutationTarget>> DeviceSessionManager::begin_mutation(std
                                      {"identity", device_detail::target_identity(**connection, *target)}};
     if (auto saved = device_detail::save_json(directory / "operation.json", record, true); !saved)
         return std::unexpected(saved.error());
+    auto active_ops = implementation_->active_operations;
+    auto active_guard = std::make_shared<device_detail::ActiveOperationGuard>();
+    {
+        const std::scoped_lock active_lock{active_ops->mutex};
+        if (active_ops->keys.contains(key))
+            return std::unexpected(Error{"device_busy", "a device operation with this id is already running"});
+        active_ops->keys.insert(key);
+        *active_guard = device_detail::ActiveOperationGuard{active_ops, key};
+    }
+    admission.unlock();
     auto mutation = std::make_shared<device_detail::Mutation>(
-        *connection, *target, std::string{operation_id}, directory, false, (*connection)->logical_sizes.at(target->id));
+        *connection, *target, std::string{operation_id}, directory, false, (*connection)->logical_sizes.at(target->id),
+        [active_guard]() noexcept { active_guard->release(); });
     if (auto verified = mutation->verify_unchanged(); !verified)
         return std::unexpected(verified.error());
     return mutation;

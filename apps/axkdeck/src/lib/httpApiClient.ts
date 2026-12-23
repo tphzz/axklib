@@ -1,7 +1,6 @@
-import type { components } from './generated/axklibApiV1';
 import { DeviceWriteTracking } from './deviceWriteTracking';
 import type { ClientUploadSource } from './clientUploadSource';
-import { AxklibApiError } from './httpErrors';
+import { AxklibApiError, definiteDeviceRefusal } from './httpErrors';
 import { captureReadHttp, captureAuditionHeaders, parsedReadEnvelope } from './httpReadDiagnostics';
 import type { ReadTrace } from './readDiagnostics';
 import {
@@ -12,145 +11,48 @@ import {
     readBoundedText,
     requestTimeoutMs,
 } from './httpResponse';
-
-export { AxklibApiError } from './httpErrors';
-
-export interface AxklibApiConnection {
-    baseUrl: string;
-    bearerToken: string;
-}
-
-export type OperationCapability = components['schemas']['OperationCapability'];
-export type ApiCapabilities = components['schemas']['Capabilities'];
-export type ApiLimits = components['schemas']['ApiLimits'];
-export type ApiJobSnapshot = components['schemas']['Job'];
-export type ApiJobEvent = components['schemas']['JobEvent'];
-
+import type { components } from './generated/axklibApiV1';
+import {
+    isJobEvent,
+    type ApiCapabilities,
+    type ApiEnvelope,
+    type ApiErrorEnvelope,
+    type ApiJobEvent,
+    type ApiJobSnapshot,
+    type AxklibApiConnection,
+    type DownloadArchiveSnapshot,
+    type EntryMetadata,
+    type EventConnection,
+    type HostDirectoryListing,
+    type HostDirectoryRoot,
+    type JobEventListener,
+    type OperationCapability,
+    type UploadSnapshot,
+    type WorkspaceInfo,
+    type WorkspaceSnapshot,
+} from './httpApiTypes';
 import type { DirectoryListing, DirectoryRef, FileRef, SandboxRoot, UploadKind, UploadRef } from './storageLocations';
 
-export interface EntryMetadata extends FileRef {
-    kind: 'FILE' | 'DIRECTORY';
-    size: number | null;
-    writable: boolean;
-}
-
-export interface UploadSnapshot {
-    uploadId: string;
-    filename: string;
-    kind: UploadKind;
-    mediaType: string;
-    declaredSize: number;
-    receivedSize: number;
-    state: 'RECEIVING' | 'READY';
-    expiresInSeconds: number;
-}
-
-export interface DownloadArchiveSnapshot {
-    archiveId: string;
-    filename: string;
-    sizeBytes: number;
-    entryCount: number;
-    expiresInSeconds: number;
-    contentPath: string;
-}
-
-export interface WorkspaceInfo {
-    id: string;
-    displayName: string;
-    path: string;
-    writable: boolean;
-    effectiveWritable: boolean;
-    status: 'AVAILABLE' | 'READ_ONLY' | 'MISSING' | 'NOT_DIRECTORY' | 'PERMISSION_DENIED';
-    issue: string | null;
-}
-
-export interface WorkspaceSnapshot {
-    state: 'READY' | 'NO_AVAILABLE_WORKSPACE' | 'CONFIGURATION_ERROR';
-    revision: number;
-    workspaces: WorkspaceInfo[];
-    configurationIssue: string | null;
-}
-
-export interface HostDirectoryRoot {
-    name: string;
-    path: string;
-}
-export interface HostDirectoryListing {
-    path: string;
-    parentPath: string | null;
-    entries: HostDirectoryRoot[];
-    nextCursor: string | null;
-}
-
-interface ApiEnvelope<T> {
-    data: T;
-    meta?: { requestId?: string };
-}
-
-interface ApiErrorEnvelope {
-    error?: {
-        code?: string;
-        message?: string;
-        context?: unknown;
-        requestId?: string;
-        retryable?: boolean;
-    };
-}
+export { AxklibApiError } from './httpErrors';
+export type {
+    ApiCapabilities,
+    ApiJobEvent,
+    ApiJobSnapshot,
+    ApiLimits,
+    AxklibApiConnection,
+    DownloadArchiveSnapshot,
+    EntryMetadata,
+    EventConnection,
+    HostDirectoryListing,
+    HostDirectoryRoot,
+    JobEventListener,
+    OperationCapability,
+    UploadSnapshot,
+    WorkspaceInfo,
+    WorkspaceSnapshot,
+} from './httpApiTypes';
 
 const pendingWorkspaceSnapshots = new Map<string, Promise<WorkspaceSnapshot>>();
-
-export type JobEventListener = (event: ApiJobEvent) => void;
-
-export interface EventConnection {
-    opened: Promise<void>;
-    close(): void;
-}
-
-function isJobProgress(value: unknown): boolean {
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-    const progress = value as Record<string, unknown>;
-    return (
-        Object.keys(progress).every((key) => ['phase', 'completed', 'total', 'message'].includes(key)) &&
-        typeof progress.phase === 'string' &&
-        Number.isSafeInteger(progress.completed) &&
-        Number(progress.completed) >= 0 &&
-        (progress.total === null || (Number.isSafeInteger(progress.total) && Number(progress.total) >= 0)) &&
-        typeof progress.message === 'string'
-    );
-}
-
-function isJobEvent(value: unknown): value is ApiJobEvent {
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-    const event = value as Record<string, unknown>;
-    return (
-        Object.keys(event).every((key) =>
-            [
-                'schemaVersion',
-                'eventId',
-                'sequence',
-                'jobId',
-                'operationId',
-                'type',
-                'timestampUnixMs',
-                'state',
-                'progress',
-                'jobUrl',
-            ].includes(key),
-        ) &&
-        event.schemaVersion === '1' &&
-        typeof event.eventId === 'string' &&
-        typeof event.jobId === 'string' &&
-        typeof event.jobUrl === 'string' &&
-        typeof event.operationId === 'string' &&
-        typeof event.type === 'string' &&
-        Number.isSafeInteger(event.sequence) &&
-        Number(event.sequence) > 0 &&
-        Number.isSafeInteger(event.timestampUnixMs) &&
-        Number(event.timestampUnixMs) >= 0 &&
-        ['QUEUED', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED'].includes(String(event.state)) &&
-        (event.progress === null || isJobProgress(event.progress))
-    );
-}
 
 export class AxklibHttpApiClient {
     readonly deviceWrites: DeviceWriteTracking;
@@ -245,15 +147,26 @@ export class AxklibHttpApiClient {
             operation.operationClass === 'WRITE'
                 ? this.deviceWrites.begin(options.trackedImageId ?? input.imageId, operationId, options.idempotencyKey)
                 : undefined;
-        const result = await this.request<Result | ApiJobSnapshot>(
-            operation.method,
-            this.operationPath(operation.route),
-            requestInput,
-            headers,
-        );
-        if (tracked && result && typeof result === 'object' && 'jobId' in result && typeof result.jobId === 'string')
-            this.deviceWrites.acknowledge(tracked, result.jobId);
-        return result;
+        try {
+            const result = await this.request<Result | ApiJobSnapshot>(
+                operation.method,
+                this.operationPath(operation.route),
+                requestInput,
+                headers,
+            );
+            if (
+                tracked &&
+                result &&
+                typeof result === 'object' &&
+                'jobId' in result &&
+                typeof result.jobId === 'string'
+            )
+                this.deviceWrites.acknowledge(tracked, result.jobId);
+            return result;
+        } catch (error) {
+            if (tracked && definiteDeviceRefusal(error)) this.deviceWrites.reconcile(tracked);
+            throw error;
+        }
     }
 
     async roots(): Promise<SandboxRoot[]> {
@@ -622,6 +535,25 @@ export class AxklibHttpApiClient {
         if (!keepalive) return this.request('DELETE', path);
         await this.readEnvelope(
             await this.fetchResponse('DELETE', path, undefined, {}, undefined, requestTimeoutMs, true),
+        );
+    }
+
+    async closeDepartedDevice(deviceSessionId: string, keepalive: boolean): Promise<void> {
+        const body = JSON.stringify({ sessionId: deviceSessionId });
+        if (!keepalive) {
+            await this.request('POST', '/device-close', { sessionId: deviceSessionId });
+            return;
+        }
+        await this.readEnvelope(
+            await this.fetchResponse(
+                'POST',
+                '/device-close',
+                body,
+                { 'Content-Type': 'application/json' },
+                undefined,
+                requestTimeoutMs,
+                true,
+            ),
         );
     }
 

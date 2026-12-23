@@ -6,6 +6,7 @@
 
 #include <cerrno>
 #include <format>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -42,13 +43,21 @@ namespace {
 
 std::error_code last_errno() { return detail::errno_code(errno); }
 
+struct Geometry {
+    std::uint32_t sector_size = 0;
+    std::uint64_t sector_count = 0;
+};
+
 using Fd = detail::PosixFd;
+Result<Geometry> query_geometry(int fd);
 Result<void> verify_identity(int fd, const DeviceInfo &info);
 
 class PosixDisk final : public BlockDevice {
   public:
-    PosixDisk(Fd fd, std::uint32_t ss, std::uint64_t count, bool writable, bool is_device)
-        : fd_(std::move(fd)), ss_(ss), count_(count), writable_(writable), is_device_(is_device) {}
+    PosixDisk(Fd fd, std::uint32_t ss, std::uint64_t count, bool writable, bool is_device,
+              std::optional<DeviceInfo> expected = std::nullopt)
+        : fd_(std::move(fd)), ss_(ss), count_(count), writable_(writable), is_device_(is_device),
+          expected_(std::move(expected)) {}
 
     ~PosixDisk() override {
 #if defined(__linux__)
@@ -66,6 +75,22 @@ class PosixDisk final : public BlockDevice {
 #endif
 
   protected:
+    Result<void> verify_binding_raw() override {
+        if (!is_device_ || !expected_)
+            return detail::fail(Errc::not_a_usb_disk);
+#if defined(__APPLE__)
+        if (claim_ && !claim_->valid())
+            return detail::fail(Errc::device_changed);
+#endif
+        if (auto id = verify_identity(fd_.get(), *expected_); !id)
+            return id;
+        auto geo = query_geometry(fd_.get());
+        if (!geo)
+            return detail::fail(geo.error());
+        if (geo->sector_size != ss_ || geo->sector_count != count_)
+            return detail::fail(Errc::device_changed);
+        return {};
+    }
     Result<void> verify_non_dismounting_claim_raw(const DeviceInfo &expected) override {
         if (!is_device_ || !writable_)
             return detail::fail(Errc::device_busy);
@@ -139,11 +164,7 @@ class PosixDisk final : public BlockDevice {
     bool writable_;
     bool is_device_;
     bool written_ = false;
-};
-
-struct Geometry {
-    std::uint32_t sector_size = 0;
-    std::uint64_t sector_count = 0;
+    std::optional<DeviceInfo> expected_;
 };
 
 Result<Geometry> query_geometry(int fd) {
@@ -327,7 +348,7 @@ Result<std::unique_ptr<BlockDevice>> detail::open_platform(const DeviceInfo &inf
     if (geo->sector_size != info.sector_size || std::uint64_t{geo->sector_size} * geo->sector_count != info.size_bytes)
         return fail(Errc::device_changed);
 
-    auto device = std::make_unique<PosixDisk>(std::move(*fd), geo->sector_size, geo->sector_count, rw, true);
+    auto device = std::make_unique<PosixDisk>(std::move(*fd), geo->sector_size, geo->sector_count, rw, true, info);
 #if defined(__APPLE__)
     device->retain_claim(std::move(claim));
 #endif

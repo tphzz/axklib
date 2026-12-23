@@ -1,4 +1,5 @@
 #include "detail.hpp"
+#include "linux_host_volumes.hpp"
 #include "rawdisk/block_device.hpp"
 
 #include <algorithm>
@@ -111,6 +112,7 @@ Result<std::vector<DeviceInfo>> detail::list_platform() {
     if (ec)
         return fail(ec);
     std::ranges::sort(out, {}, &DeviceInfo::path);
+    linux_attach_host_volumes(out);
     return out;
 }
 

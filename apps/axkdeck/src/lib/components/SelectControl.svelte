@@ -21,6 +21,7 @@
         class: className = '',
         size = 'default',
         initialFocus,
+        renderTrigger,
         renderOption,
         ontriggerkeydown,
     }: {
@@ -39,6 +40,7 @@
         class?: string;
         size?: 'default' | 'header' | 'toolbar';
         initialFocus?: boolean;
+        renderTrigger?: Snippet<[Option]>;
         renderOption?: Snippet<[Option]>;
         ontriggerkeydown?: (event: KeyboardEvent) => void;
     } = $props();
@@ -175,7 +177,9 @@
     onkeydown={key}
 >
     <span class="select-value"
-        >{#if selected && renderOption}{@render renderOption(selected)}{:else}{selected?.label ??
+        >{#if selected && renderTrigger}{@render renderTrigger(
+                selected,
+            )}{:else if selected && renderOption}{@render renderOption(selected)}{:else}{selected?.label ??
                 placeholder}{/if}</span
     >
     <Icon name="chevron" size={12} />

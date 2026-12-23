@@ -1,5 +1,5 @@
 import type { ApiJobSnapshot, AxklibHttpApiClient } from './httpApiClient';
-import { AxklibApiError } from './httpErrors';
+import { AxklibApiError, definiteDeviceRefusal } from './httpErrors';
 import type { HttpImageSessions } from './httpImageSessions';
 import type { HttpJobController } from './httpJobController';
 import type {
@@ -175,7 +175,7 @@ export class HttpConversions implements ConversionTransport {
             this.client.deviceWrites.acknowledge(tracked, job.jobId);
             return this.jobs.map(job);
         } catch (error) {
-            if (error instanceof AxklibApiError && error.status >= 400 && error.status < 500 && error.status !== 408) {
+            if (definiteDeviceRefusal(error)) {
                 if (tracked) this.client.deviceWrites.reconcile(tracked);
                 throw error;
             }

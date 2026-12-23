@@ -16,6 +16,7 @@
 #include "rawdisk/block_device.hpp"
 #include "remote.hpp"
 #include "win32_common.hpp"
+#include "win32_identity.hpp"
 #include "win32_pipe.hpp"
 
 #include <algorithm>
@@ -71,18 +72,27 @@ struct ComInit {
 
 // Shows the UAC prompt. Returns the helper's process handle.
 Result<Handle> launch_helper(const std::filesystem::path &exe, const std::wstring &pipe_name, void *owner) {
-    const DWORD attrs = ::GetFileAttributesW(exe.c_str());
+    const std::wstring shell_exe = detail::normalize_win32_shell_path(exe.native());
+    const DWORD attrs = ::GetFileAttributesW(shell_exe.c_str());
     if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY))
         return fail(Errc::elevation_failed);
+
+    HWND valid_owner = nullptr;
+    if (owner) {
+        const HWND candidate = static_cast<HWND>(owner);
+        DWORD owner_pid = 0;
+        if (::IsWindow(candidate) && ::GetWindowThreadProcessId(candidate, &owner_pid) != 0 && owner_pid != 0)
+            valid_owner = candidate;
+    }
 
     const std::wstring params = std::format(L"--pipe {} --parent {}", pipe_name, ::GetCurrentProcessId());
     ComInit com; // recommended for ShellExecuteEx; harmless if COM is already initialized differently
     SHELLEXECUTEINFOW sei{};
     sei.cbSize = sizeof sei;
-    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
-    sei.hwnd = static_cast<HWND>(owner);
+    sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+    sei.hwnd = valid_owner;
     sei.lpVerb = L"runas";
-    sei.lpFile = exe.c_str();
+    sei.lpFile = shell_exe.c_str();
     sei.lpParameters = params.c_str();
     sei.nShow = SW_HIDE;
     if (!::ShellExecuteExW(&sei)) {

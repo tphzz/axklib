@@ -13,6 +13,8 @@ const card = {
     serial: 'serial',
     sizeBytes: 32_000_000_000,
     sectorSize: 512,
+    removable: true,
+    hostVolumes: [],
 };
 const target = {
     recoveryConfirmationText: 'RESTORE /dev/synthetic',
@@ -45,6 +47,7 @@ function fixture() {
         available: vi.fn(async () => true),
         list: vi.fn(async () => ({ devices: [card], writesSupported: true })),
         connect: vi.fn(async () => session),
+        inspectContents: vi.fn(),
         status: vi.fn(async () => session),
         close: vi.fn(async () => {}),
         authorize: vi.fn(async () => {}),
@@ -66,7 +69,7 @@ describe('SCSI2SDv6 opening', () => {
         expect(service.connect).not.toHaveBeenCalled();
         expect(workflow.visibleCandidates).toEqual([card]);
         await workflow.selectV6Device(card.id);
-        expect(service.connect).toHaveBeenCalledWith(card.id, 'SCSI2SD_V6');
+        expect(service.connect).toHaveBeenCalledWith(card.id, 'SCSI2SD_V6', undefined, expect.any(Function));
         expect(workflow.v6Targets).toEqual([target]);
         expect(workflow.canOpen).toBe(false);
         workflow.v6TargetId = target.id;
@@ -131,7 +134,7 @@ describe('SCSI2SDv6 opening', () => {
         await firstRead;
         await secondRead;
         expect(service.close).toHaveBeenCalledWith('preview');
-        expect(service.connect).toHaveBeenLastCalledWith(second.id, 'SCSI2SD_V6');
+        expect(service.connect).toHaveBeenLastCalledWith(second.id, 'SCSI2SD_V6', undefined, expect.any(Function));
         expect(workflow.v6CandidateId).toBe(second.id);
         await workflow.cancel();
     });
@@ -236,5 +239,35 @@ describe('SCSI2SDv6 opening', () => {
         expect(await cancelled).toBe(true);
         expect(workflow.v6Targets).toEqual([]);
         expect(service.close).toHaveBeenCalledWith('preview');
+    });
+    it('inspects the active SCSI2SDv6 target in-place without closing the preview session when unopenable', async () => {
+        const { workflow, service } = fixture();
+        const secondTarget = { ...target, id: '0', label: 'SCSI ID 0', sectorSize: 512, readOnly: false };
+        service.connect.mockResolvedValue({ ...session, targets: [secondTarget, target] });
+        service.inspectContents.mockResolvedValueOnce({
+            sessionId: 'preview',
+            targetId: '2',
+            openable: false,
+            detectedFormat: 'Damaged Yamaha SFS',
+            summary: 'Yamaha SFS metadata is damaged.',
+            partitions: [],
+        });
+        await initialize(workflow);
+        await workflow.selectV6Device(card.id);
+        expect(workflow.canInspect).toBe(false);
+        workflow.v6TargetId = '2';
+        expect(workflow.canInspect).toBe(true);
+
+        await workflow.inspectDevice();
+        expect(service.connect).toHaveBeenCalledTimes(1);
+        expect(service.inspectContents).toHaveBeenCalledWith('preview', '2', expect.any(Function));
+        expect(service.close).not.toHaveBeenCalled();
+        expect(workflow.connection?.sessionId).toBe('preview');
+        expect(workflow.canOpen).toBe(false);
+
+        workflow.v6TargetId = '0';
+        expect(workflow.inspectionResult).toBeNull();
+        workflow.access = 'read-only';
+        expect(workflow.canOpen).toBe(true);
     });
 });

@@ -11,6 +11,8 @@ export function deviceFormatSession(): DeviceSession {
             serial: 'CARD-TEST',
             sizeBytes: 32_000_000_000,
             sectorSize: 512,
+            removable: true,
+            hostVolumes: [],
             identity: deviceIdentity,
         },
         targets: [

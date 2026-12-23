@@ -8,7 +8,8 @@ Result<DevicePresentation> describe_usb_device(const DeviceInfo &expected) noexc
     return detail::guard([&] { return detail::presentation_platform(expected); });
 }
 
-Result<DeviceInventory> inspect_usb_device(const DeviceInfo &expected, BlockDevice *retained_claim) noexcept {
+Result<DeviceInventory> inspect_usb_device(const DeviceInfo &expected, BlockDevice *retained_claim,
+                                           AuthorizationSession *authorization) noexcept {
     return detail::guard([&]() -> Result<DeviceInventory> {
         if (expected.carrier_id.empty() || expected.connection_id.empty())
             return detail::fail(Errc::device_identity_unavailable);
@@ -29,7 +30,8 @@ Result<DeviceInventory> inspect_usb_device(const DeviceInfo &expected, BlockDevi
         for (const auto &device : *devices) {
             if (device.carrier_id != expected.carrier_id)
                 continue;
-            auto member = detail::inventory_platform(device, retained_claim && detail::same_identity(device, expected));
+            auto member = detail::inventory_platform(device, retained_claim && detail::same_identity(device, expected),
+                                                     authorization);
             if (!member)
                 return detail::fail(member.error());
             inventory.members.push_back(device);

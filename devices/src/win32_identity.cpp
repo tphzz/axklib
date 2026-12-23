@@ -1,4 +1,5 @@
 #include "win32_identity.hpp"
+#include "host_volumes_common.hpp"
 #include "win32_common.hpp"
 
 #include <array>
@@ -120,6 +121,7 @@ Result<DevicePresentation> presentation_platform(const DeviceInfo &info) {
     };
     result.usb_vendor_id = id("VID_");
     result.usb_product_id = id("PID_");
+    result.usb_serial = extract_win32_usb_serial(info.carrier_id);
     return result;
 }
 

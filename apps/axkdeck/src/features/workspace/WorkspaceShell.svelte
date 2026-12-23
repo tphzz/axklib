@@ -17,6 +17,7 @@
         viewState?: ShellViewState;
         imageName?: string;
         context?: string;
+        deviceBadge?: 'read-only' | 'read-write' | null;
         status?: string;
         count?: string;
         deviceAvailable?: boolean;
@@ -37,6 +38,7 @@
         viewState = shellViewState(),
         imageName = '',
         context = '',
+        deviceBadge = null,
         status = '',
         count = '',
         deviceAvailable = true,
@@ -104,6 +106,18 @@
             <strong>axkdeck</strong>
         </button>
         <div class="workspace-image-context">
+            {#if deviceBadge}
+                <span
+                    class="workspace-device-pill"
+                    class:workspace-device-pill-rw={deviceBadge === 'read-write'}
+                    title={deviceBadge === 'read-write'
+                        ? 'Live USB device open for Read & Write — eject before unplugging'
+                        : 'USB device open Read-Only'}
+                >
+                    <Icon name="hard-drive" size={11} />
+                    {deviceBadge === 'read-write' ? 'LIVE USB · R/W' : 'USB · R/O'}
+                </span>
+            {/if}
             {#if documentSelector}{@render documentSelector()}
             {:else}<div class="source-context">
                     <strong title={imageName}>{imageName}</strong><small>{context}</small>
@@ -193,8 +207,9 @@
 <style>
     .modular-shell {
         --workspace-accent: var(--color-brand);
-        --workspace-mode-background: var(--action-primary-background);
-        --workspace-mode-text: var(--color-text-inverse);
+        --workspace-mode-background: rgb(204 120 50 / 24%);
+        --workspace-mode-border: rgb(220 139 53 / 65%);
+        --workspace-mode-text: #f5d8b8;
         --workspace-inspector-width: 268px;
         grid-template-columns: var(--library-column-width) minmax(0, 1fr) var(--workspace-inspector-width);
         grid-template-rows: auto minmax(0, 1fr) var(--density-status-bar);
@@ -209,9 +224,10 @@
         grid-template-columns: minmax(0, 1fr);
     }
     .modular-shell[data-workspace-mode='files'] {
-        --workspace-accent: #4ea8a0;
-        --workspace-mode-background: var(--workspace-accent);
-        --workspace-mode-text: var(--color-action-text);
+        --workspace-accent: #58bdb4;
+        --workspace-mode-background: rgb(88 189 180 / 20%);
+        --workspace-mode-border: rgb(88 189 180 / 60%);
+        --workspace-mode-text: #ccf0ec;
     }
     .app-header {
         border-bottom: 1px solid var(--workspace-accent);
@@ -221,7 +237,7 @@
     .workspace-image-context {
         display: flex;
         align-items: center;
-        flex-wrap: wrap;
+        flex-wrap: nowrap;
         gap: 6px 8px;
         min-width: 0;
         padding: 6px 8px;
@@ -242,6 +258,26 @@
         font-size: 9px;
         color: var(--color-text-muted);
     }
+    .workspace-device-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        flex: 0 0 auto;
+        padding: 2px 7px;
+        border-radius: 4px;
+        border: 1px solid var(--color-control-border);
+        background: var(--color-panel-raised);
+        color: var(--color-text);
+        font-size: 9px;
+        font-weight: 700;
+        line-height: 14px;
+        white-space: nowrap;
+    }
+    .workspace-device-pill-rw {
+        border-color: color-mix(in srgb, var(--color-warning) 65%, transparent);
+        background: color-mix(in srgb, var(--color-warning) 16%, var(--color-panel));
+        color: var(--color-warning);
+    }
     .workspace-mode-switch {
         grid-column: 4;
         display: flex;
@@ -257,21 +293,29 @@
         height: 28px;
         padding: 0 8px;
         font-size: 11px;
-        border: 0;
+        border: 1px solid transparent;
         border-radius: 3px;
         background: transparent;
         color: var(--color-text);
+        cursor: pointer;
+    }
+    .workspace-mode-switch button:hover:not(:disabled):not(.active) {
+        background: var(--state-hover-surface);
+        color: var(--color-text-strong);
     }
     .workspace-mode-switch button.active {
         background: var(--workspace-mode-background);
+        border-color: var(--workspace-mode-border);
         color: var(--workspace-mode-text);
     }
     .workspace-mode-switch button:disabled {
         opacity: 0.45;
+        cursor: default;
     }
     @media (forced-colors: active) {
         .workspace-mode-switch button.active {
             background: Highlight;
+            border-color: Highlight;
             color: HighlightText;
             forced-color-adjust: none;
         }

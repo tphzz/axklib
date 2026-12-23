@@ -133,7 +133,7 @@ std::error_code claim_error(DADissenterRef dissenter) {
 
 } // namespace
 
-Result<DeviceInventory> inventory_platform(const DeviceInfo &info, bool) {
+Result<DeviceInventory> inventory_platform(const DeviceInfo &info, bool, AuthorizationSession *) {
     DeviceInventory result;
     CFObject<DASessionRef> session{DASessionCreate(nullptr)};
     if (!session)

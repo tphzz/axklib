@@ -19,6 +19,7 @@ class PrefixTransport final : public axk::app::DeviceTransport {
     std::size_t writes{};
     bool corrupt_backup{};
     bool corrupt_sector_size{};
+    std::string raw_oem_signature;
     std::uint64_t size() const noexcept override { return physical_size; }
     std::uint32_t sector_size() const noexcept override { return 512U; }
     std::string carrier_identity() const override { return "prefix-carrier"; }
@@ -37,6 +38,14 @@ class PrefixTransport final : public axk::app::DeviceTransport {
             const auto end = std::min(offset + bytes.size(), write.offset + write.bytes.size());
             if (start < end)
                 std::memcpy(bytes.data() + (start - offset), write.bytes.data() + (start - write.offset), end - start);
+        }
+        if (!raw_oem_signature.empty() && offset < 3U + raw_oem_signature.size() && offset + bytes.size() > 3U) {
+            std::ranges::fill(bytes, std::byte{0});
+            for (std::size_t i = 0U; i < raw_oem_signature.size(); ++i) {
+                if (3U + i >= offset && 3U + i < offset + bytes.size())
+                    bytes[static_cast<std::size_t>(3U + i - offset)] = static_cast<std::byte>(raw_oem_signature[i]);
+            }
+            return {};
         }
         if (corrupt_backup && offset <= 512U && offset + bytes.size() > 512U)
             bytes[static_cast<std::size_t>(512U - offset)] = std::byte{};
@@ -226,6 +235,69 @@ TEST(DevicePrefix, AdmissionGuardsAreDurableBeforeTheFinalForwardGate) {
         EXPECT_FALSE(applied);
         EXPECT_EQ(gates, 1U);
         EXPECT_EQ(provider->media->writes, 0U);
+    }
+    std::filesystem::remove_all(directory);
+}
+
+TEST(DevicePrefix, LargeNonSamplerDeviceReturnsClearFilesystemErrorAndContentSummary) {
+    auto provider = std::make_shared<PrefixProvider>();
+    provider->media->physical_size = 128'320'801'792ULL;
+    provider->media->raw_oem_signature = "EXFAT   ";
+    const auto directory =
+        std::filesystem::temp_directory_path() / ("axk-prefix-exfat-" + *axk::app::secure_random_hex(8U));
+    {
+        axk::app::DeviceSessionManager manager{directory, true, true, provider};
+        ASSERT_TRUE(manager.list("owner"));
+        const auto connection = manager.connect("candidate", "owner");
+        ASSERT_TRUE(connection) << connection.error().message;
+        EXPECT_EQ(connection->targets.front().size_bytes, 128'320'801'792ULL);
+
+        const auto opened = manager.open_source(connection->session_id, "disk", "owner");
+        ASSERT_FALSE(opened);
+        EXPECT_EQ(opened.error().code, "device_unsupported_filesystem");
+        EXPECT_NE(opened.error().message.find("exFAT"), std::string::npos);
+        EXPECT_NE(opened.error().message.find("128.3 GB"), std::string::npos);
+
+        const auto inspected = manager.inspect_target_contents(connection->session_id, "disk", "owner");
+        ASSERT_TRUE(inspected) << inspected.error().message;
+        EXPECT_FALSE(inspected->openable);
+        EXPECT_EQ(inspected->detected_format, "exFAT");
+        EXPECT_NE(inspected->summary.find("exFAT"), std::string::npos);
+        EXPECT_TRUE(inspected->partitions.empty());
+        EXPECT_EQ(provider->media->writes, 0U);
+    }
+    std::filesystem::remove_all(directory);
+}
+
+TEST(DevicePrefix, DamagedLargeSfsReportsDamagedSfsWithoutMutatingTargetDuringInspect) {
+    auto provider = std::make_shared<PrefixProvider>();
+    const auto initialization = axk::plan_hds_initialization(axk::maximum_hds_size, 8U);
+    ASSERT_TRUE(initialization);
+    provider->media->initialization = *initialization;
+    provider->media->physical_size = 32'000'000'000ULL;
+    provider->media->corrupt_backup = true;
+    const auto directory =
+        std::filesystem::temp_directory_path() / ("axk-prefix-damaged-large-" + *axk::app::secure_random_hex(8U));
+    {
+        axk::app::DeviceSessionManager manager{directory, true, true, provider};
+        ASSERT_TRUE(manager.list("owner"));
+        const auto connection = manager.connect("candidate", "owner");
+        ASSERT_TRUE(connection) << connection.error().message;
+        EXPECT_FALSE(connection->targets.front().read_only);
+
+        const auto inspected = manager.inspect_target_contents(connection->session_id, "disk", "owner");
+        ASSERT_TRUE(inspected) << inspected.error().message;
+        EXPECT_FALSE(inspected->openable);
+        EXPECT_EQ(inspected->detected_format, "Damaged Yamaha SFS");
+        EXPECT_NE(inspected->summary.find("damaged or inconsistent"), std::string::npos);
+        // Stateless content inspection must not mutate target read_only state.
+        const auto snap = manager.status_snapshot(connection->session_id, "owner");
+        ASSERT_TRUE(snap);
+        EXPECT_FALSE(snap->targets.front().read_only);
+
+        const auto opened = manager.open_source(connection->session_id, "disk", "owner");
+        ASSERT_FALSE(opened);
+        EXPECT_EQ(opened.error().code, "device_sfs_damaged");
     }
     std::filesystem::remove_all(directory);
 }

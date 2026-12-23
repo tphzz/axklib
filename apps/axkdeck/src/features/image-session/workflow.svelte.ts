@@ -313,13 +313,20 @@ export class ImageSessionWorkflow {
         try {
             await this.controller.keepAlive();
         } catch (error) {
-            if (
-                error instanceof AxklibApiError &&
-                error.code === 'image_not_found' &&
-                this.sessionId === sessionId &&
-                this.location?.kind !== 'device'
-            ) {
-                await this.reopen(this.currentSourcePreference());
+            if (error instanceof AxklibApiError && this.sessionId === sessionId) {
+                if (error.code === 'image_not_found' && this.location?.kind !== 'device') {
+                    await this.reopen(this.currentSourcePreference());
+                } else if (
+                    this.location?.kind === 'device' &&
+                    ['image_not_found', 'device_disconnected', 'device_session_missing'].includes(error.code)
+                ) {
+                    await this.closeOpenSession().catch(() => undefined);
+                    this.sourceItems = [];
+                    this.volumeSelection = emptyVolumeSelection();
+                    this.selectedSource = noImageSource();
+                    this.requireCollaborators().catalog.clear();
+                    this.status = 'USB device session expired or disconnected; reopen the device to continue.';
+                }
             }
         } finally {
             this.leaseMaintenanceActive = false;

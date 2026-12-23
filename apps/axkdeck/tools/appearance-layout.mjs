@@ -46,24 +46,24 @@ try {
                 if (stage.startsWith('tx16w-')) {
                     const label = page.locator('.tx16w-import-dialog label.secondary-button');
                     await label.hover({ force: true }); await page.waitForTimeout(200);
-                    assert.equal(await label.evaluate(node => getComputedStyle(node).backgroundColor), stage === 'tx16w-busy' ? 'rgb(33, 38, 44)' : 'rgb(42, 48, 56)');
+                    assert.equal(await label.evaluate(node => getComputedStyle(node).backgroundColor), stage === 'tx16w-busy' ? 'rgb(27, 30, 32)' : 'rgba(104, 151, 187, 0.12)');
                 }
                 if (stage === 'workspace') {
                     const primary = page.locator('[data-action-state="Hover"] .primary-button');
                     const secondary = page.locator('[data-action-state="Hover"] .secondary-button');
                     await primary.hover(); await page.waitForTimeout(200);
-                    const hover = await primary.evaluate(node => ({ background: getComputedStyle(node).backgroundColor, color: getComputedStyle(node).color, filter: getComputedStyle(node).filter }));
-                    assert.equal(hover.background, 'rgb(64, 113, 152)');
-                    assert.equal(hover.color, 'rgb(245, 247, 250)'); assert.equal(hover.filter, 'none');
+                    const hover = await primary.evaluate(node => ({ backgroundImage: getComputedStyle(node).backgroundImage, color: getComputedStyle(node).color, filter: getComputedStyle(node).filter }));
+                    assert.ok(hover.backgroundImage.includes('rgb(216, 131, 59)') && hover.backgroundImage.includes('rgb(171, 102, 45)'));
+                    assert.equal(hover.color, 'rgb(255, 255, 255)'); assert.equal(hover.filter, 'none');
                     await secondary.hover(); await page.waitForTimeout(200);
-                    assert.equal(await secondary.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(42, 48, 56)');
+                    assert.equal(await secondary.evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(104, 151, 187, 0.12)');
                     const disabled = page.locator('[data-action-state="Disabled"] .secondary-button');
                     await disabled.hover({ force: true }); await page.waitForTimeout(200);
-                    assert.equal(await disabled.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(33, 38, 44)');
+                    assert.equal(await disabled.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(27, 30, 32)');
                     const focus = page.locator('[data-action-state="Focus"] .primary-button');
                     await page.keyboard.press('Tab'); await focus.focus();
                     await page.waitForTimeout(200);
-                    assert.equal(await focus.evaluate(node => getComputedStyle(node).outlineColor), 'rgb(101, 147, 184)');
+                    assert.equal(await focus.evaluate(node => getComputedStyle(node).outlineColor), 'rgb(104, 151, 187)');
                     assert.notEqual(await focus.evaluate(node => getComputedStyle(node).outlineStyle), 'none');
                     const brand = page.getByRole('button', { name: 'About axkdeck', exact: true });
                     for (const key of ['Enter', 'Space']) {
@@ -74,10 +74,16 @@ try {
                     }
                     if (width === 1440 && zoom === 1) {
                         await page.mouse.move(0, 0);
-                        await page.evaluate(() => document.documentElement.style.setProperty('--color-primary', '#ffffff'));
+                        await page.evaluate(() => {
+                            document.documentElement.style.setProperty('--color-primary-start', '#ffffff');
+                            document.documentElement.style.setProperty('--color-primary-end', '#ffffff');
+                        });
                         const broken = await page.evaluate(() => window.runAppearanceChecks());
                         assert.ok(broken.failures.some(value => value.includes('contrast')), 'Bright primary regression must fail despite the dark ancestor');
-                        await page.evaluate(() => document.documentElement.style.removeProperty('--color-primary'));
+                        await page.evaluate(() => {
+                            document.documentElement.style.removeProperty('--color-primary-start');
+                            document.documentElement.style.removeProperty('--color-primary-end');
+                        });
                     }
                     await page.emulateMedia({ forcedColors: 'active' });
                     await focus.focus();

@@ -1,18 +1,27 @@
 #include "detail.hpp"
+#include "host_volumes_common.hpp"
 #include "rawdisk/block_device.hpp"
 
 #include <algorithm>
 #include <charconv>
+#include <cstddef>
+#include <cstdint>
 #include <format>
+#include <map>
 #include <memory>
 #include <optional>
+#include <set>
+#include <string>
 #include <type_traits>
+#include <utility>
+#include <vector>
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <DiskArbitration/DiskArbitration.h>
 #include <IOKit/IOBSD.h>
 #include <IOKit/IOKitLib.h>
 #include <IOKit/storage/IOMedia.h>
+#include <sys/mount.h>
 
 namespace rawdisk {
 namespace {
@@ -103,7 +112,101 @@ std::string usb_parent(io_service_t media) {
     return {};
 }
 
-std::optional<DeviceInfo> describe(DASessionRef session, const std::string &bsd) {
+struct MacMountEntry {
+    std::string mount_point;
+    std::string filesystem;
+};
+
+std::map<std::string, MacMountEntry> query_mounted_filesystems() {
+    std::map<std::string, MacMountEntry> mounts;
+    const int count = ::getfsstat(nullptr, 0, MNT_NOWAIT);
+    if (count <= 0 || count > 4096)
+        return mounts;
+    std::vector<struct statfs> list(static_cast<std::size_t>(count));
+    const int filled = ::getfsstat(list.data(), static_cast<int>(list.size() * sizeof(struct statfs)), MNT_NOWAIT);
+    if (filled <= 0)
+        return mounts;
+    const auto limit = std::min(list.size(), static_cast<std::size_t>(filled));
+    for (std::size_t i = 0; i < limit; ++i) {
+        std::string dev = list[i].f_mntfromname;
+        if (dev.starts_with("/dev/"))
+            dev.erase(0, 5U);
+        if (!dev.empty())
+            mounts.insert_or_assign(
+                std::move(dev),
+                MacMountEntry{list[i].f_mntonname, detail::normalize_host_filesystem(list[i].f_fstypename)});
+    }
+    return mounts;
+}
+
+std::string url_to_path(CFTypeRef value) {
+    if (!value || CFGetTypeID(value) != CFURLGetTypeID())
+        return {};
+    CFPtr<CFStringRef> path{CFURLCopyFileSystemPath(static_cast<CFURLRef>(value), kCFURLPOSIXPathStyle)};
+    return to_string(path.get());
+}
+
+std::vector<HostVolumeSummary> collect_host_volumes(DASessionRef session, io_service_t whole_media,
+                                                    const std::map<std::string, MacMountEntry> &mounts) {
+    std::vector<HostVolumeSummary> volumes;
+    std::set<std::string> visited_bsd;
+
+    auto inspect_media = [&](io_service_t node) {
+        if (!IOObjectConformsTo(node, kIOMediaClass))
+            return;
+        CFPtr<CFTypeRef> bsd_val{IORegistryEntryCreateCFProperty(node, CFSTR(kIOBSDNameKey), kCFAllocatorDefault, 0)};
+        const std::string bsd = to_string(bsd_val.get());
+        if (bsd.empty() || !visited_bsd.insert(bsd).second)
+            return;
+
+        std::string mount_point;
+        std::string fs_name;
+        std::string label;
+        bool mounted = false;
+
+        if (CFPtr<DADiskRef> disk{DADiskCreateFromIOMedia(kCFAllocatorDefault, session, node)}) {
+            if (CFPtr<CFDictionaryRef> desc{DADiskCopyDescription(disk.get())}) {
+                auto get = [&](CFStringRef key) { return CFDictionaryGetValue(desc.get(), key); };
+                mount_point = url_to_path(get(kDADiskDescriptionVolumePathKey));
+                if (!mount_point.empty())
+                    mounted = true;
+                const std::string kind = to_string(get(kDADiskDescriptionVolumeKindKey));
+                const std::string content = to_string(get(kDADiskDescriptionMediaContentKey));
+                fs_name = detail::normalize_host_filesystem(kind, content);
+                label = to_string(get(kDADiskDescriptionVolumeNameKey));
+            }
+        }
+        if (const auto m = mounts.find(bsd); m != mounts.end()) {
+            if (mount_point.empty() && !m->second.mount_point.empty())
+                mount_point = m->second.mount_point;
+            if (!mount_point.empty())
+                mounted = true;
+            if (fs_name.empty())
+                fs_name = m->second.filesystem;
+        }
+        if (mounted || !fs_name.empty() || !label.empty())
+            volumes.push_back(HostVolumeSummary{"/dev/" + bsd, std::move(mount_point), std::move(fs_name),
+                                                std::move(label), mounted});
+    };
+
+    inspect_media(whole_media);
+    IOObject iter;
+    if (IORegistryEntryCreateIterator(whole_media, kIOServicePlane, kIORegistryIterateRecursively, &iter.obj) ==
+        KERN_SUCCESS) {
+        for (std::size_t visited = 0; visited < 256U; ++visited) {
+            IOObject child{IOIteratorNext(iter.obj)};
+            if (child.obj == IO_OBJECT_NULL)
+                break;
+            inspect_media(child.obj);
+        }
+    }
+
+    detail::sort_and_dedupe_host_volumes(volumes);
+    return volumes;
+}
+
+std::optional<DeviceInfo> describe(DASessionRef session, const std::string &bsd,
+                                   const std::map<std::string, MacMountEntry> *mounts = nullptr) {
     if (!bsd.starts_with("disk") || bsd.size() < 5 ||
         !std::all_of(bsd.begin() + 4, bsd.end(), [](char c) { return c >= '0' && c <= '9'; }))
         return std::nullopt; // whole disks only: "disk4", never "disk4s1"
@@ -143,6 +246,8 @@ std::optional<DeviceInfo> describe(DASessionRef session, const std::string &bsd)
     if (d.size_bytes == 0 || !detail::valid_sector_size(ss) || d.size_bytes % ss != 0)
         return std::nullopt;
     d.sector_size = static_cast<std::uint32_t>(ss);
+    if (mounts)
+        d.host_volumes = collect_host_volumes(session, media.obj, *mounts);
     return d;
 }
 
@@ -202,6 +307,7 @@ Result<std::vector<DeviceInfo>> list_platform() {
     if (IOServiceGetMatchingServices(MACH_PORT_NULL, match, &iter.obj) != KERN_SUCCESS)
         return fail(Errc::internal_error);
 
+    const auto mounts = query_mounted_filesystems();
     std::vector<DeviceInfo> out;
     while (true) {
         IOObject media{IOIteratorNext(iter.obj)};
@@ -211,7 +317,7 @@ Result<std::vector<DeviceInfo>> list_platform() {
         const std::string name = to_string(bsd.get());
         if (name.empty())
             continue;
-        if (auto d = describe(session.get(), name))
+        if (auto d = describe(session.get(), name, &mounts))
             out.push_back(std::move(*d));
     }
     std::ranges::sort(out, {}, &DeviceInfo::path);

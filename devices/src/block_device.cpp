@@ -165,10 +165,17 @@ Result<std::unique_ptr<BlockDevice>> open_device(const DeviceInfo &expected, Acc
             return detail::fail(Errc::device_changed);
         }
 
+        if (!authorization) {
+            auto created = create_authorization_session();
+            if (!created)
+                return detail::fail(created.error());
+            authorization = std::move(*created);
+        }
+
         const auto check_format = [&](BlockDevice *retained_claim) -> Result<void> {
             if (access != Access::ReadWriteUnmounted)
                 return {};
-            auto inventory = inspect_usb_device(*it, retained_claim);
+            auto inventory = inspect_usb_device(*it, retained_claim, authorization.get());
             if (!inventory)
                 return detail::fail(inventory.error());
             if (!inventory->complete || !inventory->non_dismounting_claim_supported ||
@@ -179,12 +186,6 @@ Result<std::unique_ptr<BlockDevice>> open_device(const DeviceInfo &expected, Acc
         if (auto inspected = check_format(nullptr); !inspected)
             return detail::fail(inspected.error());
 
-        if (!authorization) {
-            auto created = create_authorization_session();
-            if (!created)
-                return detail::fail(created.error());
-            authorization = std::move(*created);
-        }
         auto dev = detail::open_platform(*it, access, *authorization);
         if (!dev)
             return dev;

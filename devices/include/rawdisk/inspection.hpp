@@ -34,6 +34,7 @@ struct DeviceInventory {
 
 // Fresh native metadata only: never browses a filesystem, mounts or dismounts.
 Result<DevicePresentation> describe_usb_device(const DeviceInfo &expected) noexcept;
-Result<DeviceInventory> inspect_usb_device(const DeviceInfo &expected, BlockDevice *retained_claim = nullptr) noexcept;
+Result<DeviceInventory> inspect_usb_device(const DeviceInfo &expected, BlockDevice *retained_claim = nullptr,
+                                           AuthorizationSession *authorization = nullptr) noexcept;
 
 } // namespace rawdisk

@@ -430,7 +430,7 @@ describe('ContainedObjectWorkspace', () => {
             const selected = appStyles.split(`.${name}.selected {`)[1]?.split('}')[0];
             expect(active).toContain('var(--state-active-border)');
             expect(active).not.toContain('background:');
-            expect(selected).toContain('var(--state-selected-surface)');
+            expect(selected).toContain('var(--state-selected-row-surface)');
         }
     });
 

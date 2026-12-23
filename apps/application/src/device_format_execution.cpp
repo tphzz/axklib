@@ -41,6 +41,7 @@ Result<std::shared_ptr<void>> DeviceFormatService::admit(const Json &input, cons
         return std::unexpected(safe.error());
     auto &implementation = *state_->devices.implementation_;
     const std::scoped_lock admission{implementation.operation_admission};
+    prune_terminal_operations(implementation.directory / "operations");
     const auto fence = carrier_fence(**connection);
     if (auto clear = require_clear_carrier(implementation.directory / "operations", fence); !clear)
         return std::unexpected(clear.error());
@@ -61,6 +62,7 @@ Result<std::shared_ptr<void>> DeviceFormatService::admit(const Json &input, cons
                 {"claimPolicy", "require_unmounted"},
                 {"state", "no_write"},
                 {"fenced", false},
+                {"updatedAt", operation_timestamp_ms()},
                 {"carrierFence", fence},
                 {"recoveryMembership", plan->inspection->safety.recovery_membership},
                 {"model", (*connection)->device.candidate.model},
@@ -73,6 +75,15 @@ Result<std::shared_ptr<void>> DeviceFormatService::admit(const Json &input, cons
                 {"identity", target_identity(**connection, *target)}};
     if (auto saved = save_json(directory / "operation.json", record, true); !saved)
         return std::unexpected(saved.error());
+    auto active_ops = implementation.active_operations;
+    auto active_guard = std::make_shared<ActiveOperationGuard>();
+    {
+        const std::scoped_lock active_lock{active_ops->mutex};
+        if (active_ops->keys.contains(key))
+            return std::unexpected(Error{"device_busy", "a device operation with this id is already running"});
+        active_ops->keys.insert(key);
+        *active_guard = ActiveOperationGuard{active_ops, key};
+    }
     auto lease = std::make_shared<Lease>();
     lease->connection = *connection;
     lease->plan = plan;
@@ -82,22 +93,26 @@ Result<std::shared_ptr<void>> DeviceFormatService::admit(const Json &input, cons
     const auto operation = context.mutation_id;
     // The runtime releases this outside its own mutex, including queue rejection
     // and queued cancellation. Durable fencing prevents a delayed request writing.
-    lease->release = [retained, operation, directory]() noexcept {
-        const std::scoped_lock lock{retained->io};
-        try {
-            auto retained_record = load_json(directory / "operation.json");
-            if (retained_record && retained_record->value("state", "") == "no_write") {
-                (*retained_record)["fenced"] = true;
-                if (!save_json(directory / "operation.json", *retained_record, false))
+    lease->release = [retained, operation, directory, active_guard]() noexcept {
+        {
+            const std::scoped_lock lock{retained->io};
+            try {
+                auto retained_record = load_json(directory / "operation.json");
+                if (retained_record && retained_record->value("state", "") == "no_write") {
+                    (*retained_record)["fenced"] = true;
+                    (*retained_record)["updatedAt"] = operation_timestamp_ms();
+                    if (!save_json(directory / "operation.json", *retained_record, false))
+                        retained->invalidated = true;
+                }
+                if (!retained_record || retained_record->value("state", "") != "committed")
                     retained->invalidated = true;
-            }
-            if (!retained_record || retained_record->value("state", "") != "committed")
+            } catch (...) {
                 retained->invalidated = true;
-        } catch (...) {
-            retained->invalidated = true;
+            }
+            if (retained->initialization_operation == operation)
+                retained->initialization_operation.clear();
         }
-        if (retained->initialization_operation == operation)
-            retained->initialization_operation.clear();
+        active_guard->release();
     };
     state_->pending[key] = lease;
     plan->consumed = true;

@@ -210,10 +210,11 @@ Result<void> Source::seal(const CancellationToken &cancellation, ProgressSink *p
 }
 
 Mutation::Mutation(std::shared_ptr<Connection> value, DeviceTargetDescription description, std::string operation,
-                   std::filesystem::path path, bool recovery, std::uint64_t logical_size)
+                   std::filesystem::path path, bool recovery, std::uint64_t logical_size,
+                   std::function<void()> on_finish)
     : connection(std::move(value)), target(std::move(description)), operation_id(std::move(operation)),
       directory(std::move(path)), lease_(connection->io), writing_(recovery), initial_reads_(connection->reads),
-      logical_size_(logical_size == 0U ? target.size_bytes : logical_size) {
+      logical_size_(logical_size == 0U ? target.size_bytes : logical_size), on_finish_(std::move(on_finish)) {
     connection->mutation_active = true;
     const auto found = connection->metadata_guards.find(target.id);
     if (found != connection->metadata_guards.end())
@@ -225,11 +226,18 @@ Mutation::~Mutation() {
         auto record = load_json(directory / "operation.json");
         if (record && record->value("state", "") == "no_write") {
             (*record)["fenced"] = true;
+            (*record)["updatedAt"] = operation_timestamp_ms();
             if (!save_json(directory / "operation.json", *record, false))
                 connection->invalidated = true;
         }
     } catch (...) {
         connection->invalidated = true;
+    }
+    if (on_finish_) {
+        try {
+            on_finish_();
+        } catch (...) {
+        }
     }
 }
 std::uint64_t Mutation::size() const noexcept { return logical_size_; }
@@ -290,6 +298,7 @@ Result<void> Mutation::set_state(std::string_view state) const {
     if (!record)
         return std::unexpected(record.error());
     (*record)["state"] = state;
+    (*record)["updatedAt"] = operation_timestamp_ms();
     return save_json(directory / "operation.json", *record, false, &connection->reads);
 }
 Result<void> Mutation::publish_guards(bool create) const {

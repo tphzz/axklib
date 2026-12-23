@@ -26,6 +26,7 @@ struct Config {
     std::filesystem::path state_directory;
     std::filesystem::path connection_file;
     std::uint64_t parent_process_id{};
+    std::uint64_t parent_window{};
     bool enable_devices{};
     std::filesystem::path device_helper;
     std::size_t maximum_json_bytes{1024U * 1024U};

@@ -1768,6 +1768,15 @@
           "audioImport": {
             "$ref": "#/components/schemas/AudioImportCapabilities"
           },
+          "deviceFormattingSupported": {
+            "type": "boolean"
+          },
+          "deviceFormattingUnavailableReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "limits": {
             "$ref": "#/components/schemas/ApiLimits"
           },
@@ -3062,6 +3071,12 @@
       "DeviceCandidate": {
         "additionalProperties": false,
         "properties": {
+          "hostVolumes": {
+            "items": {
+              "$ref": "#/components/schemas/DeviceHostVolume"
+            },
+            "type": "array"
+          },
           "id": {
             "minLength": 1,
             "type": "string"
@@ -3071,6 +3086,9 @@
           },
           "model": {
             "type": "string"
+          },
+          "removable": {
+            "type": "boolean"
           },
           "sectorSize": {
             "minimum": 512,
@@ -3090,7 +3108,9 @@
           "serial",
           "sizeBytes",
           "sectorSize",
-          "identity"
+          "identity",
+          "removable",
+          "hostVolumes"
         ],
         "type": "object"
       },
@@ -3157,6 +3177,90 @@
         ],
         "type": "object"
       },
+      "DeviceContentInspection": {
+        "additionalProperties": false,
+        "properties": {
+          "detectedFormat": {
+            "type": "string"
+          },
+          "openable": {
+            "type": "boolean"
+          },
+          "partitions": {
+            "items": {
+              "$ref": "#/components/schemas/DeviceContentPartition"
+            },
+            "type": "array"
+          },
+          "sessionId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "targetId": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "sessionId",
+          "targetId",
+          "openable",
+          "detectedFormat",
+          "summary",
+          "partitions"
+        ],
+        "type": "object"
+      },
+      "DeviceContentInspectionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "sessionId": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "targetId": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "sessionId",
+          "targetId"
+        ],
+        "type": "object"
+      },
+      "DeviceContentPartition": {
+        "additionalProperties": false,
+        "properties": {
+          "index": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "volumeCount": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "volumeNames": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "index",
+          "name",
+          "volumeCount",
+          "volumeNames"
+        ],
+        "type": "object"
+      },
       "DeviceDetectedContent": {
         "additionalProperties": false,
         "properties": {
@@ -3211,13 +3315,17 @@
           },
           "mountPoint": {
             "type": "string"
+          },
+          "mounted": {
+            "type": "boolean"
           }
         },
         "required": [
           "device",
           "mountPoint",
           "filesystem",
-          "label"
+          "label",
+          "mounted"
         ],
         "type": "object"
       },
@@ -3383,10 +3491,12 @@
               "PREPARED",
               "COMMITTED",
               "ROLLED_BACK",
-              "RECOVERY_REQUIRED"
+              "RECOVERY_REQUIRED",
+              "ABANDONED"
             ],
             "type": "string",
             "x-axklib-application-enum": {
+              "ABANDONED": "abandoned",
               "COMMITTED": "committed",
               "NO_WRITE": "no_write",
               "PREPARED": "prepared",
@@ -3410,6 +3520,25 @@
           "targetLabel",
           "targetSize",
           "kind"
+        ],
+        "type": "object"
+      },
+      "DeviceOperationAbandonRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "dataLossAcknowledged": {
+            "const": true,
+            "type": "boolean"
+          },
+          "operationId": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "operationId",
+          "dataLossAcknowledged"
         ],
         "type": "object"
       },
@@ -3445,6 +3574,9 @@
       "DeviceRecoveryRequest": {
         "additionalProperties": false,
         "properties": {
+          "allowTornPatchedSectors": {
+            "type": "boolean"
+          },
           "confirmationText": {
             "maxLength": 512,
             "minLength": 1,
@@ -3639,6 +3771,9 @@
       "DeviceSfsFormatRequest": {
         "additionalProperties": false,
         "properties": {
+          "allowTornPatchedSectors": {
+            "type": "boolean"
+          },
           "confirmationText": {
             "maxLength": 512,
             "minLength": 1,
@@ -3745,7 +3880,6 @@
             "type": "integer"
           },
           "sizeBytes": {
-            "maximum": 9000000000,
             "minimum": 1,
             "type": "integer"
           }
@@ -22755,6 +22889,365 @@
         ]
       }
     },
+    "/device-content-inspections": {
+      "post": {
+        "operationId": "devices.contents.inspect",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "default": {
+                  "value": {
+                    "sessionId": "x",
+                    "targetId": "x"
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/DeviceContentInspectionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "success": {
+                    "value": {
+                      "data": {
+                        "error": {},
+                        "jobId": "x",
+                        "latestSequence": 1,
+                        "operationId": "x",
+                        "progress": {
+                          "completed": 0,
+                          "message": "x",
+                          "phase": "x",
+                          "total": 0
+                        },
+                        "result": {},
+                        "state": "QUEUED"
+                      },
+                      "meta": {
+                        "requestId": "request-1"
+                      }
+                    }
+                  },
+                  "warning": {
+                    "value": {
+                      "data": {
+                        "error": {},
+                        "jobId": "x",
+                        "latestSequence": 1,
+                        "operationId": "x",
+                        "progress": {
+                          "completed": 0,
+                          "message": "x",
+                          "phase": "x",
+                          "total": 0
+                        },
+                        "result": {},
+                        "state": "QUEUED"
+                      },
+                      "meta": {
+                        "requestId": "request-1",
+                        "warnings": [
+                          {
+                            "code": "example_warning",
+                            "context": {},
+                            "message": "operation completed with a warning"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/JobResponse"
+                }
+              }
+            },
+            "description": "Job accepted",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "default": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "context": {},
+                        "message": "request could not be processed",
+                        "requestId": "request-1",
+                        "retryable": false
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Malformed or schema-invalid request",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "default": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "context": {},
+                        "message": "request could not be processed",
+                        "requestId": "request-1",
+                        "retryable": false
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication is required",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "default": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "context": {},
+                        "message": "request could not be processed",
+                        "requestId": "request-1",
+                        "retryable": false
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authenticated caller is not authorized",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "default": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "context": {},
+                        "message": "request could not be processed",
+                        "requestId": "request-1",
+                        "retryable": false
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Referenced resource does not exist",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "default": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "context": {},
+                        "message": "request could not be processed",
+                        "requestId": "request-1",
+                        "retryable": false
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "default": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "context": {},
+                        "message": "request could not be processed",
+                        "requestId": "request-1",
+                        "retryable": false
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Configured request limit exceeded",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "default": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "context": {},
+                        "message": "request could not be processed",
+                        "requestId": "request-1",
+                        "retryable": false
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unsupported or invalid domain request",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "default": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "context": {},
+                        "message": "request could not be processed",
+                        "requestId": "request-1",
+                        "retryable": false
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Transient server capacity exhausted",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "default": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "context": {},
+                        "message": "request could not be processed",
+                        "requestId": "request-1",
+                        "retryable": false
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Contained internal failure",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          }
+        },
+        "x-axklib-operation-descriptors": [
+          {
+            "cliCommand": null,
+            "cliParity": false,
+            "id": "devices.contents.inspect",
+            "mode": "job",
+            "operationClass": "read",
+            "requestSchema": "DeviceContentInspectionRequest",
+            "requiresIdempotency": false,
+            "resultSchema": "DeviceContentInspection",
+            "variant": null
+          }
+        ],
+        "x-axklib-operation-ids": [
+          "devices.contents.inspect"
+        ]
+      }
+    },
     "/device-inspections": {
       "post": {
         "operationId": "devices.inspect",
@@ -23111,6 +23604,368 @@
         ],
         "x-axklib-operation-ids": [
           "devices.inspect"
+        ]
+      }
+    },
+    "/device-operation-abandonments": {
+      "post": {
+        "operationId": "devices.abandon",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "default": {
+                  "value": {
+                    "dataLossAcknowledged": true,
+                    "operationId": "x"
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/DeviceOperationAbandonRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "success": {
+                    "value": {
+                      "data": {
+                        "kind": "EDIT",
+                        "model": "x",
+                        "operationId": "x",
+                        "serial": "x",
+                        "state": "NO_WRITE",
+                        "targetLabel": "x",
+                        "targetSize": 0
+                      },
+                      "meta": {
+                        "requestId": "request-1"
+                      }
+                    }
+                  },
+                  "warning": {
+                    "value": {
+                      "data": {
+                        "kind": "EDIT",
+                        "model": "x",
+                        "operationId": "x",
+                        "serial": "x",
+                        "state": "NO_WRITE",
+                        "targetLabel": "x",
+                        "targetSize": 0
+                      },
+                      "meta": {
+                        "requestId": "request-1",
+                        "warnings": [
+                          {
+                            "code": "example_warning",
+                            "context": {},
+                            "message": "operation completed with a warning"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "data": {
+                      "$ref": "#/components/schemas/DeviceOperation"
+                    },
+                    "meta": {
+                      "$ref": "#/components/schemas/ResponseMeta"
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "meta"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Operation completed",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "default": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "context": {},
+                        "message": "request could not be processed",
+                        "requestId": "request-1",
+                        "retryable": false
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Malformed or schema-invalid request",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "default": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "context": {},
+                        "message": "request could not be processed",
+                        "requestId": "request-1",
+                        "retryable": false
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication is required",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "default": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "context": {},
+                        "message": "request could not be processed",
+                        "requestId": "request-1",
+                        "retryable": false
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Authenticated caller is not authorized",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "default": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "context": {},
+                        "message": "request could not be processed",
+                        "requestId": "request-1",
+                        "retryable": false
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Referenced resource does not exist",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "default": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "context": {},
+                        "message": "request could not be processed",
+                        "requestId": "request-1",
+                        "retryable": false
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Request conflicts with current state",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "default": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "context": {},
+                        "message": "request could not be processed",
+                        "requestId": "request-1",
+                        "retryable": false
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Configured request limit exceeded",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "default": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "context": {},
+                        "message": "request could not be processed",
+                        "requestId": "request-1",
+                        "retryable": false
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unsupported or invalid domain request",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "default": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "context": {},
+                        "message": "request could not be processed",
+                        "requestId": "request-1",
+                        "retryable": false
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Transient server capacity exhausted",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "default": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_request",
+                        "context": {},
+                        "message": "request could not be processed",
+                        "requestId": "request-1",
+                        "retryable": false
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Contained internal failure",
+            "headers": {
+              "X-Request-Id": {
+                "$ref": "#/components/headers/XRequestId"
+              }
+            }
+          }
+        },
+        "x-axklib-operation-descriptors": [
+          {
+            "cliCommand": null,
+            "cliParity": false,
+            "id": "devices.abandon",
+            "mode": "request",
+            "operationClass": "write",
+            "requestSchema": "DeviceOperationAbandonRequest",
+            "requiresIdempotency": false,
+            "resultSchema": "DeviceOperation",
+            "variant": null
+          }
+        ],
+        "x-axklib-operation-ids": [
+          "devices.abandon"
         ]
       }
     },
@@ -24919,6 +25774,7 @@
                     "value": {
                       "data": {
                         "candidate": {
+                          "hostVolumes": [],
                           "id": "x",
                           "identity": {
                             "devicePath": "x",
@@ -24929,6 +25785,7 @@
                             "usbVendorId": "x"
                           },
                           "model": "x",
+                          "removable": false,
                           "sectorSize": 512,
                           "serial": "x",
                           "sizeBytes": 1
@@ -24948,6 +25805,7 @@
                     "value": {
                       "data": {
                         "candidate": {
+                          "hostVolumes": [],
                           "id": "x",
                           "identity": {
                             "devicePath": "x",
@@ -24958,6 +25816,7 @@
                             "usbVendorId": "x"
                           },
                           "model": "x",
+                          "removable": false,
                           "sectorSize": 512,
                           "serial": "x",
                           "sizeBytes": 1

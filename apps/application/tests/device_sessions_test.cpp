@@ -49,6 +49,7 @@ struct Storage {
     std::size_t read_binding_checks{};
     std::chrono::milliseconds io_delay{};
     std::function<void(std::uint64_t, std::size_t)> before_read;
+    std::function<void()> on_authorize_writes;
     bool fail_writes{};
     bool fail_flush_once{};
     bool disconnected{};
@@ -63,6 +64,8 @@ class FakeTransport final : public DeviceTransport {
     std::string media_identity() const override { return "fake-card-1"; }
     Result<void> authorize_writes() override {
         ++storage_->upgrades;
+        if (storage_->on_authorize_writes)
+            storage_->on_authorize_writes();
         return {};
     }
     Result<void> verify_bound() const override {
@@ -125,15 +128,18 @@ class FakeProvider final : public DeviceProvider {
     std::size_t connects{};
     std::uint64_t offset{};
     std::optional<DeviceScsiTarget> scsi;
+    bool removable{};
+    std::vector<DeviceHostVolume> host_volumes;
     Result<std::vector<DeviceCandidate>> list() override {
         ++lists;
-        return std::vector<DeviceCandidate>{{"candidate", "Fake card", "serial-1", storage->bytes.size(), 512U}};
+        return std::vector<DeviceCandidate>{
+            {"candidate", "Fake card", "serial-1", storage->bytes.size(), 512U, {}, removable, host_volumes}};
     }
     Result<ConnectedDevice> connect(std::string_view, std::string_view, std::string_view) override {
         ++connects;
         return ConnectedDevice{
             std::make_shared<FakeTransport>(storage),
-            {"candidate", "Fake card", "serial-1", storage->bytes.size(), 512U},
+            {"candidate", "Fake card", "serial-1", storage->bytes.size(), 512U, {}, removable, host_volumes},
             {{"disk", "Test target", offset, storage->bytes.size() - offset, 512U, false, {}, scsi}}};
     }
 };
@@ -1132,11 +1138,11 @@ TEST_F(DeviceSessions, PackageImportCommitsWithoutReadingUnrelatedPcmAndRejectsM
         stale
             << R"({"operationId":"legacy-op","owner":"owner","targetId":"disk","mediaIdentity":"fake-card-1","state":"committed"})";
     }
+    // Listing isolates the malformed historical record so healthy operations stay visible,
+    // while write admission (require_clear_carrier) stays strictly fail-closed.
     const auto listed = devices.operations("owner");
-    ASSERT_FALSE(listed);
-    EXPECT_EQ(listed.error().code, "device_state_unavailable");
-    EXPECT_NE(listed.error().message.find("legacy-missing-kind/operation.json"), std::string::npos);
-    EXPECT_NE(listed.error().message.find("kind"), std::string::npos);
+    ASSERT_TRUE(listed) << listed.error().message;
+    EXPECT_TRUE(std::ranges::any_of(*listed, [](const auto &op) { return op.operation_id == "device-pkg-apply"; }));
 
     const auto second_plan = registry.invoke(
         "images.package_import.plan",
@@ -1156,5 +1162,277 @@ TEST_F(DeviceSessions, PackageImportCommitsWithoutReadingUnrelatedPcmAndRejectsM
     EXPECT_NE(blocked.error().message.find("legacy-missing-kind/operation.json"), std::string::npos);
     EXPECT_NE(blocked.error().message.find("kind"), std::string::npos);
     EXPECT_EQ(provider->storage->writes, writes_before);
+}
+
+TEST_F(DeviceSessions, ListRoundTripsRemovableAndHostVolumesAndContentInspectionSummarizesSfsReadOnly) {
+    ASSERT_NO_FATAL_FAILURE(load_sfs(3U));
+    provider->removable = true;
+    provider->host_volumes = {{"/dev/sdb1", "/media/USB", "exFAT", "USB_BACKUP", true},
+                              {"/dev/sdb2", {}, "FAT32", "DATA", false}};
+    DeviceSessionManager manager{directory / "devices", true, true, provider};
+    auto registry = make_operation_registry();
+    ASSERT_TRUE(bind_device_operations(registry, manager));
+    OperationContext context{};
+    context.owner_id = "owner";
+
+    const auto listed = registry.invoke("devices.list", nlohmann::json::object(), context);
+    ASSERT_TRUE(listed) << listed.error().message;
+    ASSERT_EQ(listed->at("devices").size(), 1U);
+    const auto &candidate = listed->at("devices").at(0);
+    EXPECT_TRUE(candidate.at("removable").get<bool>());
+    ASSERT_EQ(candidate.at("hostVolumes").size(), 2U);
+    EXPECT_EQ(candidate.at("hostVolumes").at(0).at("mountPoint"), "/media/USB");
+    EXPECT_EQ(candidate.at("hostVolumes").at(0).at("filesystem"), "exFAT");
+    EXPECT_EQ(candidate.at("hostVolumes").at(0).at("label"), "USB_BACKUP");
+    EXPECT_TRUE(candidate.at("hostVolumes").at(0).at("mounted").get<bool>());
+    EXPECT_FALSE(candidate.at("hostVolumes").at(1).at("mounted").get<bool>());
+
+    const auto connected =
+        registry.invoke("devices.connect", {{"candidateId", "candidate"}, {"layout", "RAW"}}, context);
+    ASSERT_TRUE(connected) << connected.error().message;
+    const auto session_id = connected->at("sessionId").get<std::string>();
+
+    const auto inspected =
+        registry.invoke("devices.contents.inspect", {{"sessionId", session_id}, {"targetId", "disk"}}, context);
+    ASSERT_TRUE(inspected) << inspected.error().message;
+    EXPECT_TRUE(inspected->at("openable").get<bool>());
+    EXPECT_EQ(inspected->at("detectedFormat"), "Yamaha SFS");
+    EXPECT_NE(inspected->at("summary").get<std::string>().find("Yamaha SFS"), std::string::npos);
+    ASSERT_EQ(inspected->at("partitions").size(), 1U);
+    EXPECT_EQ(inspected->at("partitions").at(0).at("index").get<std::uint32_t>(), 0U);
+    EXPECT_EQ(inspected->at("partitions").at(0).at("name"), "disk");
+    EXPECT_EQ(inspected->at("partitions").at(0).at("volumeCount").get<std::uint32_t>(), 1U);
+    EXPECT_EQ(inspected->at("partitions").at(0).at("volumeNames"), nlohmann::json::array({"Original"}));
+    EXPECT_EQ(provider->storage->writes, 0U);
+    EXPECT_EQ(provider->storage->upgrades, 0U);
+}
+
+TEST_F(DeviceSessions, ContentInspectionAndOpenRejectExFatDeviceWithClearMessageWithoutFileFallback) {
+    std::ranges::fill(provider->storage->bytes, std::byte{0});
+    constexpr std::string_view exfat_sig{"EXFAT   "};
+    for (std::size_t i = 0U; i < exfat_sig.size(); ++i)
+        provider->storage->bytes[3U + i] = static_cast<std::byte>(exfat_sig[i]);
+
+    DeviceSessionManager devices{directory / "devices", true, true, provider};
+    const auto id = open(devices);
+
+    const auto inspected = devices.inspect_target_contents(id, "disk", "owner");
+    ASSERT_TRUE(inspected) << inspected.error().message;
+    EXPECT_FALSE(inspected->openable);
+    EXPECT_EQ(inspected->detected_format, "exFAT");
+    EXPECT_NE(inspected->summary.find("exFAT"), std::string::npos);
+    EXPECT_TRUE(inspected->partitions.empty());
+
+    const auto sandbox = Sandbox::create({});
+    ASSERT_TRUE(sandbox);
+    ImageSessionManager images{
+        *sandbox,      8U,  100U,    std::chrono::minutes{15}, std::chrono::steady_clock::now, nullptr,
+        1024U * 1024U, 16U, &devices};
+    ImageSourceRef source;
+    source.kind = ImageSourceKind::device;
+    source.device_session_id = id;
+    source.device_target_id = "disk";
+    const auto opened = images.open({{source}, {}}, "owner");
+    ASSERT_FALSE(opened);
+    EXPECT_EQ(opened.error().code, "device_unsupported_filesystem");
+    EXPECT_NE(opened.error().message.find("exFAT"), std::string::npos);
+    EXPECT_EQ(provider->storage->writes, 0U);
+
+    axk::CancellationSource cancelled;
+    cancelled.cancel();
+    const auto cancelled_open = images.open({{source}, {}}, "owner", cancelled.token());
+    ASSERT_FALSE(cancelled_open);
+    EXPECT_EQ(cancelled_open.error().code, "operation_cancelled");
+}
+
+TEST_F(DeviceSessions, TornPatchedSectorsRequireExplicitConfirmationAndSucceedWhenConfirmed) {
+    {
+        DeviceSessionManager manager{directory, true, true, provider};
+        const auto id = open(manager);
+        read_and_authorize(manager, id);
+        auto mutation = manager.begin_mutation(id, "disk", "owner", "op-torn-1");
+        ASSERT_TRUE(mutation);
+        provider->storage->fail_writes = true;
+        std::vector<AlterationJournalPatch> patches{{4096U, {std::byte{0x42}}, {std::byte{0x11}}}};
+        EXPECT_FALSE(manager.apply(*mutation, patches, {}, {}, {}, {}));
+    }
+    provider->storage->fail_writes = false;
+    // Simulate a torn NAND flash page (0xFF) inside the patched 512B sector [4096, 4608).
+    provider->storage->bytes[4100U] = std::byte{0xFF};
+    {
+        DeviceSessionManager manager{directory, true, true, provider};
+        const auto id = open(manager);
+        const auto strict = manager.recover("op-torn-1", id, "disk", "owner", true);
+        ASSERT_FALSE(strict);
+        EXPECT_EQ(strict.error().code, "device_recovery_torn_sectors");
+    }
+    {
+        DeviceSessionManager manager{directory, true, true, provider};
+        const auto id = open(manager);
+        const auto forced = manager.recover("op-torn-1", id, "disk", "owner", true, {}, false, {}, true);
+        ASSERT_TRUE(forced) << forced.error().message;
+        EXPECT_EQ(provider->storage->bytes[4100U], std::byte{0x42});
+        const auto listed = manager.operations("owner");
+        ASSERT_TRUE(listed);
+        ASSERT_EQ(listed->size(), 1U);
+        EXPECT_EQ(listed->front().state, "rolled_back");
+    }
+}
+
+TEST_F(DeviceSessions, AbandonUnblocksDeadlockedOperationAndRejectsActiveOrTerminalOperations) {
+    DeviceSessionManager manager{directory, true, true, provider};
+    const auto id = open(manager);
+    read_and_authorize(manager, id);
+    {
+        auto mutation = manager.begin_mutation(id, "disk", "owner", "op-abandon-1");
+        ASSERT_TRUE(mutation);
+        // Active in-flight mutation cannot be abandoned.
+        const auto active_abandon = manager.abandon("op-abandon-1", "owner", true);
+        ASSERT_FALSE(active_abandon);
+        EXPECT_EQ(active_abandon.error().code, "device_busy");
+        provider->storage->fail_writes = true;
+        std::vector<AlterationJournalPatch> patches{{4096U, {std::byte{0x42}}, {std::byte{0x11}}}};
+        EXPECT_FALSE(manager.apply(*mutation, patches, {}, {}, {}, {}));
+    }
+    provider->storage->fail_writes = false;
+    // Missing data-loss acknowledgement is rejected.
+    EXPECT_FALSE(manager.abandon("op-abandon-1", "owner", false));
+
+    // Reopen and verify writes are blocked until abandoned.
+    const auto id2 = open(manager);
+    read_and_authorize(manager, id2);
+    EXPECT_FALSE(manager.begin_mutation(id2, "disk", "owner", "op-after-abandon"));
+
+    // Abandon via operation registry route.
+    auto registry = make_operation_registry();
+    ASSERT_TRUE(bind_device_operations(registry, manager));
+    OperationContext context{"owner", "req-abandon", {}, nullptr, {}, {}, {}};
+    const auto abandoned =
+        registry.invoke("devices.abandon", {{"operationId", "op-abandon-1"}, {"dataLossAcknowledged", true}}, context);
+    ASSERT_TRUE(abandoned) << abandoned.error().message;
+    EXPECT_EQ(abandoned->at("state"), "abandoned");
+
+    // Abandoning a terminal operation is rejected.
+    const auto second_abandon = manager.abandon("op-abandon-1", "owner", true);
+    ASSERT_FALSE(second_abandon);
+    EXPECT_EQ(second_abandon.error().code, "device_operation_terminal");
+
+    // Carrier is now clear for subsequent mutations.
+    auto next_mutation = manager.begin_mutation(id2, "disk", "owner", "op-after-abandon");
+    ASSERT_TRUE(next_mutation) << next_mutation.error().message;
+}
+
+TEST_F(DeviceSessions, HostDotfilesAreIgnoredAndOldTerminalOperationsArePrunedOnWriteAdmission) {
+    DeviceSessionManager manager{directory, true, true, provider};
+    const auto ops_root = directory / "operations";
+    // Drop host OS debris file (.DS_Store) into operations/.
+    {
+        std::ofstream ds_store{ops_root / ".DS_Store", std::ios::trunc};
+        ds_store << "finder-metadata";
+    }
+    // Seed 520 old terminal committed records to exceed the 512 terminal cap.
+    for (int i = 0; i < 520; ++i) {
+        const auto dir = ops_root / std::format("old-committed-{:04}", i);
+        std::filesystem::create_directories(dir);
+        std::ofstream out{dir / "operation.json", std::ios::trunc};
+        out << nlohmann::json{{"operationId", std::format("old-{}", i)},
+                              {"owner", "owner"},
+                              {"kind", "edit"},
+                              {"state", "committed"},
+                              {"fenced", true},
+                              {"updatedAt", 1000 + i},
+                              {"model", "Card"},
+                              {"serial", "S1"},
+                              {"targetLabel", "Disk"},
+                              {"targetSize", 4096U},
+                              {"identity", "id"}}
+                   .dump();
+    }
+
+    const auto before = manager.operations("owner");
+    ASSERT_TRUE(before) << before.error().message;
+    EXPECT_EQ(before->size(), 520U);
+
+    const auto id = open(manager);
+    read_and_authorize(manager, id);
+    auto mutation = manager.begin_mutation(id, "disk", "owner", "op-triggers-prune");
+    ASSERT_TRUE(mutation) << mutation.error().message;
+    mutation->reset();
+
+    const auto after = manager.operations("owner");
+    ASSERT_TRUE(after) << after.error().message;
+    // 512 kept terminal records + 1 newly created record = 513.
+    EXPECT_EQ(after->size(), 513U);
+    // Oldest records (old-0000..old-0007) were pruned; newest (old-0519) was kept.
+    EXPECT_FALSE(std::filesystem::exists(ops_root / "old-committed-0000"));
+    EXPECT_TRUE(std::filesystem::exists(ops_root / "old-committed-0519"));
+}
+
+TEST_F(DeviceSessions, OrphanedSameOwnerSessionIsReclaimedOnReconnectWhileActiveSessionStaysProtected) {
+    DeviceSessionManager manager{directory, true, true, provider};
+    const auto first_id = open(manager);
+    // No ImageSession holds first_id (use_count == 1): reconnecting for the same owner reclaims it.
+    const auto second = manager.connect("candidate", "owner");
+    ASSERT_TRUE(second) << second.error().message;
+    EXPECT_NE(second->session_id, first_id);
+    EXPECT_FALSE(manager.status_snapshot(first_id, "owner").has_value());
+
+    // While an open_source holds a strong reference to second->session_id, reconnect must fail with device_busy.
+    std::optional<OpenedDeviceSource> active_source;
+    {
+        auto opened_source = manager.open_source(second->session_id, "disk", "owner");
+        ASSERT_TRUE(opened_source) << opened_source.error().message;
+        active_source.emplace(std::move(*opened_source));
+    }
+    const auto blocked = manager.connect("candidate", "owner");
+    ASSERT_FALSE(blocked);
+    EXPECT_EQ(blocked.error().code, "device_busy");
+
+    // Once the idle-image reaper drops active_source, reconnect succeeds immediately.
+    manager.set_idle_image_reaper([&] { active_source.reset(); });
+    const auto third = manager.connect("candidate", "owner");
+    ASSERT_TRUE(third) << third.error().message;
+    EXPECT_NE(third->session_id, second->session_id);
+}
+
+TEST_F(DeviceSessions, AbandonReturnsBusyWhileRecoveryIsInProgressAndOperationsReportsCorruptRecords) {
+    DeviceSessionManager manager{directory, true, true, provider};
+    {
+        const auto id = open(manager);
+        read_and_authorize(manager, id);
+        auto mutation = manager.begin_mutation(id, "disk", "owner", "op-recover-race");
+        ASSERT_TRUE(mutation);
+        provider->storage->fail_writes = true;
+        std::vector<AlterationJournalPatch> patches{{4096U, {std::byte{0x42}}, {std::byte{0x11}}}};
+        EXPECT_FALSE(manager.apply(*mutation, patches, {}, {}, {}, {}));
+    }
+    provider->storage->fail_writes = false;
+
+    // Trigger abandon() while recover() is actively executing authorize_writes() + restore.
+    const auto recover_id = open(manager);
+    Result<DeviceOperationStatus> concurrent_abandon{std::unexpected(Error{"unset", "unset"})};
+    provider->storage->on_authorize_writes = [&] {
+        concurrent_abandon = manager.abandon("op-recover-race", "owner", true);
+    };
+    const auto recovered = manager.recover("op-recover-race", recover_id, "disk", "owner", true);
+    provider->storage->on_authorize_writes = {};
+    ASSERT_TRUE(recovered) << recovered.error().message;
+    ASSERT_FALSE(concurrent_abandon);
+    EXPECT_EQ(concurrent_abandon.error().code, "device_busy");
+
+    // Verify operations() emits a diagnostic callback when isolating a corrupt record.
+    const auto corrupt_dir = directory / "operations" / "corrupt-dir-check";
+    std::filesystem::create_directories(corrupt_dir);
+    {
+        std::ofstream out{corrupt_dir / "operation.json", std::ios::trunc};
+        out << "{invalid-json";
+    }
+    std::vector<std::pair<std::string, std::string>> corrupt_events;
+    const auto listed = manager.operations(
+        "owner", [&](std::string_view dir, std::string_view msg) { corrupt_events.emplace_back(dir, msg); });
+    ASSERT_TRUE(listed) << listed.error().message;
+    ASSERT_EQ(corrupt_events.size(), 1U);
+    EXPECT_EQ(corrupt_events.front().first, "corrupt-dir-check");
+    EXPECT_FALSE(corrupt_events.front().second.empty());
 }
 } // namespace

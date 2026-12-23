@@ -638,4 +638,54 @@ describe('AxklibHttpApiClient', () => {
         ]);
         client.deviceWrites.terminal('job-usb-1');
     });
+
+    it('reconciles device write tracking on definite HTTP 4xx refusals so subsequent writes stay unblocked', async () => {
+        vi.spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce(
+                jsonResponse({
+                    data: {
+                        apiVersion: 'v1',
+                        operations: [
+                            {
+                                id: 'images.package_import',
+                                method: 'POST',
+                                route: '/api/v1/image-session-package-imports',
+                                operationClass: 'WRITE',
+                                implemented: true,
+                            },
+                        ],
+                    },
+                }),
+            )
+            .mockResolvedValueOnce(
+                jsonResponse({ error: { code: 'revision_conflict', message: 'Stale revision' } }, 409),
+            )
+            .mockResolvedValueOnce(jsonResponse({ data: { jobId: 'job-usb-2' } }, 202));
+        const client = new AxklibHttpApiClient(
+            { baseUrl: 'http://localhost/api/v1', bearerToken: 'token' },
+            localStorage,
+        );
+        client.deviceWrites.bind('usb-image-1', {
+            kind: 'device',
+            reference: { sessionId: 'dev-1', targetId: 'target-1' },
+            displayName: 'USB Disk',
+        });
+
+        await expect(
+            client.invoke(
+                'images.package_import',
+                { planToken: 'plan-stale' },
+                { idempotencyKey: 'idem-409', trackedImageId: 'usb-image-1' },
+            ),
+        ).rejects.toMatchObject({ code: 'revision_conflict', status: 409 });
+        expect(client.deviceWrites.pending()).toEqual([]);
+
+        await client.invoke(
+            'images.package_import',
+            { planToken: 'plan-fresh' },
+            { idempotencyKey: 'idem-ok', trackedImageId: 'usb-image-1' },
+        );
+        expect(client.deviceWrites.pending()).toHaveLength(1);
+        client.deviceWrites.terminal('job-usb-2');
+    });
 });

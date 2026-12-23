@@ -1,17 +1,26 @@
 import type { components } from './generated/axklibApiV1';
 import type { AxklibHttpApiClient } from './httpApiClient';
 import type { HttpJobController } from './httpJobController';
-import { AxklibApiError } from './httpErrors';
+import { AxklibApiError, definiteDeviceRefusal } from './httpErrors';
 import { randomIdempotencyKey } from './httpTransportWire';
 import type { JobState } from './transport';
+
+export { definiteDeviceRefusal } from './httpErrors';
 
 export type DeviceInspection = components['schemas']['DeviceInspection'];
 export type DeviceFormatPlan = components['schemas']['DeviceSfsFormatPlan'];
 export type DeviceFormatRequest = components['schemas']['DeviceSfsFormatRequest'];
 export type DeviceFormatResult = components['schemas']['DeviceSfsFormatResult'];
 
+export interface DeviceFormattingAvailability {
+    available: boolean;
+    platformUnsupported?: boolean;
+    reason?: string;
+}
+
 export interface DeviceFormattingService {
     available(): Promise<boolean>;
+    availability?(): Promise<DeviceFormattingAvailability>;
     inspect(sessionId: string, targetId: string): Promise<DeviceInspection>;
     plan(sessionId: string, inspectionToken: string, partitionCount: number): Promise<DeviceFormatPlan>;
     start(input: DeviceFormatRequest, operationId: string, displayName: string): Promise<JobState>;
@@ -21,20 +30,36 @@ export interface DeviceFormattingService {
     resolve(operationId: string): Promise<components['schemas']['DeviceOperation']>;
 }
 
-export function definiteDeviceRefusal(error: unknown): boolean {
-    return error instanceof AxklibApiError && error.status >= 400 && error.status < 500 && error.status !== 408;
-}
-
 export class HttpDeviceFormatting implements DeviceFormattingService {
     constructor(
         private readonly client: AxklibHttpApiClient,
         private readonly jobs: HttpJobController,
     ) {}
-    async available(): Promise<boolean> {
+    async availability(): Promise<DeviceFormattingAvailability> {
         const capabilities = await this.client.serverCapabilities();
-        return ['devices.inspect', 'devices.sfs.plan', 'devices.sfs.format'].every((id) =>
+        const implemented = ['devices.inspect', 'devices.sfs.plan', 'devices.sfs.format'].every((id) =>
             capabilities.operations.some((entry) => entry.id === id && entry.implemented),
         );
+        if (!implemented) {
+            return {
+                available: false,
+                platformUnsupported: false,
+                reason: 'This backend does not provide safe device formatting.',
+            };
+        }
+        if (capabilities.deviceFormattingSupported === false) {
+            return {
+                available: false,
+                platformUnsupported: true,
+                reason:
+                    capabilities.deviceFormattingUnavailableReason ??
+                    'Device formatting is unavailable on this host platform.',
+            };
+        }
+        return { available: true };
+    }
+    async available(): Promise<boolean> {
+        return (await this.availability()).available;
     }
     inspect(sessionId: string, targetId: string): Promise<DeviceInspection> {
         return this.read('devices.inspect', { sessionId, targetId });
@@ -72,7 +97,7 @@ export class HttpDeviceFormatting implements DeviceFormattingService {
         if (this.jobs.isJob(result)) throw new Error('Unexpected asynchronous operation status');
         if (result.operationId !== operationId || !['FORMAT', 'UNSTARTED'].includes(result.kind))
             throw new Error('Device operation identity does not match this format request');
-        if (['NO_WRITE', 'COMMITTED', 'ROLLED_BACK'].includes(result.state))
+        if (['NO_WRITE', 'COMMITTED', 'ROLLED_BACK', 'ABANDONED'].includes(result.state))
             this.client.deviceWrites.reconcile(operationId);
         return result;
     }

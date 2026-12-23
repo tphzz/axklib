@@ -196,8 +196,7 @@ export async function checkNativeCollectionParity(page, output, width, scale) {
         assert(await programRows.nth(1).locator(text).getAttribute('title'), 'Truncated A-series text has a tooltip');
     }
     const selection = await checkSelection(page, programRows, 'program');
-    assert.equal(selection.backgroundColor, 'rgb(35, 60, 80)');
-    assert.equal(selection.backgroundImage, 'none');
+    assert.ok(selection.backgroundImage.includes('rgba(55, 91, 119, 0.68)'));
     const programSearch = programs.getByRole('searchbox', { name: 'Search Programs' });
     await programSearch.focus();
     const toolbar = await programSearch.boundingBox();

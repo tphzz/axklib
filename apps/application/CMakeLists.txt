@@ -94,6 +94,7 @@ target_sources(axk_application PRIVATE src/image_document_discovery.cpp src/imag
 set_target_properties(axk_application PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 target_sources(axk_application PRIVATE src/device_provider.cpp src/device_xml.cpp src/device_source.cpp src/device_sessions.cpp
                                        src/device_content_inspection.cpp
+                                       src/device_target_inspect.cpp
                                        src/device_sfs_view.cpp
                                        src/device_format_operations.cpp src/device_format_inspection.cpp
                                        src/device_format_execution.cpp src/device_format_support.cpp src/device_format_validation.cpp

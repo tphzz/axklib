@@ -48,7 +48,8 @@
 
 <style>
     .image-select {
-        width: 320px;
+        flex: 0 1 320px;
+        width: min(320px, 100%);
         max-width: 100%;
         min-width: 0;
         height: 25px;

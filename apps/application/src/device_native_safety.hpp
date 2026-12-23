@@ -14,8 +14,9 @@ inline DeviceIdentityDetails identity_details(const rawdisk::DeviceInfo &info,
 }
 
 inline Result<DeviceWriteSafety> native_write_safety(const rawdisk::DeviceInfo &info,
-                                                     rawdisk::BlockDevice *retained_claim = nullptr) {
-    auto inspected = rawdisk::inspect_usb_device(info, retained_claim);
+                                                     rawdisk::BlockDevice *retained_claim = nullptr,
+                                                     rawdisk::AuthorizationSession *authorization = nullptr) {
+    auto inspected = rawdisk::inspect_usb_device(info, retained_claim, authorization);
     if (!inspected)
         return std::unexpected(Error{"device_safety_unavailable", inspected.error().message()});
     DeviceWriteSafety result;

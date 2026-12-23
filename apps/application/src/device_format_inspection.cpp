@@ -52,10 +52,7 @@ Result<Json> DeviceFormatService::inspect(const Json &input, const OperationCont
                  {"unusedTailBytes", option.unused_tail_sectors * 512U}});
     Json mounts = Json::array();
     for (const auto &volume : inspected->mounted)
-        mounts.push_back({{"device", device_text(volume.device)},
-                          {"mountPoint", device_text(volume.mount_point)},
-                          {"filesystem", device_text(volume.filesystem)},
-                          {"label", device_text(volume.label)}});
+        mounts.push_back(device_detail::host_volume_json(volume));
     Json detected = Json::array();
     for (const auto &entry : contents->contents)
         detected.push_back({{"kind", entry.kind},

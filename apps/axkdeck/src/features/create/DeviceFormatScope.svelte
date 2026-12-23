@@ -4,24 +4,26 @@
     let { inspection, partitions }: { inspection: DeviceInspection; partitions: number } = $props();
 </script>
 
-<DeviceIdentity candidate={inspection.candidate} />
-<dl class="scope" aria-label="Formatting scope">
-    <dt>Target</dt>
-    <dd>{inspection.target.label}</dd>
-    <dt>Target range (bytes)</dt>
-    <dd>
-        {inspection.target.offsetBytes.toLocaleString()} to {(
-            inspection.target.offsetBytes + inspection.target.sizeBytes
-        ).toLocaleString()} (end exclusive)
-    </dd>
-    <dt>New filesystem</dt>
-    <dd>
-        Yamaha SFS / {partitions}
-        {partitions === 1 ? 'partition' : 'partitions'} / {inspection.formattedSizeBytes.toLocaleString()} bytes
-    </dd>
-    <dt>Unused target suffix</dt>
-    <dd>{inspection.unusedSuffixBytes.toLocaleString()} bytes</dd>
-</dl>
+<div class="scope-card">
+    <DeviceIdentity candidate={inspection.candidate} />
+    <dl class="scope" aria-label="Formatting scope">
+        <dt>Target</dt>
+        <dd>{inspection.target.label}</dd>
+        <dt>Target range (bytes)</dt>
+        <dd>
+            {inspection.target.offsetBytes.toLocaleString()} to {(
+                inspection.target.offsetBytes + inspection.target.sizeBytes
+            ).toLocaleString()} (end exclusive)
+        </dd>
+        <dt>New filesystem</dt>
+        <dd>
+            Yamaha SFS / {partitions}
+            {partitions === 1 ? 'partition' : 'partitions'} / {inspection.formattedSizeBytes.toLocaleString()} bytes
+        </dd>
+        <dt>Unused target suffix</dt>
+        <dd>{inspection.unusedSuffixBytes.toLocaleString()} bytes</dd>
+    </dl>
+</div>
 <p class="dialog-warning">
     All existing data on this target will be lost. This is a quick format, not a secure erase. Bytes outside the new
     filesystem are not a preserved or usable old filesystem.
@@ -31,11 +33,21 @@
 </p>
 
 <style>
+    .scope-card {
+        display: grid;
+        gap: 8px;
+        padding: 8px 10px;
+        border-radius: 5px;
+        border: 1px solid var(--color-border);
+        background: var(--color-bg-deep);
+    }
     .scope {
         display: grid;
         grid-template-columns: 130px minmax(0, 1fr);
         gap: 4px 8px;
         margin: 0;
+        padding-top: 8px;
+        border-top: 1px solid color-mix(in srgb, var(--color-border) 65%, transparent);
     }
     dt {
         color: var(--color-text-muted);

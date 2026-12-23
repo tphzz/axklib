@@ -1,8 +1,16 @@
-import type { DeviceCandidate, DeviceService, DeviceSession, DeviceXmlInspection } from '../../lib/httpDevices';
+import type {
+    DeviceCandidate,
+    DeviceContentInspection,
+    DeviceProgress,
+    DeviceService,
+    DeviceSession,
+    DeviceXmlInspection,
+} from '../../lib/httpDevices';
 import type { ImageLocation } from '../../lib/storageLocations';
 import type { ImageSessionPreparation } from '../image-session/actions';
 import { userFacingMessage } from '../../lib/userFacingMessage';
 import { AxklibApiError } from '../../lib/httpErrors';
+import { formatDeviceDisplayName } from './deviceDisplayName';
 import type { SourceTab } from './sourceTabs';
 
 type XmlFile = Pick<File, 'name' | 'size' | 'text'>;
@@ -16,7 +24,11 @@ export class OpenSourceWorkflow {
     listing = $state(false);
     validating = $state(false);
     readingConfiguration = $state(false);
+    inspecting = $state(false);
     status = $state('');
+    statusIsError = $state(false);
+    inspectionResult = $state<DeviceContentInspection | null>(null);
+    inspectionError = $state('');
     candidates = $state<DeviceCandidate[]>([]);
     private deviceId = $state('');
     private xmlDeviceId = $state('');
@@ -24,6 +36,7 @@ export class OpenSourceWorkflow {
     private v6DeviceId = $state('');
     private v6SelectedTargetId = $state('');
     private configurationReady = $state(false);
+    private inspectionReady = $state(false);
     private requestedAccess = $state<DeviceAccess>('read-write');
     private writesSupported = $state(false);
     acknowledged = $state(false);
@@ -37,6 +50,8 @@ export class OpenSourceWorkflow {
     private listGeneration = 0;
     private configurationGeneration = 0;
     private configurationTask: Promise<void> = Promise.resolve();
+    private inspectionGeneration = 0;
+    private inspectionTask: Promise<void> = Promise.resolve();
 
     constructor(
         private readonly service: DeviceService | undefined,
@@ -44,25 +59,48 @@ export class OpenSourceWorkflow {
         private readonly cleanupImage: () => Promise<void> = async () => {},
     ) {}
 
+    private setStatus(message: string, isError = false) {
+        this.status = message;
+        this.statusIsError = isError && message.length > 0;
+    }
+
     get candidateId() {
         return this.deviceId;
     }
     set candidateId(value: string) {
-        if (value !== this.deviceId) this.acknowledged = false;
+        if (value !== this.deviceId) {
+            this.acknowledged = false;
+            this.inspectionReady = false;
+            this.inspectionResult = null;
+            this.inspectionError = '';
+            if (this.statusIsError) this.setStatus('');
+        }
         this.deviceId = value;
     }
     get xmlCandidateId() {
         return this.xmlDeviceId;
     }
     set xmlCandidateId(value: string) {
-        if (value !== this.xmlDeviceId) this.acknowledged = false;
+        if (value !== this.xmlDeviceId) {
+            this.acknowledged = false;
+            this.inspectionReady = false;
+            this.inspectionResult = null;
+            this.inspectionError = '';
+            if (this.statusIsError) this.setStatus('');
+        }
         this.xmlDeviceId = value;
     }
     get xmlTargetId() {
         return this.xmlSelectedTargetId;
     }
     set xmlTargetId(value: string) {
-        if (value !== this.xmlSelectedTargetId) this.acknowledged = false;
+        if (value !== this.xmlSelectedTargetId) {
+            this.acknowledged = false;
+            this.inspectionReady = false;
+            this.inspectionResult = null;
+            this.inspectionError = '';
+            if (this.statusIsError) this.setStatus('');
+        }
         this.xmlSelectedTargetId = value;
     }
     get v6CandidateId() {
@@ -72,14 +110,20 @@ export class OpenSourceWorkflow {
         return this.v6SelectedTargetId;
     }
     set v6TargetId(value: string) {
-        if (value !== this.v6SelectedTargetId) this.acknowledged = false;
+        if (value !== this.v6SelectedTargetId) {
+            this.acknowledged = false;
+            ++this.inspectionGeneration;
+            this.inspectionResult = null;
+            this.inspectionError = '';
+            if (this.statusIsError) this.setStatus('');
+        }
         this.v6SelectedTargetId = value;
     }
     get v6Targets() {
         return this.configurationReady ? (this.connection?.targets ?? []) : [];
     }
     get connectionBlocksControls() {
-        return !!this.connection && this.tab !== 'SCSI2SDv6';
+        return !!this.connection && this.tab !== 'SCSI2SDv6' && !this.inspectionReady;
     }
     get writeUnavailableReason() {
         if (!this.writesSupported) return 'Writing is unavailable on this platform.';
@@ -115,6 +159,24 @@ export class OpenSourceWorkflow {
         if (this.tab === 'SCSI2SDv6') return this.v6Targets.find((target) => target.id === this.v6TargetId);
         return this.xmlTargets.find((target) => target.id === this.xmlTargetId && target.enabled && target.eligible);
     }
+    get canInspect() {
+        if (
+            !this.available ||
+            !this.listed ||
+            this.busy ||
+            this.listing ||
+            this.validating ||
+            this.readingConfiguration ||
+            this.inspecting ||
+            this.connectionBlocksControls ||
+            !this.selectedCandidate
+        )
+            return false;
+        if (this.tab === 'Device') return true;
+        if (this.tab === 'SCSI2SDv6') return this.configurationReady && !!this.selectedTarget;
+        if (this.tab === 'SCSI2SD XML') return !!this.xml && !!this.selectedTarget;
+        return false;
+    }
     get canOpen() {
         return (
             this.available &&
@@ -123,7 +185,11 @@ export class OpenSourceWorkflow {
             !this.listing &&
             !this.validating &&
             !this.readingConfiguration &&
-            (!this.connection || (this.tab === 'SCSI2SDv6' && this.configurationReady)) &&
+            !this.inspecting &&
+            !(this.inspectionResult && !this.inspectionResult.openable) &&
+            (!this.connection ||
+                (this.tab === 'SCSI2SDv6' && this.configurationReady) ||
+                ((this.tab === 'Device' || this.tab === 'SCSI2SD XML') && this.inspectionReady)) &&
             !!this.selectedCandidate &&
             (this.access === 'read-only' || this.acknowledged) &&
             (this.tab === 'Device' ||
@@ -144,22 +210,146 @@ export class OpenSourceWorkflow {
     }
     async activate(tab: SourceTab) {
         if (this.disposed || this.busy || (tab !== 'Image' && !this.available)) return;
-        if (this.tab !== tab && (this.connection || this.readingConfiguration)) {
+        if (this.tab !== tab && (this.connection || this.readingConfiguration || this.inspecting)) {
             this.busy = true;
             ++this.configurationGeneration;
-            await this.configurationTask;
+            ++this.inspectionGeneration;
+            await Promise.all([this.configurationTask, this.inspectionTask]);
             const released = await this.release();
             this.busy = false;
             this.readingConfiguration = false;
+            this.inspecting = false;
             if (!released || this.disposed) return;
         }
-        if (this.tab !== tab) this.acknowledged = false;
+        if (this.tab !== tab) {
+            this.acknowledged = false;
+            this.inspectionResult = null;
+            this.inspectionError = '';
+        }
         this.tab = tab;
-        this.status = '';
+        this.setStatus('');
         if (!this.listed && (tab === 'Device' || tab === 'SCSI2SDv6' || (tab === 'SCSI2SD XML' && this.xml)))
             await this.refresh();
         else if (tab === 'SCSI2SDv6' && this.v6CandidateId && !this.configurationReady)
             await this.selectV6Device(this.v6CandidateId);
+    }
+    async selectDevice(id: string): Promise<void> {
+        if (this.disposed || this.busy || this.tab !== 'Device') return;
+        const changed = id !== this.deviceId;
+        this.candidateId = id;
+        if (!changed) return;
+        await this.releaseInspectedSession();
+    }
+    async selectXmlDevice(id: string): Promise<void> {
+        if (this.disposed || this.busy || this.tab !== 'SCSI2SD XML') return;
+        const changed = id !== this.xmlDeviceId;
+        this.xmlCandidateId = id;
+        if (!changed) return;
+        await this.releaseInspectedSession();
+    }
+    async selectXmlTarget(id: string): Promise<void> {
+        if (this.disposed || this.busy || this.tab !== 'SCSI2SD XML') return;
+        const changed = id !== this.xmlSelectedTargetId;
+        this.xmlTargetId = id;
+        if (!changed) return;
+        await this.releaseInspectedSession();
+    }
+    private async releaseInspectedSession(): Promise<void> {
+        if (this.inspecting || this.inspectionReady || this.connection) {
+            const generation = ++this.inspectionGeneration;
+            this.inspectionTask = this.inspectionTask.then(async () => {
+                if (this.disposed || generation !== this.inspectionGeneration) return;
+                await this.release();
+            });
+            await this.inspectionTask;
+        }
+    }
+    async inspectDevice(): Promise<void> {
+        if (!this.canInspect || !this.service || !this.selectedCandidate) return;
+        const tab = this.tab;
+        const candidate = this.selectedCandidate;
+        const xml = this.xml;
+        const requestedTargetId = tab === 'SCSI2SDv6' ? this.v6TargetId : tab === 'SCSI2SD XML' ? this.xmlTargetId : '';
+        const generation = ++this.inspectionGeneration;
+        this.inspecting = true;
+        this.inspectionResult = null;
+        this.inspectionError = '';
+        this.setStatus(
+            tab === 'SCSI2SDv6'
+                ? 'Inspecting SCSI target read-only'
+                : 'Connecting read-only (approve OS prompt if requested)',
+        );
+        this.inspectionTask = this.inspectionTask
+            .then(async () => {
+                if (this.disposed || generation !== this.inspectionGeneration) return;
+                const onProgress = (progress: DeviceProgress) => {
+                    if (!this.disposed && generation === this.inspectionGeneration && progress.label)
+                        this.setStatus(progress.label);
+                };
+                if (tab === 'SCSI2SDv6') {
+                    const session = this.connection;
+                    if (!session || !this.configurationReady || !requestedTargetId) return;
+                    try {
+                        const inspected = await this.service!.inspectContents(
+                            session.sessionId,
+                            requestedTargetId,
+                            onProgress,
+                        );
+                        if (this.disposed || generation !== this.inspectionGeneration) return;
+                        this.inspectionResult = inspected;
+                        this.setStatus(
+                            inspected.openable ? 'Target verified' : `Target inspected · ${inspected.detectedFormat}`,
+                        );
+                    } catch (error) {
+                        if (!this.disposed && generation === this.inspectionGeneration) {
+                            const message = userFacingMessage(error);
+                            this.inspectionError = message;
+                            this.setStatus(message, true);
+                        }
+                    }
+                    return;
+                }
+                if (!(await this.release())) return;
+                try {
+                    const layout = tab === 'SCSI2SD XML' ? 'SCSI2SD_XML' : 'RAW';
+                    const session = await this.service!.connect(
+                        candidate.id,
+                        layout,
+                        tab === 'SCSI2SD XML' ? xml : undefined,
+                        onProgress,
+                    );
+                    this.connection = session;
+                    if (this.disposed || generation !== this.inspectionGeneration) {
+                        await this.release();
+                        return;
+                    }
+                    const targetId = tab === 'SCSI2SD XML' ? requestedTargetId : (session.targets[0]?.id ?? 'disk');
+                    this.setStatus('Inspecting device read-only');
+                    const inspected = await this.service!.inspectContents(session.sessionId, targetId, onProgress);
+                    if (this.disposed || generation !== this.inspectionGeneration) {
+                        await this.release();
+                        return;
+                    }
+                    this.inspectionResult = inspected;
+                    if (inspected.openable) {
+                        this.inspectionReady = true;
+                        this.setStatus(tab === 'SCSI2SD XML' ? 'Target verified' : '');
+                    } else if (await this.release()) {
+                        this.setStatus(tab === 'SCSI2SD XML' ? `Target inspected · ${inspected.detectedFormat}` : '');
+                    }
+                } catch (error) {
+                    if (!this.disposed && generation === this.inspectionGeneration) {
+                        const message = userFacingMessage(error);
+                        this.inspectionError = message;
+                        this.setStatus(message, true);
+                    }
+                    await this.release();
+                }
+            })
+            .finally(() => {
+                if (generation === this.inspectionGeneration) this.inspecting = false;
+            });
+        await this.inspectionTask;
     }
     async refresh() {
         if (
@@ -167,16 +357,22 @@ export class OpenSourceWorkflow {
             !this.service ||
             !this.available ||
             this.busy ||
-            (this.connection && this.tab !== 'SCSI2SDv6') ||
+            this.inspecting ||
+            (this.connection && this.tab !== 'SCSI2SDv6' && !this.inspectionReady) ||
             this.readingConfiguration ||
             this.tab === 'Image' ||
             (this.tab === 'SCSI2SD XML' && !this.xml)
         )
             return;
+        if (this.inspectionReady && this.connection) {
+            this.inspectionResult = null;
+            this.inspectionError = '';
+            if (!(await this.release())) return;
+        }
         const generation = ++this.listGeneration;
         this.listing = true;
         this.listed = false;
-        this.status = 'Reading USB device list';
+        this.setStatus('Reading USB device list');
         try {
             const result = await this.service.list();
             if (this.disposed || generation !== this.listGeneration) return;
@@ -192,9 +388,9 @@ export class OpenSourceWorkflow {
             )
                 await this.selectV6Device('');
             this.listed = true;
-            this.status = this.visibleCandidates.length
-                ? 'Select a device and access mode.'
-                : 'No eligible USB devices found.';
+            this.setStatus(
+                this.visibleCandidates.length ? 'Select a device and access mode.' : 'No eligible USB devices found.',
+            );
             if (this.tab === 'SCSI2SDv6' && this.v6CandidateId) {
                 if (this.connection && this.configurationReady) {
                     const sessionId = this.connection.sessionId;
@@ -206,14 +402,14 @@ export class OpenSourceWorkflow {
                         this.v6TargetId = '';
                         this.acknowledged = false;
                         await this.release();
-                        this.status = 'Device configuration changed. Select the device again.';
+                        this.setStatus('Device configuration changed. Select the device again.', true);
                     } else if (!this.v6Targets.some((value) => value.id === this.v6TargetId)) this.v6TargetId = '';
                 } else await this.selectV6Device(this.v6CandidateId);
             }
         } catch (error) {
             if (!this.disposed && generation === this.listGeneration) {
                 this.listed = false;
-                this.status = userFacingMessage(error);
+                this.setStatus(userFacingMessage(error), true);
                 if (this.tab === 'SCSI2SDv6' && this.connection) {
                     this.acknowledged = false;
                     await this.release();
@@ -229,29 +425,40 @@ export class OpenSourceWorkflow {
         this.v6TargetId = '';
         this.acknowledged = false;
         this.configurationReady = false;
+        ++this.inspectionGeneration;
+        this.inspectionResult = null;
+        this.inspectionError = '';
         const generation = ++this.configurationGeneration;
         const candidate = this.visibleCandidates.find((value) => value.id === id);
         this.readingConfiguration = !!candidate;
-        this.status = candidate ? 'Reading SCSI2SDv6 configuration' : 'Select a device.';
+        this.setStatus(
+            candidate ? 'Reading SCSI2SDv6 configuration (approve OS prompt if requested)' : 'Select a device.',
+        );
         // Serialize owned previews; a late permission response still needs explicit cleanup.
         this.configurationTask = this.configurationTask
             .then(async () => {
+                await this.inspectionTask;
                 if (this.disposed || generation !== this.configurationGeneration) return;
                 if (!(await this.release()) || !candidate) return;
                 try {
-                    this.connection = await this.service!.connect(candidate.id, 'SCSI2SD_V6');
+                    this.connection = await this.service!.connect(candidate.id, 'SCSI2SD_V6', undefined, (progress) => {
+                        if (!this.disposed && generation === this.configurationGeneration && progress.label)
+                            this.setStatus(progress.label);
+                    });
                     if (this.disposed || generation !== this.configurationGeneration) {
                         await this.release();
                         return;
                     }
                     if (this.connection.invalidated) throw new Error('Device configuration changed. Select it again.');
                     this.configurationReady = true;
-                    this.status = this.connection.targets.length
-                        ? 'Select a configured SCSI target.'
-                        : 'No eligible SCSI targets found.';
+                    this.setStatus(
+                        this.connection.targets.length
+                            ? 'Select a configured SCSI target.'
+                            : 'No eligible SCSI targets found.',
+                    );
                 } catch (error) {
                     if (!this.disposed && generation === this.configurationGeneration)
-                        this.status = userFacingMessage(error);
+                        this.setStatus(userFacingMessage(error), true);
                     await this.release();
                 }
             })
@@ -261,8 +468,15 @@ export class OpenSourceWorkflow {
         await this.configurationTask;
     }
     async loadXml(file: XmlFile) {
-        if (this.disposed || this.busy || this.connection || !this.service || !this.available) return;
+        if (this.disposed || this.busy || this.connectionBlocksControls || !this.service || !this.available) return;
+        if (this.inspectionReady && this.connection) {
+            this.inspectionResult = null;
+            this.inspectionError = '';
+            if (!(await this.release())) return;
+        }
         this.acknowledged = false;
+        this.inspectionResult = null;
+        this.inspectionError = '';
         const generation = ++this.xmlGeneration;
         this.xmlName = file.name;
         this.xml = '';
@@ -270,7 +484,7 @@ export class OpenSourceWorkflow {
         this.xmlTargetId = '';
         this.xmlCandidateId = '';
         this.validating = true;
-        this.status = 'Validating SCSI2SD XML';
+        this.setStatus('Validating SCSI2SD XML');
         try {
             if (file.size > 262144) throw new Error('Configuration XML exceeds 256 KiB.');
             const xml = await file.text();
@@ -279,12 +493,14 @@ export class OpenSourceWorkflow {
             if (this.disposed || generation !== this.xmlGeneration) return;
             this.xml = xml;
             this.xmlTargets = inspection.targets;
-            this.status = inspection.targets.some((target) => target.enabled && target.eligible)
-                ? 'XML validated. Select a device and configured target.'
-                : 'XML validated; no eligible targets are enabled.';
+            this.setStatus(
+                inspection.targets.some((target) => target.enabled && target.eligible)
+                    ? 'XML validated. Select a device and configured target.'
+                    : 'XML validated; no eligible targets are enabled.',
+            );
             if (this.tab === 'SCSI2SD XML' && !this.listed) await this.refresh();
         } catch (error) {
-            if (!this.disposed && generation === this.xmlGeneration) this.status = userFacingMessage(error);
+            if (!this.disposed && generation === this.xmlGeneration) this.setStatus(userFacingMessage(error), true);
         } finally {
             if (generation === this.xmlGeneration) this.validating = false;
         }
@@ -294,19 +510,34 @@ export class OpenSourceWorkflow {
         const candidate = this.selectedCandidate;
         const xmlMode = this.tab === 'SCSI2SD XML';
         const v6Mode = this.tab === 'SCSI2SDv6';
-        const targetId = xmlMode ? this.xmlTargetId : v6Mode ? this.v6TargetId : 'disk';
+        const reuseInspectedSession =
+            !v6Mode && this.inspectionReady && !!this.connection && this.connection.candidate.id === candidate.id;
+        const targetId = xmlMode
+            ? this.xmlTargetId
+            : v6Mode
+              ? this.v6TargetId
+              : reuseInspectedSession
+                ? (this.connection?.targets[0]?.id ?? 'disk')
+                : 'disk';
         const writeAccess = this.access === 'read-write';
         this.busy = true;
-        this.status = 'Connecting read-only';
+        this.setStatus(
+            (v6Mode && this.connection) || reuseInspectedSession
+                ? 'Verifying device connection'
+                : 'Connecting read-only (approve OS prompt if requested)',
+        );
         let transferred = false;
         try {
             this.connection =
-                v6Mode && this.connection
-                    ? await this.service.status(this.connection.sessionId)
+                (v6Mode && this.connection) || reuseInspectedSession
+                    ? await this.service.status(this.connection!.sessionId)
                     : await this.service.connect(
                           candidate.id,
                           xmlMode ? 'SCSI2SD_XML' : 'RAW',
                           xmlMode ? this.xml : undefined,
+                          (progress) => {
+                              if (!this.disposed && progress.label) this.setStatus(progress.label);
+                          },
                       );
             if (this.disposed) return false;
             const target = this.connection.targets.find((value) => value.id === targetId);
@@ -320,28 +551,29 @@ export class OpenSourceWorkflow {
                       if (this.disposed) throw new Error('Device opening was cancelled.');
                       if (image.format !== 'sfs')
                           throw new Error('This format is read-only. Select Read only to open it.');
-                      this.status = 'Verifying device metadata';
+                      this.setStatus('Verifying device metadata (approve OS prompt if requested)');
                       await this.service!.authorize(sessionId, targetId, (progress) => {
-                          this.status = progress.label;
+                          this.setStatus(progress.label);
                           onProgress?.(progress);
                       });
                   }
                 : undefined;
-            this.status = 'Opening device';
+            this.setStatus('Opening device');
             transferred = await this.openImage(
                 {
                     kind: 'device',
                     reference: { sessionId, targetId },
-                    displayName: `${candidate.model} (${candidate.serial}) / ${target.label}`,
+                    displayName: formatDeviceDisplayName(candidate.model, candidate.serial, target.label),
                 },
                 prepare,
             );
             if (!transferred) throw new Error('Device opening was cancelled or failed.');
             this.connection = null;
             this.configurationReady = false;
+            this.inspectionReady = false;
             return true;
         } catch (error) {
-            if (!this.disposed) this.status = userFacingMessage(error);
+            if (!this.disposed) this.setStatus(userFacingMessage(error), true);
             return false;
         } finally {
             if (!transferred) await this.release();
@@ -350,6 +582,7 @@ export class OpenSourceWorkflow {
     }
     async release(): Promise<boolean> {
         this.configurationReady = false;
+        this.inspectionReady = false;
         if (!this.connection || !this.service) return true;
         try {
             await this.cleanupImage();
@@ -360,9 +593,10 @@ export class OpenSourceWorkflow {
             }
             this.connection = null;
             this.configurationReady = false;
+            this.inspectionReady = false;
             return true;
         } catch (error) {
-            this.status = `Connection cleanup failed: ${userFacingMessage(error)}`;
+            this.setStatus(`Connection cleanup failed: ${userFacingMessage(error)}`, true);
             return false;
         }
     }
@@ -370,8 +604,10 @@ export class OpenSourceWorkflow {
         if (this.busy) return false;
         this.busy = true;
         ++this.configurationGeneration;
-        await this.configurationTask;
+        ++this.inspectionGeneration;
+        await Promise.all([this.configurationTask, this.inspectionTask]);
         this.readingConfiguration = false;
+        this.inspecting = false;
         const released = await this.release();
         this.busy = false;
         if (released) await this.dispose();
@@ -382,7 +618,8 @@ export class OpenSourceWorkflow {
         ++this.xmlGeneration;
         ++this.listGeneration;
         ++this.configurationGeneration;
-        await this.configurationTask;
+        ++this.inspectionGeneration;
+        await Promise.all([this.configurationTask, this.inspectionTask]);
         if (!this.busy) await this.release();
     }
 }

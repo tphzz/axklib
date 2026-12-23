@@ -507,11 +507,20 @@ pub fn run() {
             setup_startup.record(StartupMilestone::PreferencesLoadCompleted);
             app.manage(Mutex::new(preferences));
             let state_directory = application_data_directory.join("server-state");
+            #[cfg(windows)]
+            let parent_window = app
+                .get_webview_window("main")
+                .and_then(|window| window.hwnd().ok())
+                .map(|hwnd| hwnd.0 as usize as u64)
+                .filter(|value| *value != 0);
+            #[cfg(not(windows))]
+            let parent_window: Option<u64> = None;
             let connections = remote_settings::ServerConnectionState::pending();
             connections.initialize_in_background(
                 log_directory,
                 state_directory,
                 settings_paths.sidecar_workspace_store,
+                parent_window,
                 setup_startup.clone(),
             );
             app.manage(connections);

@@ -15,25 +15,46 @@ export function createHttpDeviceConnection(connection: AxklibApiConnection & { m
 }
 
 export type DeviceCandidate = components['schemas']['DeviceCandidate'];
+export type DeviceHostVolume = components['schemas']['DeviceHostVolume'];
+export type DeviceContentPartition = components['schemas']['DeviceContentPartition'];
+export type DeviceContentInspection = components['schemas']['DeviceContentInspection'];
 export type DeviceSession = components['schemas']['DeviceSession'];
 export type DeviceOperation = components['schemas']['DeviceOperation'];
 export type DeviceLayout = components['schemas']['DeviceConnectRequest']['layout'];
 export type DeviceXmlInspection = components['schemas']['DeviceXmlInspection'];
 export type DeviceProgress = NonNullable<JobState['progress']>;
+export interface DeviceRecoveryConsent {
+    confirmationText?: string;
+    dataLossAcknowledged?: true;
+    allowTornPatchedSectors?: boolean;
+}
+
 export interface DeviceService {
     readonly formatting?: DeviceFormattingService;
     available(): Promise<boolean>;
     inspectXml(xml: string): Promise<DeviceXmlInspection>;
     list(): Promise<components['schemas']['DeviceCandidateList']>;
-    connect(candidateId: string, layout: DeviceLayout, xml?: string): Promise<DeviceSession>;
+    connect(
+        candidateId: string,
+        layout: DeviceLayout,
+        xml?: string,
+        onProgress?: (progress: DeviceProgress) => void,
+    ): Promise<DeviceSession>;
+    inspectContents(
+        sessionId: string,
+        targetId: string,
+        onProgress?: (progress: DeviceProgress) => void,
+    ): Promise<DeviceContentInspection>;
     status(sessionId: string): Promise<DeviceSession>;
     close(sessionId: string): Promise<void>;
     authorize(sessionId: string, targetId: string, onProgress?: (progress: DeviceProgress) => void): Promise<void>;
+    abandon?(operationId: string): Promise<DeviceOperation>;
     recover(
         operationId: string,
         sessionId: string,
         targetId: string,
-        consent?: { confirmationText: string; dataLossAcknowledged: true },
+        consent?: DeviceRecoveryConsent,
+        onProgress?: (progress: DeviceProgress) => void,
     ): Promise<void>;
     operations(): Promise<{ operations: DeviceOperation[]; uncertain: PendingDeviceWrite[] }>;
 }
@@ -48,7 +69,7 @@ export class HttpDevices implements DeviceService {
     }
     async available(): Promise<boolean> {
         const capabilities = await this.client.serverCapabilities();
-        return ['devices.list', 'devices.connect', 'devices.xml.inspect'].every((id) =>
+        return ['devices.list', 'devices.connect', 'devices.contents.inspect', 'devices.xml.inspect'].every((id) =>
             capabilities.operations.some((operation) => operation.id === id && operation.implemented),
         );
     }
@@ -66,8 +87,20 @@ export class HttpDevices implements DeviceService {
     async close(sessionId: string): Promise<void> {
         await this.client.invoke('devices.close', { sessionId });
     }
-    connect(candidateId: string, layout: DeviceLayout, xml?: string): Promise<DeviceSession> {
-        return this.run('devices.connect', { candidateId, layout, ...(xml ? { xml } : {}) });
+    connect(
+        candidateId: string,
+        layout: DeviceLayout,
+        xml?: string,
+        onProgress?: (progress: DeviceProgress) => void,
+    ): Promise<DeviceSession> {
+        return this.run('devices.connect', { candidateId, layout, ...(xml ? { xml } : {}) }, onProgress);
+    }
+    inspectContents(
+        sessionId: string,
+        targetId: string,
+        onProgress?: (progress: DeviceProgress) => void,
+    ): Promise<DeviceContentInspection> {
+        return this.run('devices.contents.inspect', { sessionId, targetId }, onProgress);
     }
     async authorize(
         sessionId: string,
@@ -76,24 +109,40 @@ export class HttpDevices implements DeviceService {
     ): Promise<void> {
         await this.run('devices.authorize', { sessionId, targetId, exclusiveUseAcknowledged: true }, onProgress);
     }
+    async abandon(operationId: string): Promise<DeviceOperation> {
+        const result = (await this.client.invoke<DeviceOperation>('devices.abandon', {
+            operationId,
+            dataLossAcknowledged: true,
+        })) as DeviceOperation;
+        if (result.state === 'ABANDONED') this.client.deviceWrites.reconcile(operationId);
+        return result;
+    }
     async recover(
         operationId: string,
         sessionId: string,
         targetId: string,
-        consent?: { confirmationText: string; dataLossAcknowledged: true },
+        consent?: DeviceRecoveryConsent,
+        onProgress?: (progress: DeviceProgress) => void,
     ): Promise<void> {
-        await this.run('devices.recover', {
-            operationId,
-            sessionId,
-            targetId,
-            exclusiveUseAcknowledged: true,
-            ...consent,
-        });
+        await this.run(
+            'devices.recover',
+            {
+                operationId,
+                sessionId,
+                targetId,
+                exclusiveUseAcknowledged: true,
+                ...consent,
+            },
+            onProgress,
+        );
     }
     async operations() {
         const result = (await this.client.invoke<components['schemas']['DeviceOperationList']>(
             'devices.operations',
         )) as components['schemas']['DeviceOperationList'];
+        if (this.client.deviceWrites.hasCorruptStorage()) {
+            this.client.deviceWrites.clearCorruptStorage();
+        }
         for (const record of this.client.deviceWrites.pending()) {
             if (record.jobId) {
                 const job = await this.client
@@ -112,7 +161,7 @@ export class HttpDevices implements DeviceService {
                 const resolved = (await this.client.invoke<DeviceOperation>('devices.resolve', {
                     operationId: record.operationId,
                 })) as DeviceOperation;
-                if (['NO_WRITE', 'COMMITTED', 'ROLLED_BACK'].includes(resolved.state))
+                if (['NO_WRITE', 'COMMITTED', 'ROLLED_BACK', 'ABANDONED'].includes(resolved.state))
                     this.client.deviceWrites.reconcile(record.operationId);
             }
         }

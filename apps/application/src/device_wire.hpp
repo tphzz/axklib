@@ -15,13 +15,25 @@ inline Json identity_json(const DeviceIdentityDetails &identity) {
             {"usbVendorId", device_text(identity.usb_vendor_id)},
             {"usbProductId", device_text(identity.usb_product_id)}};
 }
+inline Json host_volume_json(const DeviceHostVolume &volume) {
+    return {{"device", device_text(volume.device)},
+            {"mountPoint", device_text(volume.mount_point)},
+            {"filesystem", device_text(volume.filesystem)},
+            {"label", device_text(volume.label)},
+            {"mounted", volume.mounted}};
+}
 inline Json candidate_json(const DeviceCandidate &candidate) {
+    auto volumes = Json::array();
+    for (const auto &volume : candidate.host_volumes)
+        volumes.push_back(host_volume_json(volume));
     return {{"id", candidate.id},
             {"model", device_text(candidate.model)},
             {"serial", device_text(candidate.serial)},
             {"sizeBytes", candidate.size_bytes},
             {"sectorSize", candidate.sector_size},
-            {"identity", identity_json(candidate.identity)}};
+            {"identity", identity_json(candidate.identity)},
+            {"removable", candidate.removable},
+            {"hostVolumes", std::move(volumes)}};
 }
 inline Json target_json(const DeviceTargetDescription &target, const DeviceCandidate &candidate) {
     Json scsi = nullptr;

@@ -1,7 +1,8 @@
 use super::{
     ConnectionFile, FrontendConnection, PrivateRuntimeDirectory, RotatingLogWriter, ServerSidecar,
-    prepare_persistent_state_directory, request_shutdown, require_http_status, sidecar_arguments,
-    signal_shutdown, validate_connection, wait_for_connection,
+    normalize_windows_verbatim_str, prepare_persistent_state_directory, request_shutdown,
+    require_http_status, sidecar_arguments, signal_shutdown, validate_connection,
+    wait_for_connection,
 };
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -78,6 +79,7 @@ fn sidecar_arguments_never_expose_the_bearer_token() {
         std::path::Path::new("state"),
         std::path::Path::new("config/tphzz/axkdeck/axklib-server/workspaces.json"),
         std::path::Path::new("state/connection.json"),
+        None,
     );
     let rendered = arguments
         .iter()
@@ -86,6 +88,7 @@ fn sidecar_arguments_never_expose_the_bearer_token() {
         .join(" ");
     assert!(!rendered.contains("--token"));
     assert!(!rendered.contains("--config"));
+    assert!(!rendered.contains("--parent-window"));
     assert!(rendered.contains("--connection-file"));
     assert!(
         rendered.contains("--workspace-store config/tphzz/axkdeck/axklib-server/workspaces.json")
@@ -93,6 +96,38 @@ fn sidecar_arguments_never_expose_the_bearer_token() {
     assert!(rendered.contains("--port 0"));
     assert!(rendered.contains("--enable-devices"));
     assert!(rendered.contains(&format!("--parent-pid {}", std::process::id())));
+
+    let with_window = sidecar_arguments(
+        std::path::Path::new("state"),
+        std::path::Path::new("config/workspaces.json"),
+        std::path::Path::new("state/connection.json"),
+        Some(123_456),
+    )
+    .iter()
+    .map(|value| value.to_string_lossy().into_owned())
+    .collect::<Vec<_>>()
+    .join(" ");
+    assert!(with_window.contains("--parent-window 123456"));
+}
+
+#[test]
+fn windows_verbatim_prefix_normalization_cleans_shell_paths() {
+    let sep = '\\';
+    let verbatim = format!("{sep}{sep}?{sep}");
+    let local_path = format!("C:{sep}Program Files{sep}axkdeck{sep}axklib_helper.exe");
+    assert_eq!(
+        normalize_windows_verbatim_str(&format!("{verbatim}{local_path}")),
+        local_path
+    );
+    let unc_tail = format!("fileserver{sep}share{sep}axklib_helper.exe");
+    assert_eq!(
+        normalize_windows_verbatim_str(&format!("{verbatim}UNC{sep}{unc_tail}")),
+        format!("{sep}{sep}{unc_tail}")
+    );
+    let volume_guid = format!("{verbatim}Volume{{01234567-89ab-cdef-0123-456789abcdef}}{sep}");
+    assert_eq!(normalize_windows_verbatim_str(&volume_guid), volume_guid);
+    let plain_path = format!("C:{sep}axkdeck{sep}axklib_helper.exe");
+    assert_eq!(normalize_windows_verbatim_str(&plain_path), plain_path);
 }
 
 #[test]
@@ -145,6 +180,7 @@ fn sidecar_arguments_allow_tauri_development_and_packaged_origins() {
         std::path::Path::new("state"),
         std::path::Path::new("config/workspaces.json"),
         std::path::Path::new("state/connection.json"),
+        None,
     );
     let rendered = arguments
         .iter()

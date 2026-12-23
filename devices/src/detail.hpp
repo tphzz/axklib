@@ -17,7 +17,8 @@ namespace rawdisk::detail {
 // ---- implemented once per platform -------------------------------------------------------
 Result<std::vector<DeviceInfo>> list_platform();
 Result<DevicePresentation> presentation_platform(const DeviceInfo &info);
-Result<DeviceInventory> inventory_platform(const DeviceInfo &info, bool retained_claim);
+Result<DeviceInventory> inventory_platform(const DeviceInfo &info, bool retained_claim,
+                                           AuthorizationSession *authorization = nullptr);
 // `info` comes from a fresh enumeration. Must verify identity on the opened handle.
 Result<std::unique_ptr<BlockDevice>> open_platform(const DeviceInfo &info, Access access,
                                                    AuthorizationSession &authorization);
@@ -31,10 +32,7 @@ inline std::error_code errno_code(int e) noexcept { return {e, std::generic_cate
 
 inline bool valid_sector_size(std::uint64_t ss) noexcept { return ss >= 512 && ss <= 65536 && (ss & (ss - 1)) == 0; }
 
-inline bool same_identity(const DeviceInfo &a, const DeviceInfo &b) noexcept {
-    return a.path == b.path && a.model == b.model && a.serial == b.serial && a.size_bytes == b.size_bytes &&
-           a.sector_size == b.sector_size && a.carrier_id == b.carrier_id && a.connection_id == b.connection_id;
-}
+inline bool same_identity(const DeviceInfo &a, const DeviceInfo &b) noexcept { return same_device_identity(a, b); }
 
 // Runs f and converts any escaping exception into an error, so nothing crosses the API.
 template <class F> auto guard(F &&f) noexcept -> std::invoke_result_t<F &> {

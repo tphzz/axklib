@@ -16,7 +16,10 @@ Result<std::vector<std::filesystem::path>> operation_directories(const std::file
     std::vector<std::filesystem::path> result;
     std::error_code error;
     for (std::filesystem::directory_iterator at{root, error}, end; !error && at != end; at.increment(error)) {
-        if (at->is_symlink(error) || !at->is_directory(error) || error)
+        std::error_code meta_error;
+        if (is_ignored_host_metadata_entry(*at, meta_error))
+            continue;
+        if (meta_error || at->is_symlink(error) || !at->is_directory(error) || error)
             return std::unexpected(Error{"device_state_unavailable", "unexpected entry in device operation storage"});
         // Unpublished crash debris must not consume durable status capacity.
         bool published = std::filesystem::exists(at->path() / "operation.json", error);
@@ -75,16 +78,20 @@ void discard_completed_journal(const std::filesystem::path &directory) {
     // Durable terminal status is published first; leftover files are harmless.
     std::error_code error;
     for (std::filesystem::directory_iterator at{directory, error}, end; !error && at != end; at.increment(error)) {
+        std::error_code item_error;
         const auto name = at->path().filename().string();
-        if (at->is_regular_file(error) && !at->is_symlink(error) &&
-            (name.ends_with(".axkjournal") || name.ends_with(".axkjournal.commit")))
-            std::filesystem::remove(at->path(), error);
+        if (at->is_regular_file(item_error) && !item_error && !at->is_symlink(item_error) && !item_error &&
+            (name.ends_with(".axkjournal") || name.ends_with(".axkjournal.commit"))) {
+            std::error_code remove_error;
+            std::filesystem::remove(at->path(), remove_error);
+        }
     }
 }
 
 } // namespace
 
-Result<std::vector<DeviceOperationStatus>> DeviceSessionManager::operations(std::string_view owner) const {
+Result<std::vector<DeviceOperationStatus>> DeviceSessionManager::operations(
+    std::string_view owner, const std::function<void(std::string_view, std::string_view)> &on_corrupt_record) const {
     if (!enabled() || owner.empty())
         return std::unexpected(Error{"devices_unavailable", "device access is disabled for this server"});
     auto directories = operation_directories(implementation_->directory / "operations");
@@ -94,15 +101,11 @@ Result<std::vector<DeviceOperationStatus>> DeviceSessionManager::operations(std:
     for (const auto &directory : *directories) {
         auto record = load_json(directory / "operation.json");
         if (!record) {
-            // No write can start before the durable record and final journal exist.
-            std::error_code error;
-            bool journal_present{};
-            for (std::filesystem::directory_iterator at{directory, error}, end; !error && at != end;
-                 at.increment(error))
-                journal_present = journal_present || at->path().extension() == ".axkjournal";
-            if (!error && !journal_present && !std::filesystem::exists(directory / "operation.json", error) && !error)
-                continue;
-            return std::unexpected(record.error());
+            // Isolate unreadable/corrupt records during listing so healthy pending operations
+            // remain visible and recoverable; write admission (require_clear_carrier) stays fail-closed.
+            if (on_corrupt_record)
+                on_corrupt_record(directory.filename().string(), record.error().message);
+            continue;
         }
         try {
             if (record->at("owner").get<std::string>() != owner)
@@ -113,9 +116,10 @@ Result<std::vector<DeviceOperationStatus>> DeviceSessionManager::operations(std:
                               record->at("targetSize").get<std::uint64_t>(), record->at("identity").get<std::string>(),
                               record->at("kind").get<std::string>()});
         } catch (const Json::exception &error) {
-            return std::unexpected(Error{"device_state_unavailable",
-                                         std::format("device operation record {}/operation.json is malformed: {}",
-                                                     directory.filename().string(), error.what())});
+            // Skip malformed historical record in status listing while require_clear_carrier rejects writes.
+            if (on_corrupt_record)
+                on_corrupt_record(directory.filename().string(), error.what());
+            continue;
         }
     }
     return result;
@@ -151,6 +155,7 @@ Result<DeviceOperationStatus> DeviceSessionManager::resolve(std::string_view ope
                           {"kind", "unstarted"},
                           {"state", "no_write"},
                           {"fenced", true},
+                          {"updatedAt", operation_timestamp_ms()},
                           {"model", ""},
                           {"serial", ""},
                           {"targetLabel", "Unstarted request"},
@@ -168,6 +173,7 @@ Result<DeviceOperationStatus> DeviceSessionManager::resolve(std::string_view ope
             return std::unexpected(Error{"device_operation_missing", "device operation is unavailable"});
         if (record->at("state") == "no_write") {
             (*record)["fenced"] = true;
+            (*record)["updatedAt"] = operation_timestamp_ms();
             if (auto saved = save_json(*directory / "operation.json", *record, false); !saved)
                 return std::unexpected(saved.error());
         }
@@ -180,6 +186,81 @@ Result<DeviceOperationStatus> DeviceSessionManager::resolve(std::string_view ope
         return std::unexpected(
             Error{"device_state_unavailable", std::format("device operation record {}/operation.json is malformed: {}",
                                                           directory->filename().string(), error.what())});
+    }
+}
+
+Result<DeviceOperationStatus> DeviceSessionManager::abandon(std::string_view operation_id, std::string_view owner,
+                                                            bool data_loss_acknowledged) {
+    if (!enabled() || owner.empty())
+        return std::unexpected(Error{"devices_unavailable", "device access is disabled for this server"});
+    if (!data_loss_acknowledged)
+        return std::unexpected(Error{"device_write_authorization_required",
+                                     "explicit data-loss acknowledgement is required to abandon an operation"});
+    const std::scoped_lock admission{implementation_->operation_admission};
+    const auto key = std::format("{}:{}", owner, operation_id);
+    {
+        const std::scoped_lock active_lock{implementation_->active_operations->mutex};
+        if (implementation_->active_operations->keys.contains(key))
+            return std::unexpected(Error{"device_busy", "cannot abandon a device operation that is still running"});
+    }
+    auto directory = operation_directory(implementation_->directory / "operations", owner, operation_id);
+    if (!directory)
+        return std::unexpected(directory.error());
+    std::error_code error;
+    if (!std::filesystem::exists(*directory, error) || error)
+        return std::unexpected(Error{"device_operation_missing", "device operation is unavailable"});
+
+    const auto record_path = *directory / "operation.json";
+    if (!std::filesystem::exists(record_path, error) && !error) {
+        // Allow abandoning an orphan journal directory whose operation.json was never published.
+        bool journal_present = false;
+        for (std::filesystem::directory_iterator at{*directory, error}, end; !error && at != end; at.increment(error))
+            journal_present = journal_present || at->path().extension() == ".axkjournal";
+        if (error || !journal_present)
+            return std::unexpected(Error{"device_operation_missing", "device operation is unavailable"});
+        const Json orphan_record{{"operationId", operation_id},
+                                 {"owner", owner},
+                                 {"kind", "edit"},
+                                 {"state", "abandoned"},
+                                 {"fenced", true},
+                                 {"updatedAt", operation_timestamp_ms()},
+                                 {"model", ""},
+                                 {"serial", ""},
+                                 {"targetLabel", "Orphan journal"},
+                                 {"targetSize", 0U},
+                                 {"identity", ""}};
+        if (auto saved = save_json(record_path, orphan_record, true); !saved)
+            return std::unexpected(saved.error());
+        discard_completed_journal(*directory);
+        return DeviceOperationStatus{std::string{operation_id}, "abandoned", "", "", "Orphan journal", 0U, "", "edit"};
+    }
+
+    auto record = load_json(record_path);
+    if (!record)
+        return std::unexpected(record.error());
+    try {
+        if (record->at("owner").get<std::string>() != owner ||
+            record->at("operationId").get<std::string>() != operation_id)
+            return std::unexpected(Error{"device_operation_missing", "device operation is unavailable"});
+        const auto state = record->at("state").get<std::string>();
+        if (state != "prepared" && state != "recovery_required")
+            return std::unexpected(Error{"device_operation_terminal",
+                                         "only interrupted prepared or recovery-required operations can be abandoned"});
+        (*record)["state"] = "abandoned";
+        (*record)["fenced"] = true;
+        (*record)["updatedAt"] = operation_timestamp_ms();
+        if (auto saved = save_json(record_path, *record, false); !saved)
+            return std::unexpected(saved.error());
+        discard_completed_journal(*directory);
+        return DeviceOperationStatus{
+            record->at("operationId").get<std::string>(), "abandoned",
+            record->at("model").get<std::string>(),       record->at("serial").get<std::string>(),
+            record->at("targetLabel").get<std::string>(), record->at("targetSize").get<std::uint64_t>(),
+            record->at("identity").get<std::string>(),    record->at("kind").get<std::string>()};
+    } catch (const Json::exception &parse_error) {
+        return std::unexpected(
+            Error{"device_state_unavailable", std::format("device operation record {}/operation.json is malformed: {}",
+                                                          directory->filename().string(), parse_error.what())});
     }
 }
 
@@ -283,7 +364,7 @@ DeviceSessionManager::apply(const std::shared_ptr<MutationTarget> &target,
 Result<void> DeviceSessionManager::recover(std::string_view operation_id, std::string_view session_id,
                                            std::string_view target_id, std::string_view owner, bool acknowledged,
                                            std::string_view confirmation_text, bool data_loss_acknowledged,
-                                           const CancellationToken &cancellation) {
+                                           const CancellationToken &cancellation, bool allow_torn_patched_sectors) {
     if (!writes_supported() || !acknowledged)
         return std::unexpected(
             Error{"device_write_authorization_required", "explicit recovery authorization is required"});
@@ -299,31 +380,74 @@ Result<void> DeviceSessionManager::recover(std::string_view operation_id, std::s
     auto directory = operation_directory(implementation_->directory / "operations", owner, operation_id);
     if (!directory)
         return std::unexpected(directory.error());
-    auto record = load_json(*directory / "operation.json");
-    if (!record)
-        return std::unexpected(record.error());
+    const auto key = std::format("{}:{}", owner, operation_id);
+    ActiveOperationGuard active_guard;
+    Json record;
+    std::vector<std::filesystem::path> paths;
     std::uint64_t operation_size{};
     bool formatting{};
     std::optional<DeviceWriteSafety> safety;
-    try {
-        const auto kind = record->at("kind").get<std::string>();
-        formatting = kind == "format";
-        if ((kind != "edit" && !formatting) ||
-            record->at("claimPolicy") != (formatting ? "require_unmounted" : "ordinary"))
-            return std::unexpected(Error{"device_state_unavailable", "Device recovery claim policy is invalid"});
-        operation_size = record->at("operationSize").get<std::uint64_t>();
-        if (record->at("owner").get<std::string>() != owner ||
-            record->at("operationId").get<std::string>() != operation_id ||
-            record->at("identity").get<std::string>() != target_identity(**connection, *description) ||
-            operation_size == 0U || operation_size > description->size_bytes ||
-            operation_size % (*connection)->device.transport->sector_size() != 0U)
-            return std::unexpected(
-                Error{"device_recovery_identity", "selected device target does not match the recovery record"});
-        const auto state = record->at("state").get<std::string>();
-        if (state != "prepared" && state != "recovery_required")
-            return std::unexpected(
-                Error{"device_operation_terminal", "this operation is complete; recovery must not replay it"});
-        if (formatting) {
+    {
+        const std::scoped_lock admission{implementation_->operation_admission};
+        {
+            const std::scoped_lock active_lock{implementation_->active_operations->mutex};
+            if (implementation_->active_operations->keys.contains(key))
+                return std::unexpected(Error{"device_busy", "this device operation is already running"});
+        }
+        auto loaded = load_json(*directory / "operation.json");
+        if (!loaded)
+            return std::unexpected(loaded.error());
+        record = std::move(*loaded);
+        try {
+            const auto kind = record.at("kind").get<std::string>();
+            formatting = kind == "format";
+            if ((kind != "edit" && !formatting) ||
+                record.at("claimPolicy") != (formatting ? "require_unmounted" : "ordinary"))
+                return std::unexpected(Error{"device_state_unavailable", "Device recovery claim policy is invalid"});
+            operation_size = record.at("operationSize").get<std::uint64_t>();
+            if (record.at("owner").get<std::string>() != owner ||
+                record.at("operationId").get<std::string>() != operation_id ||
+                record.at("identity").get<std::string>() != target_identity(**connection, *description) ||
+                operation_size == 0U || operation_size > description->size_bytes ||
+                operation_size % (*connection)->device.transport->sector_size() != 0U)
+                return std::unexpected(
+                    Error{"device_recovery_identity", "selected device target does not match the recovery record"});
+            const auto state = record.at("state").get<std::string>();
+            if (state != "prepared" && state != "recovery_required")
+                return std::unexpected(
+                    Error{"device_operation_terminal", "this operation is complete; recovery must not replay it"});
+        } catch (const Json::exception &error) {
+            return std::unexpected(Error{"device_state_unavailable",
+                                         std::format("device recovery record {}/operation.json is malformed: {}",
+                                                     directory->filename().string(), error.what())});
+        }
+        if (auto clear = require_clear_carrier(implementation_->directory / "operations", carrier_fence(**connection),
+                                               directory->filename().string());
+            !clear)
+            return clear;
+        std::error_code dir_error;
+        for (std::filesystem::directory_iterator at{*directory, dir_error}, end; !dir_error && at != end;
+             at.increment(dir_error)) {
+            if (at->path().extension() == ".axkjournal" && at->is_regular_file(dir_error) && !at->is_symlink(dir_error))
+                paths.push_back(at->path());
+        }
+        if (!dir_error && paths.empty() && record.value("state", "") == "prepared") {
+            record["state"] = "no_write";
+            record["fenced"] = true;
+            record["updatedAt"] = operation_timestamp_ms();
+            return save_json(*directory / "operation.json", record, false);
+        }
+        if (dir_error || paths.size() != 1U)
+            return std::unexpected(Error{"device_recovery_required", "a unique complete device journal is required"});
+        auto active_ops = implementation_->active_operations;
+        {
+            const std::scoped_lock active_lock{active_ops->mutex};
+            active_ops->keys.insert(key);
+            active_guard = ActiveOperationGuard{active_ops, key};
+        }
+    }
+    if (formatting) {
+        try {
             if ((*connection).use_count() > 2U)
                 return std::unexpected(Error{"device_busy", "Recovery requires a fresh read-only connection"});
             if (auto fresh = format_detail::require_fresh(**connection); !fresh)
@@ -333,10 +457,10 @@ Result<void> DeviceSessionManager::recover(std::string_view operation_id, std::s
                 return std::unexpected(inspected.error());
             if (auto checked = format_detail::require_safe(*inspected); !checked)
                 return checked;
-            if (record->at("targetOffset") != description->offset ||
-                record->at("targetSize") != description->size_bytes ||
-                record->at("targetSectorSize") != description->sector_size ||
-                record->at("recoveryMembership") != inspected->recovery_membership)
+            if (record.at("targetOffset") != description->offset ||
+                record.at("targetSize") != description->size_bytes ||
+                record.at("targetSectorSize") != description->sector_size ||
+                record.at("recoveryMembership") != inspected->recovery_membership)
                 return std::unexpected(
                     Error{"device_recovery_identity", "Recovery carrier membership or target bounds changed"});
             auto candidate = (*connection)->device.candidate;
@@ -345,31 +469,12 @@ Result<void> DeviceSessionManager::recover(std::string_view operation_id, std::s
                 return std::unexpected(Error{"device_format_confirmation",
                                              "Fresh device-specific typed recovery confirmation is required"});
             safety = std::move(*inspected);
+        } catch (const Json::exception &error) {
+            return std::unexpected(Error{"device_state_unavailable",
+                                         std::format("device recovery record {}/operation.json is malformed: {}",
+                                                     directory->filename().string(), error.what())});
         }
-    } catch (const Json::exception &error) {
-        return std::unexpected(
-            Error{"device_state_unavailable", std::format("device recovery record {}/operation.json is malformed: {}",
-                                                          directory->filename().string(), error.what())});
     }
-    {
-        const std::scoped_lock admission{implementation_->operation_admission};
-        if (auto clear = require_clear_carrier(implementation_->directory / "operations", carrier_fence(**connection),
-                                               directory->filename().string());
-            !clear)
-            return clear;
-    }
-    std::vector<std::filesystem::path> paths;
-    std::error_code error;
-    for (std::filesystem::directory_iterator at{*directory, error}, end; !error && at != end; at.increment(error)) {
-        if (at->path().extension() == ".axkjournal" && at->is_regular_file(error) && !at->is_symlink(error))
-            paths.push_back(at->path());
-    }
-    if (!error && paths.empty() && record->value("state", "") == "prepared") {
-        (*record)["state"] = "no_write";
-        return save_json(*directory / "operation.json", *record, false);
-    }
-    if (error || paths.size() != 1U)
-        return std::unexpected(Error{"device_recovery_required", "a unique complete device journal is required"});
     auto guards = load_guards(*directory);
     if (!guards)
         return std::unexpected(guards.error());
@@ -440,10 +545,20 @@ Result<void> DeviceSessionManager::recover(std::string_view operation_id, std::s
             !compared)
             return compared;
     } else {
-        if (auto recognized =
-                journal_io::recognize_uncommitted_target(mutation, paths.front(), *journal, 1024U * 1024U);
-            !recognized)
-            return recognized;
+        if (!allow_torn_patched_sectors) {
+            if (auto recognized =
+                    journal_io::recognize_uncommitted_target(mutation, paths.front(), *journal, 1024U * 1024U);
+                !recognized) {
+                if (recognized.error().code == "alteration_journal_unavailable") {
+                    return std::unexpected(Error{
+                        "device_recovery_torn_sectors",
+                        "Patched sectors contain unexpected or torn flash bytes while all untouched guard sectors "
+                        "match. Reconnect and confirm torn-sector overwrite to restore original bytes, or abandon "
+                        "this interrupted operation."});
+                }
+                return recognized;
+            }
+        }
         if (cancellation.is_cancelled())
             return std::unexpected(Error{"operation_cancelled", "Recovery cancelled before first restoration write"});
         if (auto restored = journal_io::restore_original_bytes(

@@ -30,6 +30,14 @@ struct DeviceIdentityDetails {
     std::string usb_product_id;
 };
 
+struct DeviceHostVolume {
+    std::string device;
+    std::string mount_point;
+    std::string filesystem;
+    std::string label;
+    bool mounted{true};
+};
+
 struct DeviceCandidate {
     std::string id;
     std::string model;
@@ -37,13 +45,24 @@ struct DeviceCandidate {
     std::uint64_t size_bytes{};
     std::uint32_t sector_size{};
     DeviceIdentityDetails identity{};
+    bool removable{};
+    std::vector<DeviceHostVolume> host_volumes{};
 };
 
-struct DeviceHostVolume {
-    std::string device;
-    std::string mount_point;
-    std::string filesystem;
-    std::string label;
+struct DeviceContentPartition {
+    std::uint32_t index{};
+    std::string name;
+    std::uint32_t volume_count{};
+    std::vector<std::string> volume_names;
+};
+
+struct DeviceContentInspection {
+    std::string session_id;
+    std::string target_id;
+    bool openable{};
+    std::string detected_format;
+    std::string summary;
+    std::vector<DeviceContentPartition> partitions;
 };
 
 struct DeviceWriteSafety {
@@ -89,6 +108,7 @@ class DeviceTransport : public RandomAccessReader {
     virtual std::string media_identity() const = 0;
     virtual std::uint32_t sector_size() const noexcept = 0;
     virtual bool has_write_handle() const { return false; }
+    virtual bool invalidated() const noexcept { return true; }
     virtual Result<DeviceWriteSafety> inspect_write_safety() const {
         return std::unexpected(Error{"device_format_unavailable", "Native format safety inspection is unavailable"});
     }
@@ -110,12 +130,16 @@ class DeviceProvider {
   public:
     virtual ~DeviceProvider() = default;
     virtual bool available() const noexcept { return true; }
+    virtual bool formatting_supported() const noexcept { return true; }
+    virtual std::optional<std::string> formatting_unavailable_reason() const { return std::nullopt; }
+    virtual std::optional<std::string> carrier_identity_for_candidate(std::string_view) const { return std::nullopt; }
     virtual Result<std::vector<DeviceCandidate>> list() = 0;
     virtual Result<ConnectedDevice> connect(std::string_view candidate_id, std::string_view layout,
                                             std::string_view xml) = 0;
 };
 
-[[nodiscard]] std::shared_ptr<DeviceProvider> native_device_provider(const std::filesystem::path &helper_path = {});
+[[nodiscard]] std::shared_ptr<DeviceProvider> native_device_provider(const std::filesystem::path &helper_path = {},
+                                                                     std::uint64_t parent_window = 0U);
 [[nodiscard]] bool native_device_writes_qualified() noexcept;
 
 struct DeviceSessionSummary {
@@ -154,6 +178,9 @@ class DeviceSessionManager {
 
     [[nodiscard]] bool enabled() const noexcept;
     [[nodiscard]] bool writes_supported() const noexcept;
+    [[nodiscard]] bool formatting_supported() const noexcept;
+    [[nodiscard]] std::optional<std::string> formatting_unavailable_reason() const;
+    void set_idle_image_reaper(std::function<void()> reaper);
     [[nodiscard]] Result<std::vector<DeviceCandidate>> list(std::string_view owner);
     [[nodiscard]] Result<DeviceSessionSummary> connect(std::string_view candidate_id, std::string_view owner,
                                                        std::string_view layout = "raw", std::string_view xml = {});
@@ -167,7 +194,12 @@ class DeviceSessionManager {
                                                 const CancellationToken &cancellation = {},
                                                 ProgressSink *progress = nullptr);
     [[nodiscard]] Result<OpenedDeviceSource> open_source(std::string_view session_id, std::string_view target_id,
-                                                         std::string_view owner);
+                                                         std::string_view owner,
+                                                         const CancellationToken &cancellation = {});
+    [[nodiscard]] Result<DeviceContentInspection> inspect_target_contents(std::string_view session_id,
+                                                                          std::string_view target_id,
+                                                                          std::string_view owner,
+                                                                          const CancellationToken &cancellation = {});
     // Admission verifies metadata against fresh bytes and retains the exclusive
     // connection lock for the returned target's lifetime.
     [[nodiscard]] Result<std::shared_ptr<MutationTarget>> begin_mutation(std::string_view session_id,
@@ -180,14 +212,21 @@ class DeviceSessionManager {
           const std::function<void()> &on_rollback_verified,
           const std::function<Result<void>(std::shared_ptr<const RandomAccessReader>)> &admit_frozen,
           const std::function<Result<void>()> &admit_forward = {});
-    [[nodiscard]] Result<std::vector<DeviceOperationStatus>> operations(std::string_view owner) const;
+    [[nodiscard]] Result<std::vector<DeviceOperationStatus>>
+    operations(std::string_view owner,
+               const std::function<void(std::string_view, std::string_view)> &on_corrupt_record = {}) const;
     // Host metadata only: fences an unstarted request so delayed submission
     // cannot write after an absent/no-write result has been acknowledged.
     [[nodiscard]] Result<DeviceOperationStatus> resolve(std::string_view operation_id, std::string_view owner);
+    // Explicitly abandons a pending interrupted operation (prepared/recovery_required)
+    // when rollback is impossible or undesired, unblocking the carrier and USB reader.
+    [[nodiscard]] Result<DeviceOperationStatus> abandon(std::string_view operation_id, std::string_view owner,
+                                                        bool data_loss_acknowledged);
     [[nodiscard]] Result<void> recover(std::string_view operation_id, std::string_view session_id,
                                        std::string_view target_id, std::string_view owner,
                                        bool exclusive_use_acknowledged, std::string_view confirmation_text = {},
-                                       bool data_loss_acknowledged = false, const CancellationToken &cancellation = {});
+                                       bool data_loss_acknowledged = false, const CancellationToken &cancellation = {},
+                                       bool allow_torn_patched_sectors = false);
 
   private:
     friend class DeviceFormatService;

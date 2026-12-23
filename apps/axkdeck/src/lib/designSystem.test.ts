@@ -116,16 +116,16 @@ describe('design system contract', () => {
     });
 
     it('defines approved contrast and interaction roles once', () => {
-        expect(definitions.get('--color-warning')).toBe('#d4b26e');
-        expect(definitions.get('--color-action-text')).toBe('#0e1215');
-        expect(definitions.get('--color-text-inverse')).toBe('#f5f7fa');
-        expect(definitions.get('--color-danger-surface')).toBe('#873238');
-        expect(definitions.get('--color-danger-surface-hover')).toBe('#993c42');
-        expect(definitions.get('--color-danger-border')).toBe('#b85c62');
-        expect(definitions.get('--color-control-border')).toBe('#5e6a77');
+        expect(definitions.get('--color-warning')).toBe('#dfbd7b');
+        expect(definitions.get('--color-action-text')).toBe('#0b0d0f');
+        expect(definitions.get('--color-text-inverse')).toBe('#ffffff');
+        expect(definitions.get('--color-danger-surface')).toBe('rgb(151 48 48 / 72%)');
+        expect(definitions.get('--color-danger-surface-hover')).toBe('rgb(177 57 57 / 82%)');
+        expect(definitions.get('--color-danger-border')).toBe('rgb(222 91 91 / 70%)');
+        expect(definitions.get('--color-control-border')).toBe('#3d4448');
         expect(definitions.get('--state-hover-surface')).toBe('var(--color-panel-raised)');
         expect(definitions.get('--state-selected-surface')).toBe('var(--color-selection)');
-        expect(definitions.get('--state-active-border')).toBe('var(--color-accent)');
+        expect(definitions.get('--state-active-border')).toBe('rgb(104 151 187 / 68%)');
         expect(definitions.get('--state-focus')).toBe('var(--color-accent)');
         expect(app).toMatch(
             /\.primary-button\s*\{[^}]*color:\s*var\(--color-text-inverse\)[^}]*background:\s*var\(--action-primary-background\)/s,
@@ -134,8 +134,10 @@ describe('design system contract', () => {
 
     it('separates shared command paints from decorative and blue action roles', () => {
         for (const name of [
-            '--color-primary',
-            '--color-primary-hover',
+            '--color-primary-start',
+            '--color-primary-end',
+            '--color-primary-hover-start',
+            '--color-primary-hover-end',
             '--color-primary-border',
             '--color-secondary',
             '--color-secondary-hover',
@@ -145,10 +147,14 @@ describe('design system contract', () => {
             );
             expect(owners, name).toEqual(['app.css']);
         }
-        expect(definitions.get('--action-primary-background')).toBe('var(--color-primary)');
-        expect(definitions.get('--action-primary-hover-background')).toBe('var(--color-primary-hover)');
+        expect(definitions.get('--action-primary-background')).toBe(
+            'linear-gradient(135deg, var(--color-primary-start), var(--color-primary-end))',
+        );
+        expect(definitions.get('--action-primary-hover-background')).toMatch(
+            /^linear-gradient\(\s*135deg,\s*var\(--color-primary-hover-start\),\s*var\(--color-primary-hover-end\)\s*\)$/,
+        );
         expect(app).toMatch(
-            /\.secondary-button\s*\{[^}]*color:\s*var\(--color-text-strong\)[^}]*background:\s*var\(--color-secondary\)/s,
+            /\.secondary-button\s*\{[^}]*color:\s*var\(--color-text\)[^}]*background:\s*var\(--color-secondary\)/s,
         );
         expect(app).toMatch(
             /\.secondary-button:hover:not\(:disabled\):not\(\[aria-disabled='true'\]\)\s*\{[^}]*background:\s*var\(--color-secondary-hover\)/s,
@@ -169,9 +175,10 @@ describe('design system contract', () => {
         );
         expect(localCommandPaints).toEqual([]);
         const workspace = sources.find(({ path }) => path.endsWith('/WorkspaceShell.svelte'))!;
-        expect(workspace.source).toContain('--workspace-mode-background: var(--action-primary-background)');
-        expect(workspace.source).toContain('--workspace-mode-background: var(--workspace-accent)');
-        expect(workspace.source).toContain('--workspace-mode-text: var(--color-action-text)');
+        expect(workspace.source).toContain('--workspace-mode-background: rgb(204 120 50 / 24%)');
+        expect(workspace.source).toContain('--workspace-mode-text: #f5d8b8');
+        expect(workspace.source).toContain('--workspace-mode-background: rgb(88 189 180 / 20%)');
+        expect(workspace.source).toContain('--workspace-mode-text: #ccf0ec');
         expect(app).not.toMatch(/\.(?:brand-mark|play-button)\s*\{/);
     });
 

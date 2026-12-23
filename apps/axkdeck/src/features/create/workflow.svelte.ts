@@ -2,9 +2,11 @@ import type { DeviceService } from '../../lib/httpDevices';
 import type { DeviceInspection, DeviceFormatPlan, DeviceFormatResult } from '../../lib/httpDeviceFormatting';
 import { definiteDeviceRefusal } from '../../lib/httpDeviceFormatting';
 import type { ImageSessionWorkflow } from '../image-session/workflow.svelte';
+import type { ImageSessionPreparation } from '../image-session/actions';
 import type { JobState } from '../../lib/transport';
 import { randomIdempotencyKey } from '../../lib/httpTransportWire';
 import { userFacingMessage } from '../../lib/userFacingMessage';
+import { formatDeviceDisplayName } from '../dialogs/deviceDisplayName';
 import { CreateDeviceSelection } from './deviceSelection.svelte';
 import type { SourceTab } from '../dialogs/sourceTabs';
 
@@ -24,6 +26,7 @@ export class CreateWorkflow {
     visible = $state(false);
     phase = $state<Phase>('editing');
     status = $state('');
+    statusIsError = $state(false);
     inspection = $state<DeviceInspection | null>(null);
     plan = $state<DeviceFormatPlan | null>(null);
     partitionCount = $state(1);
@@ -33,7 +36,6 @@ export class CreateWorkflow {
     operationId = $state('');
     job = $state<JobState | null>(null);
     result = $state<DeviceFormatResult | null>(null);
-    private reopenRequired = false;
     imageBusy = $state(false);
     imageCancellable = $state(true);
     cancelImage: (() => Promise<void>) | null = null;
@@ -56,6 +58,7 @@ export class CreateWorkflow {
     }
     get canReview() {
         return (
+            this.selection.formattingSupported &&
             this.phase === 'editing' &&
             !this.busy &&
             !!this.inspection &&
@@ -77,10 +80,10 @@ export class CreateWorkflow {
         this.visible = true;
         this.phase = 'editing';
         this.status = '';
+        this.statusIsError = false;
         this.operationId = '';
         this.job = null;
         this.result = null;
-        this.reopenRequired = false;
         this.selection.tab = 'Image';
         this.invalidate();
         await this.selection.initialize();
@@ -230,18 +233,23 @@ export class CreateWorkflow {
                     partitionCount: this.plan.partitionCount,
                 };
             this.phase = 'complete';
-            await this.openFormatted();
-        } else if (['NO_WRITE', 'ROLLED_BACK'].includes(operation.state)) {
+            this.status = 'Format verified';
+            this.statusIsError = false;
+        } else if (['NO_WRITE', 'ROLLED_BACK', 'ABANDONED'].includes(operation.state)) {
             this.phase = 'editing';
             this.invalidate();
             await this.selection.release();
+            this.statusIsError = false;
             this.status =
                 operation.state === 'NO_WRITE'
                     ? 'No device write was admitted. Select and inspect the device again.'
-                    : 'Original device bytes were restored. Select and inspect the device again.';
+                    : operation.state === 'ABANDONED'
+                      ? 'Interrupted operation was abandoned. Select and inspect the device again.'
+                      : 'Original device bytes were restored. Select and inspect the device again.';
         } else {
             this.phase = 'recovery';
             await this.selection.release();
+            this.statusIsError = true;
             this.status = 'Recovery is required. Retain the journal and open Device operation status.';
         }
     }
@@ -270,31 +278,78 @@ export class CreateWorkflow {
         this.visible = false;
         this.invalidate();
     }
-    async openFormatted() {
+    async openFormatted(options: { writable?: boolean } = { writable: true }) {
         if (this.phase !== 'complete' || !this.inspection) return;
+        const writable = options.writable ?? true;
         this.phase = 'opening';
+        this.statusIsError = false;
+        this.status = writable
+            ? 'Authorizing write access (approve OS prompt if requested)...'
+            : 'Opening formatted device read-only...';
         try {
-            if (this.reopenRequired || !this.selection.connection) await this.selection.reconnect(this.inspection);
+            // Always reconnect onto a fresh read-only handle after formatting so Read-Only
+            // never retains an exclusive format-mode handle and Read & Write authorizes
+            // cleanly without a stale initialization claim.
+            await this.selection.reconnect(this.inspection);
             const connection = this.selection.connection!;
             const target = this.selection.target!;
-            await this.images.open([
-                {
-                    kind: 'device',
-                    reference: { sessionId: connection.sessionId, targetId: target.id },
-                    displayName: `${connection.candidate.model} / ${target.label}`,
-                },
-            ]);
+            const prepare: ImageSessionPreparation | undefined = writable
+                ? async (image, onProgress) => {
+                      if (image.format !== 'sfs')
+                          throw new Error('The formatted target is not recognized as Yamaha SFS.');
+                      this.status = 'Authorizing write access (approve OS prompt if requested)...';
+                      await this.selection.service!.authorize(connection.sessionId, target.id, (progress) => {
+                          if (progress.label) this.status = progress.label;
+                          onProgress?.(progress);
+                      });
+                  }
+                : undefined;
+            await this.images.open(
+                [
+                    {
+                        kind: 'device',
+                        reference: { sessionId: connection.sessionId, targetId: target.id },
+                        displayName: formatDeviceDisplayName(
+                            connection.candidate.model,
+                            connection.candidate.serial,
+                            target.label,
+                        ),
+                    },
+                ],
+                undefined,
+                prepare
+                    ? async (candidate) => {
+                          this.images.openProgressCancellable = false;
+                          this.images.openProgressLabel = 'Authorizing write access';
+                          this.images.openProgressCompleted = 0;
+                          this.images.openProgressTotal = undefined;
+                          await prepare(candidate, (progress) => {
+                              this.images.openProgressLabel = progress.label;
+                              this.images.openProgressCompleted = progress.completed;
+                              this.images.openProgressTotal = progress.total;
+                          });
+                      }
+                    : undefined,
+            );
             if (
                 this.images.location?.kind !== 'device' ||
                 this.images.location.reference.sessionId !== connection.sessionId ||
                 this.images.location.reference.targetId !== target.id
             )
-                throw new Error('Formatting completed, but reopening failed. Retry Open; do not format again.');
+                throw new Error(
+                    this.images.status ||
+                        'Formatting completed, but reopening failed. Retry Open; do not format again.',
+                );
             this.selection.connection = null;
             this.visible = false;
-            this.images.setStatus('Device formatted as empty Yamaha SFS.');
+            this.images.setStatus(
+                writable
+                    ? 'Device formatted as empty Yamaha SFS (Read & Write).'
+                    : 'Device formatted as empty Yamaha SFS (Read-Only).',
+            );
         } catch (error) {
-            this.reopenRequired = true;
+            await this.images.cleanupOpen?.();
+            this.statusIsError = true;
             this.status = userFacingMessage(error);
         } finally {
             this.phase = 'complete';
@@ -313,7 +368,8 @@ export class CreateWorkflow {
         if (job.status === 'completed') {
             this.result = job.result as DeviceFormatResult;
             this.phase = 'complete';
-            await this.openFormatted();
+            this.status = 'Format verified';
+            this.statusIsError = false;
         } else {
             this.job = null;
             await this.resolveOperation();

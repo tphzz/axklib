@@ -90,6 +90,39 @@ void test_exchange(Access access) {
         CHECK((::fcntl(opened->get(), F_GETFD) & FD_CLOEXEC) != 0);
 }
 
+void test_exclusive_readonly_exchange() {
+    unsigned calls{};
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    auto opened = linux_authorization_exchange(
+        "/dev/test", Access::ReadOnly, deadline,
+        [&](DBusMessage *request, AuthorizationDeadline until) -> Result<DbusMessage> {
+            CHECK(until == deadline);
+            if (++calls == 1U)
+                return paths();
+            CHECK(std::string_view(dbus_message_get_member(request)) == "OpenDevice");
+            DBusMessageIter args{}, array{}, entry{}, value{};
+            dbus_message_iter_init(request, &args);
+            const char *mode = nullptr;
+            dbus_message_iter_get_basic(&args, &mode);
+            CHECK(std::string_view(mode) == "r");
+            dbus_message_iter_next(&args);
+            dbus_message_iter_recurse(&args, &array);
+            dbus_message_iter_recurse(&array, &entry);
+            dbus_message_iter_next(&entry);
+            dbus_message_iter_recurse(&entry, &value);
+            dbus_int32_t flags{};
+            dbus_message_iter_get_basic(&value, &flags);
+            CHECK((flags & O_ACCMODE) == 0);
+            CHECK((flags & O_EXCL) != 0);
+            CHECK((flags & O_DIRECT) == 0);
+            CHECK((flags & O_CLOEXEC) != 0);
+            return descriptor(O_RDONLY);
+        },
+        true);
+    CHECK(opened.has_value());
+    CHECK(calls == 2U);
+}
+
 void test_failures() {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
     auto wrong_access = linux_authorization_exchange(
@@ -142,6 +175,7 @@ int main() {
     test_exchange(Access::ReadOnly);
     test_exchange(Access::ReadWrite);
     test_exchange(Access::ReadWriteUnmounted);
+    test_exclusive_readonly_exchange();
     test_failures();
     return finish_tests();
 }

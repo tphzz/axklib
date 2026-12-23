@@ -105,7 +105,7 @@ async function geometry(page, zoom) {
     assert.ok(result.panel.bottom <= result.footer.y + 1, 'Content must not overlap the status footer');
     near(result.footer.bottom, result.editor.bottom, 'Footer must stay inside lower editor pane');
     for (const header of result.headers) {
-        assert.deepEqual(header.indicator, { left: '0px', right: '0px', height: '2px', radius: '0px', color: 'rgb(101, 147, 184)', opacity: '1', fontSize: '11px' }, 'Every editable Program row uses the shared full-width blue tab grammar');
+        assert.deepEqual(header.indicator, { left: '0px', right: '0px', height: '2px', radius: '0px', color: 'rgba(104, 151, 187, 0.68)', opacity: '1', fontSize: '11px' }, 'Every editable Program row uses the shared full-width blue tab grammar');
         assert.ok(header.tabs.width >= header.activeTab.width - 1, `Active tab must fit visible strip: ${JSON.stringify(header)}`);
         assert.ok(header.activeTab.x >= header.tabs.x - 1 && header.activeTab.right <= header.tabs.right + 1, 'Active tab must be revealed within the strip');
         assert.ok(header.tabs.right <= header.tools.x + 1, 'Tabs and actions must not overlap');

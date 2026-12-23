@@ -45,7 +45,7 @@ describe('physical write identities', () => {
         tracking.reconcile('format-id');
         expect(tracking.begin('image', 'images.alter', 'other-id')).toBe('other-id');
     });
-    it('refuses an unpersisted target write before submission', () => {
+    it('refuses an unpersisted target write before submission without leaving phantom in-memory state', () => {
         const tracking = new DeviceWriteTracking({
             getItem: () => null,
             setItem: () => {
@@ -53,5 +53,16 @@ describe('physical write identities', () => {
             },
         } as unknown as Storage);
         expect(() => tracking.beginTarget('USB target', 'devices.sfs.format', 'format-id')).toThrow('Storage full');
+        expect(tracking.pending()).toEqual([]);
+    });
+    it('quarantines corrupt localStorage without crashing startup and blocks writes until reconciled', () => {
+        localStorage.setItem('axkdeck.device-operations', '{corrupt-json');
+        const tracking = new DeviceWriteTracking(localStorage);
+        expect(tracking.hasCorruptStorage()).toBe(true);
+        tracking.bind('image', source);
+        expect(() => tracking.begin('image', 'images.alter', 'next-id')).toThrow('unreadable');
+        tracking.clearCorruptStorage();
+        expect(tracking.hasCorruptStorage()).toBe(false);
+        expect(tracking.begin('image', 'images.alter', 'next-id')).toBe('next-id');
     });
 });

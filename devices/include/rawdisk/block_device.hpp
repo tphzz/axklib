@@ -81,6 +81,19 @@ class BlockDevice {
     std::mutex mutex_;
 };
 
+// Advisory unprivileged OS volume observation collected during device enumeration
+// for UI disambiguation and default filtering. Never a substitute for destructive
+// format mount-safety inspection (see rawdisk/inspection.hpp).
+struct HostVolumeSummary {
+    std::string device{};      // Native volume device path when available (for example, /dev/sdb1 or /dev/disk4s1).
+    std::string mount_point{}; // Active mount path or drive root when mounted (empty if unmounted).
+    std::string filesystem{};  // e.g. NTFS, exFAT, FAT32, ext4, apfs, hfs, swap
+    std::string label{};       // OS volume label when known
+    bool mounted = false;
+
+    friend bool operator==(const HostVolumeSummary &, const HostVolumeSummary &) = default;
+};
+
 struct DeviceInfo {
     std::string path;   // \\.\PhysicalDrive2 | /dev/sdb | /dev/rdisk4
     std::string model;  // vendor + product as reported by the reader
@@ -90,9 +103,18 @@ struct DeviceInfo {
     bool removable = false;
     std::string carrier_id{};    // OS USB parent identity; shared by all LUNs/slices
     std::string connection_id{}; // OS instance identity, not a card content hash
+    std::vector<HostVolumeSummary> host_volumes{};
 
     friend bool operator==(const DeviceInfo &, const DeviceInfo &) = default;
 };
+
+// Compares immutable hardware and OS connection identity fields, ignoring advisory
+// host_volumes snapshots that change when OS partitions mount or unmount.
+[[nodiscard]] inline bool same_device_identity(const DeviceInfo &a, const DeviceInfo &b) noexcept {
+    return a.path == b.path && a.model == b.model && a.serial == b.serial && a.size_bytes == b.size_bytes &&
+           a.sector_size == b.sector_size && a.removable == b.removable && a.carrier_id == b.carrier_id &&
+           a.connection_id == b.connection_id;
+}
 
 // USB whole disks with media present (card inserted). Never needs elevated privileges.
 Result<std::vector<DeviceInfo>> list_usb_devices() noexcept;

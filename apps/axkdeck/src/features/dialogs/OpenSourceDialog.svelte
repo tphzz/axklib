@@ -6,6 +6,8 @@
     import StorageBrowserPanel from '../../lib/components/StorageBrowserPanel.svelte';
     import OpenSourceImagePanel from './OpenSourceImagePanel.svelte';
     import DeviceTargetDetails from './DeviceTargetDetails.svelte';
+    import DeviceIdentity from './DeviceIdentity.svelte';
+    import { classifyDeviceCandidate } from './devicePresentation';
     import { deviceTargetLabel } from './deviceTargetPresentation';
     import { useDevices } from '../physical-devices/workflow.svelte';
     import { OpenSourceWorkflow } from './openSource.svelte';
@@ -48,6 +50,9 @@
         },
     );
     let fileInput = $state<HTMLInputElement>();
+    const selectedClassification = $derived(
+        workflow.selectedCandidate ? classifyDeviceCandidate(workflow.selectedCandidate, 'open') : null,
+    );
     onMount(() => {
         void workflow.initialize();
     });
@@ -123,7 +128,7 @@
                                 <button
                                     class="secondary-button"
                                     type="button"
-                                    disabled={workflow.busy || workflow.connectionBlocksControls}
+                                    disabled={workflow.busy || workflow.inspecting || workflow.connectionBlocksControls}
                                     onclick={() => fileInput?.click()}
                                     ><Icon name="folder-open" size={14} /> Browse</button
                                 >
@@ -144,6 +149,7 @@
                     {/if}
                     <DevicePicker
                         id={`open-device-${tab.replaceAll(' ', '-')}`}
+                        mode="open"
                         candidates={workflow.visibleCandidates}
                         value={tab === 'Device'
                             ? workflow.candidateId
@@ -152,15 +158,20 @@
                               : workflow.xmlCandidateId}
                         disabled={workflow.busy ||
                             workflow.listing ||
+                            workflow.inspecting ||
                             workflow.connectionBlocksControls ||
                             (tab === 'SCSI2SD XML' && !workflow.xml)}
-                        refreshDisabled={workflow.readingConfiguration}
+                        refreshDisabled={workflow.readingConfiguration || workflow.inspecting}
+                        showInspect={true}
+                        inspecting={workflow.inspecting}
+                        inspectDisabled={!workflow.canInspect}
                         onchange={(value) => {
-                            if (tab === 'Device') workflow.candidateId = value;
+                            if (tab === 'Device') void workflow.selectDevice(value);
                             else if (tab === 'SCSI2SDv6') void workflow.selectV6Device(value);
-                            else workflow.xmlCandidateId = value;
+                            else void workflow.selectXmlDevice(value);
                         }}
                         onrefresh={() => void workflow.refresh()}
+                        oninspect={() => void workflow.inspectDevice()}
                     />
                     {#if tab === 'SCSI2SDv6'}
                         <label class="open-source-field"
@@ -179,6 +190,7 @@
                                 disabled={workflow.busy ||
                                     workflow.listing ||
                                     workflow.readingConfiguration ||
+                                    workflow.inspecting ||
                                     !workflow.v6Targets.length}
                             />
                         </label>
@@ -195,7 +207,7 @@
                             <SelectControl
                                 label="SCSI target"
                                 value={workflow.xmlTargetId}
-                                onchange={(value) => (workflow.xmlTargetId = value)}
+                                onchange={(value) => void workflow.selectXmlTarget(value)}
                                 options={[
                                     { value: '', label: 'Select a configured target' },
                                     ...workflow.xmlTargets.map((target, index) => ({
@@ -208,6 +220,7 @@
                                 disabled={!workflow.xml ||
                                     workflow.busy ||
                                     workflow.validating ||
+                                    workflow.inspecting ||
                                     workflow.connectionBlocksControls}
                             />
                         </label>
@@ -228,6 +241,7 @@
                                 disabled={workflow.busy ||
                                     workflow.listing ||
                                     workflow.validating ||
+                                    workflow.inspecting ||
                                     workflow.connectionBlocksControls ||
                                     workflow.readingConfiguration}
                                 onclick={() => (workflow.access = 'read-only')}>Read only</button
@@ -238,6 +252,7 @@
                                 disabled={workflow.busy ||
                                     workflow.listing ||
                                     workflow.validating ||
+                                    workflow.inspecting ||
                                     workflow.connectionBlocksControls ||
                                     workflow.readingConfiguration ||
                                     !!workflow.writeUnavailableReason}
@@ -258,6 +273,7 @@
                                     disabled={workflow.busy ||
                                         workflow.listing ||
                                         workflow.validating ||
+                                        workflow.inspecting ||
                                         workflow.connectionBlocksControls ||
                                         workflow.readingConfiguration ||
                                         !workflow.selectedCandidate ||
@@ -270,23 +286,86 @@
                             </p>
                         {/if}
                     </div>
+                    {#if selectedClassification?.cautionBanner}
+                        <div class="open-source-caution" role="note">
+                            <Icon name="triangle-alert" size={14} />
+                            <span>{selectedClassification.cautionBanner}</span>
+                        </div>
+                    {/if}
                     {#if workflow.selectedCandidate}
-                        <dl class="open-source-identity">
-                            <dt>Model</dt>
-                            <dd>{workflow.selectedCandidate.model}</dd>
-                            <dt>Serial</dt>
-                            <dd>{workflow.selectedCandidate.serial}</dd>
-                            <dt>Capacity</dt>
-                            <dd>{workflow.selectedCandidate.sizeBytes} bytes</dd>
-                            <dt>Access</dt>
-                            <dd>{workflow.access === 'read-write' ? 'Read & write' : 'Read-only'}</dd>
-                        </dl>
+                        <div class="open-source-details">
+                            <DeviceIdentity candidate={workflow.selectedCandidate} />
+                            <dl class="open-source-access-row">
+                                <dt>Access</dt>
+                                <dd>{workflow.access === 'read-write' ? 'Read & write' : 'Read-only'}</dd>
+                            </dl>
+                        </div>
+                    {/if}
+                    {#if workflow.tab === tab && workflow.inspectionResult}
+                        <section
+                            class="open-source-inspection"
+                            class:inspection-supported={workflow.inspectionResult.openable}
+                            class:inspection-unsupported={!workflow.inspectionResult.openable}
+                            aria-label="Detected sampler contents"
+                        >
+                            <div class="inspection-header">
+                                <Icon
+                                    name={workflow.inspectionResult.openable ? 'hard-drive' : 'triangle-alert'}
+                                    size={14}
+                                />
+                                <strong>{workflow.inspectionResult.detectedFormat}</strong>
+                                <span class="inspection-status">
+                                    {workflow.inspectionResult.openable ? 'Supported sampler media' : 'Not openable'}
+                                </span>
+                            </div>
+                            {#if workflow.inspectionResult.partitions.length === 0}
+                                <p class="inspection-summary">{workflow.inspectionResult.summary}</p>
+                            {:else}
+                                <ul class="inspection-partitions">
+                                    {#each workflow.inspectionResult.partitions as partition (partition.index)}
+                                        <li>
+                                            <span class="inspection-partition-name"
+                                                >{partition.name || `Partition ${partition.index + 1}`}</span
+                                            >
+                                            <span class="inspection-partition-volumes">
+                                                {#if partition.volumeCount === 0}
+                                                    Empty
+                                                {:else}
+                                                    {partition.volumeCount}
+                                                    {partition.volumeCount === 1 ? 'volume' : 'volumes'}:
+                                                    {partition.volumeNames.join(', ')}{partition.volumeCount >
+                                                    partition.volumeNames.length
+                                                        ? ', …'
+                                                        : ''}
+                                                {/if}
+                                            </span>
+                                        </li>
+                                    {/each}
+                                </ul>
+                            {/if}
+                        </section>
+                    {/if}
+                    {#if workflow.statusIsError && workflow.status && workflow.tab === tab}
+                        <div class="open-source-error dialog-error" role="status">
+                            <Icon name="triangle-alert" size={14} />
+                            <span>{workflow.status}</span>
+                        </div>
                     {/if}
                 </div>
                 <footer class="dialog-footer">
-                    <span class="dialog-footer-status" role="status" title={workflow.status}
-                        >{workflow.status ||
-                            (workflow.access === 'read-write' ? 'Read & write access' : 'Read-only access')}</span
+                    <span
+                        class="dialog-footer-status"
+                        class:status-error={workflow.tab === tab &&
+                            !!workflow.inspectionResult &&
+                            !workflow.inspectionResult.openable}
+                        role="status"
+                        title={workflow.statusIsError ? '' : workflow.status}
+                        >{workflow.statusIsError
+                            ? workflow.access === 'read-write'
+                                ? 'Read & write access'
+                                : 'Read-only access'
+                            : workflow.status ||
+                              (workflow.access === 'read-write' ? 'Read & write access' : 'Read-only access')}</span
                     >
                     <div class="dialog-footer-actions">
                         <button
@@ -321,11 +400,14 @@
     .open-source-content {
         flex: 1 1 auto;
         min-height: 0;
-        overflow: auto;
+        overflow-y: auto;
         padding: 12px;
         display: flex;
         flex-direction: column;
-        gap: 12px;
+        gap: 10px;
+    }
+    .open-source-content > * {
+        flex: none;
     }
     .open-source-field {
         display: grid;
@@ -347,16 +429,32 @@
         text-overflow: ellipsis;
         font-size: var(--dialog-body-font-size);
     }
-    .open-source-identity {
+    .open-source-details {
         display: grid;
-        grid-template-columns: 110px minmax(0, 1fr);
-        gap: 8px;
+        gap: 4px;
+        padding: 8px 10px;
+        border-radius: 5px;
+        border: 1px solid var(--color-border);
+        background: var(--color-bg-deep);
+    }
+    .open-source-access-row {
+        display: grid;
+        grid-template-columns: 130px minmax(0, 1fr);
+        gap: 4px 8px;
         margin: 0;
+    }
+    .open-source-access-row dt {
+        color: var(--color-text-muted);
+        font-size: var(--dialog-label-font-size);
+    }
+    .open-source-access-row dd {
+        margin: 0;
+        font-size: var(--dialog-body-font-size);
     }
     .open-source-acknowledgement {
         display: flex;
         align-items: center;
-        min-height: 32px;
+        min-height: 28px;
         font-size: var(--dialog-body-font-size);
     }
     .open-source-acknowledgement label {
@@ -367,17 +465,115 @@
     .open-source-acknowledgement p {
         margin: 0;
     }
-    dt {
-        font-size: var(--dialog-label-font-size);
+    .open-source-caution {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        padding: 8px 10px;
+        border-radius: 5px;
+        border: 1px solid color-mix(in srgb, var(--color-warning) 45%, transparent);
+        background: color-mix(in srgb, var(--color-warning) 10%, transparent);
+        color: var(--color-warning);
+        font-size: var(--dialog-body-font-size);
+        line-height: 1.4;
     }
-    dd {
+    .open-source-error {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        padding: 8px 10px;
+        border-radius: 5px;
+        border: 1px solid color-mix(in srgb, var(--color-danger-border) 65%, transparent);
+        background: color-mix(in srgb, var(--color-danger-surface) 28%, transparent);
+        font-size: var(--dialog-body-font-size);
+        line-height: 1.4;
+        overflow-wrap: anywhere;
+    }
+    .open-source-caution :global(svg),
+    .open-source-error :global(svg),
+    .inspection-header :global(svg) {
+        flex: none;
+        margin-top: 1px;
+    }
+    .open-source-inspection {
+        display: grid;
+        gap: 6px;
+        padding: 8px 10px;
+        border-radius: 5px;
+        border: 1px solid var(--color-border);
+        background: var(--color-bg-deep);
+        font-size: var(--dialog-body-font-size);
+    }
+    .open-source-inspection.inspection-supported {
+        border-color: color-mix(in srgb, var(--color-success) 45%, transparent);
+        background: color-mix(in srgb, var(--color-success) 8%, var(--color-bg-deep));
+    }
+    .open-source-inspection.inspection-supported .inspection-header {
+        color: var(--color-success);
+    }
+    .open-source-inspection.inspection-unsupported {
+        border-color: color-mix(in srgb, var(--color-danger-border) 60%, transparent);
+        background: color-mix(in srgb, var(--color-danger-surface) 20%, transparent);
+    }
+    .inspection-header {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        color: var(--color-text-strong);
+    }
+    .open-source-inspection.inspection-unsupported .inspection-header {
+        color: var(--color-danger);
+    }
+    .inspection-status {
+        margin-left: auto;
+        color: var(--color-text-muted);
+        font-size: var(--dialog-metadata-font-size);
+    }
+    .open-source-inspection.inspection-supported .inspection-status {
+        color: var(--color-success);
+    }
+    .open-source-inspection.inspection-unsupported .inspection-status {
+        color: var(--color-danger);
+    }
+    .status-error {
+        color: var(--color-danger);
+    }
+    .inspection-summary {
         margin: 0;
+        color: var(--color-text);
+        line-height: 1.4;
+        overflow-wrap: anywhere;
+    }
+    .inspection-partitions {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        display: grid;
+        gap: 3px;
+        font-size: var(--dialog-metadata-font-size);
+    }
+    .inspection-partitions li {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+    .inspection-partition-name {
+        color: var(--color-text-strong);
+        font-family: var(--font-mono);
+    }
+    .inspection-partition-volumes {
+        color: var(--color-text-muted);
         overflow-wrap: anywhere;
     }
     @media (max-width: 540px) {
         .open-source-field {
             grid-template-columns: 1fr;
             gap: 4px;
+        }
+    }
+    @media (max-width: 450px) {
+        .open-source-access-row {
+            grid-template-columns: 106px minmax(0, 1fr);
         }
     }
 </style>

@@ -1,9 +1,102 @@
 #include "device_sessions_internal.hpp"
 
 #include <algorithm>
+#include <chrono>
+#include <cstdint>
 #include <format>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace axk::app::device_detail {
+
+std::int64_t operation_timestamp_ms() noexcept {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch())
+        .count();
+}
+
+bool is_ignored_host_metadata_entry(const std::filesystem::directory_entry &entry, std::error_code &error) {
+    if (entry.is_symlink(error) || error)
+        return false;
+    if (!entry.is_regular_file(error) || error)
+        return false;
+    const auto name = entry.path().filename().string();
+    return !name.empty() && (name.front() == '.' || name == "Thumbs.db" || name == "desktop.ini");
+}
+
+void prune_terminal_operations(const std::filesystem::path &root, std::size_t max_terminal) {
+    struct TerminalEntry {
+        std::int64_t updated_at{};
+        std::filesystem::path path;
+    };
+    std::vector<TerminalEntry> terminals;
+    std::vector<std::filesystem::path> empty_debris;
+    std::error_code error;
+    for (std::filesystem::directory_iterator at{root, error}, end; !error && at != end; at.increment(error)) {
+        std::error_code entry_error;
+        if (is_ignored_host_metadata_entry(*at, entry_error) || entry_error)
+            continue;
+        if (at->is_symlink(entry_error) || !at->is_directory(entry_error) || entry_error)
+            continue;
+        bool has_journal = false;
+        for (std::filesystem::directory_iterator child{at->path(), entry_error}, child_end;
+             !entry_error && child != child_end; child.increment(entry_error)) {
+            if (child->path().extension() == ".axkjournal") {
+                has_journal = true;
+                break;
+            }
+        }
+        if (entry_error || has_journal)
+            continue; // Never prune a directory that still holds a journal.
+        const auto record_path = at->path() / "operation.json";
+        const bool has_record = std::filesystem::exists(record_path, entry_error);
+        if (entry_error)
+            continue;
+        if (!has_record) {
+            empty_debris.push_back(at->path());
+            continue;
+        }
+        auto record = load_json(record_path);
+        if (!record)
+            continue; // Never silently discard an unreadable record.
+        try {
+            const auto state = record->at("state").get<std::string>();
+            const bool is_terminal = state == "committed" || state == "rolled_back" || state == "abandoned" ||
+                                     (state == "no_write" && record->value("fenced", false));
+            if (!is_terminal)
+                continue;
+            std::int64_t ts = 0;
+            if (record->contains("updatedAt") && record->at("updatedAt").is_number_integer()) {
+                ts = record->at("updatedAt").get<std::int64_t>();
+            } else {
+                const auto mtime = std::filesystem::last_write_time(record_path, entry_error);
+                if (!entry_error) {
+                    ts = std::chrono::duration_cast<std::chrono::milliseconds>(mtime.time_since_epoch()).count();
+                }
+            }
+            terminals.push_back({ts, at->path()});
+        } catch (const Json::exception &) {
+            continue;
+        }
+    }
+    for (const auto &debris : empty_debris) {
+        std::error_code rm_error;
+        std::filesystem::remove_all(debris, rm_error);
+    }
+    if (terminals.size() <= max_terminal)
+        return;
+    std::ranges::sort(terminals, [](const TerminalEntry &a, const TerminalEntry &b) {
+        if (a.updated_at != b.updated_at)
+            return a.updated_at < b.updated_at;
+        return a.path.filename().string() < b.path.filename().string();
+    });
+    const std::size_t to_remove = terminals.size() - max_terminal;
+    for (std::size_t i = 0U; i < to_remove; ++i) {
+        std::error_code rm_error;
+        std::filesystem::remove_all(terminals[i].path, rm_error);
+    }
+}
+
 std::string carrier_fence(const Connection &connection) {
     const auto &candidate = connection.device.candidate;
     const auto text = Json{{"model", candidate.model},
@@ -19,7 +112,10 @@ Result<void> require_clear_carrier(const std::filesystem::path &directory, std::
     std::error_code error;
     std::size_t count{};
     for (std::filesystem::directory_iterator at{directory, error}, end; !error && at != end; at.increment(error)) {
-        if (++count > 4096U || at->is_symlink(error) || !at->is_directory(error))
+        std::error_code meta_error;
+        if (is_ignored_host_metadata_entry(*at, meta_error))
+            continue;
+        if (meta_error || at->is_symlink(error) || !at->is_directory(error) || error)
             return std::unexpected(
                 Error{"device_state_unavailable", "Device operation storage cannot be safely inspected"});
         const auto record_path = at->path() / "operation.json";
@@ -32,14 +128,20 @@ Result<void> require_clear_carrier(const std::filesystem::path &directory, std::
             if (error)
                 return std::unexpected(
                     Error{"device_state_unavailable", "Unpublished device operation cannot be inspected"});
-            continue;
+            continue; // Unpublished crash debris without a journal does not consume capacity.
         }
+        if (++count > 4096U)
+            return std::unexpected(
+                Error{"device_state_unavailable", "Device operation storage cannot be safely inspected"});
         auto record = load_json(record_path);
         if (!record)
             return std::unexpected(record.error());
         try {
+            (void)record->at("operationId").get<std::string>();
+            (void)record->at("owner").get<std::string>();
+            (void)record->at("kind").get<std::string>();
             const auto state = record->at("state").get<std::string>();
-            if (state == "committed" || state == "rolled_back" ||
+            if (state == "committed" || state == "rolled_back" || state == "abandoned" ||
                 (state == "no_write" && record->value("fenced", false)))
                 continue;
             if (at->path().filename().string() == except_directory)

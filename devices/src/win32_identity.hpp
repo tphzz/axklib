@@ -7,6 +7,7 @@
 #include <expected>
 #include <format>
 #include <string>
+#include <string_view>
 #include <system_error>
 
 namespace rawdisk::detail {
@@ -77,11 +78,29 @@ inline std::error_code win32_identity_mismatch(const DeviceInfo &actual, const D
         return make_error_code(Errc::device_identity_unavailable);
     if (actual.carrier_id != expected.carrier_id || actual.connection_id != expected.connection_id)
         return make_error_code(Errc::device_connection_changed);
-    if (actual.model != expected.model || actual.serial != expected.serial)
+    if (actual.model != expected.model || actual.serial != expected.serial || actual.removable != expected.removable)
         return make_error_code(Errc::device_descriptor_changed);
     if (actual.size_bytes != expected.size_bytes || actual.sector_size != expected.sector_size)
         return make_error_code(Errc::device_geometry_changed);
     return {};
+}
+
+// Normalizes Windows verbatim extended-length paths (for example from canonicalize)
+// back to standard Win32 paths accepted by ShellExecuteExW("runas"):
+// strips the extended-length local drive prefix and converts extended UNC prefixes
+// to standard UNC share syntax, while leaving non-drive device namespace paths intact.
+inline std::wstring normalize_win32_shell_path(std::wstring_view path) {
+    if (path.size() >= 8U && path.substr(0U, 4U) == LR"(\\?\)" && (path[4U] == L'U' || path[4U] == L'u') &&
+        (path[5U] == L'N' || path[5U] == L'n') && (path[6U] == L'C' || path[6U] == L'c') && path[7U] == L'\\') {
+        std::wstring result{LR"(\\)"};
+        result.append(path.substr(8U));
+        return result;
+    }
+    if (path.size() >= 6U && path.substr(0U, 4U) == LR"(\\?\)" &&
+        ((path[4U] >= L'A' && path[4U] <= L'Z') || (path[4U] >= L'a' && path[4U] <= L'z')) && path[5U] == L':') {
+        return std::wstring{path.substr(4U)};
+    }
+    return std::wstring{path};
 }
 
 } // namespace rawdisk::detail

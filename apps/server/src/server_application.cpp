@@ -117,14 +117,18 @@ crow::response ServerApplication::capability_response(const crow::request &reque
                             {"defaultUnsupportedSampleRate", axk::default_sampler_sample_rate},
                             {"supportedOutputSampleWidthsBits", std::move(sample_widths)},
                             {"sampleWidthPolicy", axk::sampler_sample_width_policy}};
-    return json_response(200,
-                         {{"data",
-                           {{"apiVersion", "v1"},
-                            {"operations", std::move(operations)},
-                            {"limits", limits},
-                            {"audioImport", audio_import}}},
-                          {"meta", {{"requestId", id}}}},
-                         id);
+    const auto formatting_reason = devices_.formatting_unavailable_reason();
+    return json_response(
+        200,
+        {{"data",
+          {{"apiVersion", "v1"},
+           {"operations", std::move(operations)},
+           {"limits", limits},
+           {"audioImport", audio_import},
+           {"deviceFormattingSupported", devices_.formatting_supported()},
+           {"deviceFormattingUnavailableReason", formatting_reason ? Json(*formatting_reason) : Json(nullptr)}}},
+         {"meta", {{"requestId", id}}}},
+        id);
 }
 
 const Json &ServerApplication::openapi_document() const noexcept { return openapi_document_; }

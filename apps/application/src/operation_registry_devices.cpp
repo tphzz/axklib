@@ -7,8 +7,19 @@
 #include <utility>
 
 namespace axk::app {
-const std::array<OperationDescriptor, 12U> &device_descriptors() {
-    static const std::array descriptors{OperationDescriptor{"devices.inspect",
+const std::array<OperationDescriptor, 14U> &device_descriptors() {
+    static const std::array descriptors{OperationDescriptor{"devices.contents.inspect",
+                                                            {},
+                                                            HttpMethod::post,
+                                                            "/api/v1/device-content-inspections",
+                                                            ExecutionMode::job,
+                                                            {},
+                                                            "DeviceContentInspectionRequest",
+                                                            "DeviceContentInspection",
+                                                            OperationClass::read,
+                                                            false,
+                                                            false},
+                                        OperationDescriptor{"devices.inspect",
                                                             {},
                                                             HttpMethod::post,
                                                             "/api/v1/device-inspections",
@@ -129,6 +140,17 @@ const std::array<OperationDescriptor, 12U> &device_descriptors() {
                                                             OperationClass::read,
                                                             false,
                                                             false},
+                                        OperationDescriptor{"devices.abandon",
+                                                            {},
+                                                            HttpMethod::post,
+                                                            "/api/v1/device-operation-abandonments",
+                                                            ExecutionMode::request,
+                                                            {},
+                                                            "DeviceOperationAbandonRequest",
+                                                            "DeviceOperation",
+                                                            OperationClass::write,
+                                                            false,
+                                                            false},
                                         OperationDescriptor{"devices.recover",
                                                             {},
                                                             HttpMethod::post,
@@ -165,6 +187,27 @@ Result<void> bind_device_operations(OperationRegistry &registry, DeviceSessionMa
     const auto bind = [&](std::string_view id, OperationRegistry::Handler handler) {
         return registry.bind(id, std::move(handler));
     };
+    if (auto bound =
+            bind("devices.contents.inspect",
+                 [&devices](const Json &input, const OperationContext &context) -> Result<Json> {
+                     auto inspected = devices.inspect_target_contents(input.at("sessionId").get<std::string>(),
+                                                                      input.at("targetId").get<std::string>(),
+                                                                      context.owner_id, context.cancellation);
+                     if (!inspected)
+                         return std::unexpected(inspected.error());
+                     auto partitions = Json::array();
+                     for (const auto &partition : inspected->partitions) {
+                         partitions.push_back({{"index", partition.index},
+                                               {"name", partition.name},
+                                               {"volumeCount", partition.volume_count},
+                                               {"volumeNames", partition.volume_names}});
+                     }
+                     return Json{{"sessionId", inspected->session_id}, {"targetId", inspected->target_id},
+                                 {"openable", inspected->openable},    {"detectedFormat", inspected->detected_format},
+                                 {"summary", inspected->summary},      {"partitions", std::move(partitions)}};
+                 });
+        !bound)
+        return bound;
     if (auto bound = bind("devices.xml.inspect",
                           [](const Json &input, const OperationContext &) -> Result<Json> {
                               auto inspected = inspect_scsi2sd_xml(input.at("xml").get<std::string>());
@@ -237,28 +280,60 @@ Result<void> bind_device_operations(OperationRegistry &registry, DeviceSessionMa
                           });
         !bound)
         return bound;
-    if (auto bound = bind("devices.operations",
-                          [&devices](const Json &, const OperationContext &context) -> Result<Json> {
-                              auto operations = devices.operations(context.owner_id);
-                              if (!operations)
-                                  return std::unexpected(operations.error());
-                              auto values = Json::array();
-                              for (const auto &operation : *operations)
-                                  values.push_back({{"operationId", operation.operation_id},
-                                                    {"kind", operation.kind},
-                                                    {"state", operation.state},
-                                                    {"model", operation.model},
-                                                    {"serial", operation.serial},
-                                                    {"targetLabel", operation.target_label},
-                                                    {"targetSize", operation.target_size}});
-                              return Json{{"operations", values}};
-                          });
+    if (auto bound =
+            bind("devices.operations",
+                 [&devices](const Json &, const OperationContext &context) -> Result<Json> {
+                     auto operations = devices.operations(
+                         context.owner_id, [&context](std::string_view directory_name, std::string_view message) {
+                             if (!context.diagnostic ||
+                                 (context.diagnostic_enabled && !context.diagnostic_enabled(diagnostic_level::warning)))
+                                 return;
+                             try {
+                                 context.diagnostic(Json{{"level", "warning"},
+                                                         {"source", "devices"},
+                                                         {"event", "corrupt_device_operation_record"},
+                                                         {"requestId", context.request_id},
+                                                         {"directory", directory_name},
+                                                         {"message", message}});
+                             } catch (...) {
+                             }
+                         });
+                     if (!operations)
+                         return std::unexpected(operations.error());
+                     auto values = Json::array();
+                     for (const auto &operation : *operations)
+                         values.push_back({{"operationId", operation.operation_id},
+                                           {"kind", operation.kind},
+                                           {"state", operation.state},
+                                           {"model", operation.model},
+                                           {"serial", operation.serial},
+                                           {"targetLabel", operation.target_label},
+                                           {"targetSize", operation.target_size}});
+                     return Json{{"operations", values}};
+                 });
         !bound)
         return bound;
     if (auto bound = bind("devices.resolve",
                           [&devices](const Json &input, const OperationContext &context) -> Result<Json> {
                               auto operation =
                                   devices.resolve(input.at("operationId").get<std::string>(), context.owner_id);
+                              if (!operation)
+                                  return std::unexpected(operation.error());
+                              return Json{{"operationId", operation->operation_id},
+                                          {"kind", operation->kind},
+                                          {"state", operation->state},
+                                          {"model", operation->model},
+                                          {"serial", operation->serial},
+                                          {"targetLabel", operation->target_label},
+                                          {"targetSize", operation->target_size}};
+                          });
+        !bound)
+        return bound;
+    if (auto bound = bind("devices.abandon",
+                          [&devices](const Json &input, const OperationContext &context) -> Result<Json> {
+                              auto operation =
+                                  devices.abandon(input.at("operationId").get<std::string>(), context.owner_id,
+                                                  input.at("dataLossAcknowledged").get<bool>());
                               if (!operation)
                                   return std::unexpected(operation.error());
                               return Json{{"operationId", operation->operation_id},
@@ -278,7 +353,8 @@ Result<void> bind_device_operations(OperationRegistry &registry, DeviceSessionMa
                                   input.at("targetId").get<std::string>(), context.owner_id,
                                   input.at("exclusiveUseAcknowledged").get<bool>(),
                                   input.value("confirmationText", std::string{}),
-                                  input.value("dataLossAcknowledged", false), context.cancellation);
+                                  input.value("dataLossAcknowledged", false), context.cancellation,
+                                  input.value("allowTornPatchedSectors", false));
                               if (!result)
                                   return std::unexpected(result.error());
                               return Json{{"recovered", true}};

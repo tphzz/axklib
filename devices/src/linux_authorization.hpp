@@ -29,10 +29,14 @@ using AuthorizationConnectionFactory = std::function<Result<std::unique_ptr<Auth
 
 std::error_code linux_authorization_error(std::string_view name);
 Result<PosixFd> linux_authorization_exchange(const std::string &path, Access access, AuthorizationDeadline deadline,
-                                             const AuthorizationCall &call);
-Result<PosixFd> linux_authorized_open(const std::string &path, Access access, AuthorizationSession &authorization,
-                                      AuthorizationDeadline deadline = std::chrono::steady_clock::now() +
-                                                                       std::chrono::seconds(120),
-                                      const AuthorizationConnectionFactory &factory = {});
+                                             const AuthorizationCall &call, bool exclusive_readonly = false);
+Result<PosixFd>
+linux_authorized_open(const std::string &path, Access access, AuthorizationSession &authorization,
+                      AuthorizationDeadline deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120),
+                      const AuthorizationConnectionFactory &factory = {}, bool exclusive_readonly = false);
+Result<PosixFd> linux_authorized_open_exclusive_readonly(
+    const std::string &path, AuthorizationSession &authorization,
+    AuthorizationDeadline deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120),
+    const AuthorizationConnectionFactory &factory = {});
 
 } // namespace rawdisk::detail

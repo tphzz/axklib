@@ -8,7 +8,9 @@ import type {
 } from '../../lib/httpDevices';
 import type { PendingDeviceWrite } from '../../lib/deviceWriteTracking';
 import type { ImageSessionWorkflow } from '../image-session/workflow.svelte';
+import { AxklibApiError } from '../../lib/httpErrors';
 import { userFacingMessage } from '../../lib/userFacingMessage';
+import { LiveDeviceState } from './liveDeviceState.svelte';
 
 const contextKey = Symbol('physical-devices');
 export function provideDevices(
@@ -24,6 +26,7 @@ export function useDevices(): DeviceWorkflow | undefined {
 }
 
 export class DeviceWorkflow {
+    readonly live: LiveDeviceState;
     mode = $state<'recovery' | null>(null);
     busy = $state(false);
     status = $state('');
@@ -39,18 +42,45 @@ export class DeviceWorkflow {
     recoveryId = $state('');
     confirmationText = $state('');
     dataLossAcknowledged = $state(false);
+    tornSectorsDetected = $state(false);
+    allowTornPatchedSectors = $state(false);
+    abandonModalOpen = $state(false);
+    abandonAcknowledged = $state(false);
+    abandonConfirmationText = $state('');
+    abandonError = $state('');
     constructor(
         readonly service: DeviceService,
         readonly images: ImageSessionWorkflow,
-    ) {}
+    ) {
+        this.live = new LiveDeviceState(service, images);
+    }
     get target() {
         return this.connection?.targets.find((target) => target.id === this.targetId);
     }
     get visibleCandidates(): DeviceCandidate[] {
         return this.candidates;
     }
+    get selectedPendingOperation(): DeviceOperation | undefined {
+        return this.operations.find(
+            (operation) =>
+                operation.operationId === this.recoveryId &&
+                ['PREPARED', 'RECOVERY_REQUIRED'].includes(operation.state),
+        );
+    }
     get formatRecovery() {
         return this.operations.find((operation) => operation.operationId === this.recoveryId)?.kind === 'FORMAT';
+    }
+    get canOpenAbandon(): boolean {
+        return Boolean(this.service.abandon && this.selectedPendingOperation && !this.busy);
+    }
+    get canAbandon(): boolean {
+        return Boolean(
+            this.abandonModalOpen &&
+            this.selectedPendingOperation &&
+            this.abandonAcknowledged &&
+            this.abandonConfirmationText === 'ABANDON' &&
+            !this.busy,
+        );
     }
     get canRecover() {
         return (
@@ -61,6 +91,7 @@ export class DeviceWorkflow {
             !this.target.readOnly &&
             !!this.recoveryId &&
             this.acknowledged &&
+            (!this.tornSectorsDetected || this.allowTornPatchedSectors) &&
             !this.busy &&
             (!this.formatRecovery ||
                 (!!this.target.recoveryConfirmationText &&
@@ -76,17 +107,25 @@ export class DeviceWorkflow {
     selectOperation(operationId: string) {
         if (this.busy) return;
         this.resetConsent();
+        this.tornSectorsDetected = false;
+        this.allowTornPatchedSectors = false;
         this.recoveryId = operationId;
     }
     private resetConsent() {
         this.acknowledged = false;
         this.confirmationText = '';
         this.dataLossAcknowledged = false;
+        this.allowTornPatchedSectors = false;
     }
     async show(): Promise<void> {
         this.mode = 'recovery';
         this.status = '';
         this.resetConsent();
+        this.tornSectorsDetected = false;
+        this.abandonModalOpen = false;
+        this.abandonAcknowledged = false;
+        this.abandonConfirmationText = '';
+        this.abandonError = '';
         this.recoveryId = '';
         this.connection = null;
         this.targetId = '';
@@ -111,28 +150,98 @@ export class DeviceWorkflow {
             this.connection
         )
             return;
-        await this.run('Connecting read-only', async () => {
+        await this.run('Connecting read-only (approve OS prompt if requested)', async () => {
             this.resetConsent();
-            this.connection = await this.service.connect(this.candidateId, this.layout, this.xml);
+            this.connection = await this.service.connect(this.candidateId, this.layout, this.xml, (progress) => {
+                if (progress.label) this.status = progress.label;
+            });
             this.targetId = '';
         });
     }
     async recover(): Promise<void> {
         if (!this.canRecover) return;
         await this.run('Recovering device; keep it connected', async () => {
-            if (this.formatRecovery)
-                await this.service.recover(this.recoveryId, this.connection!.sessionId, this.targetId, {
-                    confirmationText: this.confirmationText,
-                    dataLossAcknowledged: true,
-                });
-            else await this.service.recover(this.recoveryId, this.connection!.sessionId, this.targetId);
-            await this.service.close(this.connection!.sessionId);
+            const sessionId = this.connection!.sessionId;
+            const onProgress = (progress: { label?: string }) => {
+                if (progress.label) this.status = progress.label;
+            };
+            try {
+                if (this.formatRecovery)
+                    await this.service.recover(
+                        this.recoveryId,
+                        sessionId,
+                        this.targetId,
+                        {
+                            confirmationText: this.confirmationText,
+                            dataLossAcknowledged: true,
+                            allowTornPatchedSectors: this.allowTornPatchedSectors || undefined,
+                        },
+                        onProgress,
+                    );
+                else
+                    await this.service.recover(
+                        this.recoveryId,
+                        sessionId,
+                        this.targetId,
+                        this.allowTornPatchedSectors ? { allowTornPatchedSectors: true } : undefined,
+                        onProgress,
+                    );
+            } catch (error) {
+                if (error instanceof AxklibApiError && error.code === 'device_recovery_torn_sectors') {
+                    this.tornSectorsDetected = true;
+                    this.allowTornPatchedSectors = false;
+                    this.acknowledged = false;
+                    await this.service.close(sessionId).catch(() => undefined);
+                    this.connection = null;
+                    this.targetId = '';
+                    this.status = 'Torn-sector consent required';
+                    return;
+                }
+                throw error;
+            }
+            await this.service.close(sessionId);
             this.connection = null;
             this.targetId = '';
+            this.tornSectorsDetected = false;
             this.resetConsent();
             await this.checkStatus();
             this.status = 'Recovery completed. Select and reopen the device explicitly.';
         });
+    }
+    openAbandon(): void {
+        if (!this.canOpenAbandon) return;
+        this.abandonAcknowledged = false;
+        this.abandonConfirmationText = '';
+        this.abandonError = '';
+        this.abandonModalOpen = true;
+    }
+    cancelAbandon(): void {
+        if (this.busy) return;
+        this.abandonModalOpen = false;
+        this.abandonAcknowledged = false;
+        this.abandonConfirmationText = '';
+        this.abandonError = '';
+    }
+    async confirmAbandon(): Promise<void> {
+        if (!this.canAbandon || !this.service.abandon) return;
+        const operationId = this.recoveryId;
+        this.busy = true;
+        this.abandonError = '';
+        try {
+            await this.service.abandon(operationId);
+            this.abandonModalOpen = false;
+            this.abandonAcknowledged = false;
+            this.abandonConfirmationText = '';
+            this.tornSectorsDetected = false;
+            this.resetConsent();
+            this.recoveryId = '';
+            await this.checkStatus();
+            this.status = 'Interrupted operation abandoned. Its recovery journal was discarded.';
+        } catch (error) {
+            this.abandonError = userFacingMessage(error);
+        } finally {
+            this.busy = false;
+        }
     }
     async close(): Promise<void> {
         if (this.busy) return;
@@ -144,6 +253,7 @@ export class DeviceWorkflow {
                 return;
             }
         }
+        this.abandonModalOpen = false;
         this.connection = null;
         this.mode = null;
     }

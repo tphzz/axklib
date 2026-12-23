@@ -1,17 +1,38 @@
 import { deviceIdentity } from '../../test/deviceFixture';
 import { selectValue } from '../../test/selectControl';
-import { fireEvent, render, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import DeviceDialog from './DeviceDialog.svelte';
 import { DeviceWorkflow } from './workflow.svelte';
 import type { DeviceService } from '../../lib/httpDevices';
 import type { ImageSessionWorkflow } from '../image-session/workflow.svelte';
 function fixture() {
-    const service = { close: vi.fn(async () => {}) } as unknown as DeviceService;
+    const service = {
+        close: vi.fn(async () => {}),
+        abandon: vi.fn(async (operationId: string) => ({
+            operationId,
+            kind: 'EDIT' as const,
+            state: 'ABANDONED' as const,
+            model: 'Test',
+            serial: '1',
+            targetLabel: 'Disk',
+            targetSize: 1024,
+        })),
+        operations: vi.fn(async () => ({ operations: [], uncertain: [] })),
+    } as unknown as DeviceService;
     const workflow = new DeviceWorkflow(service, {} as ImageSessionWorkflow);
     workflow.mode = 'recovery';
     workflow.candidates = [
-        { identity: deviceIdentity, id: 'small', model: 'Test', serial: '1', sizeBytes: 1024, sectorSize: 512 },
+        {
+            identity: deviceIdentity,
+            id: 'small',
+            model: 'Test',
+            serial: '1',
+            sizeBytes: 1024,
+            sectorSize: 512,
+            removable: true,
+            hostVolumes: [],
+        },
         {
             identity: deviceIdentity,
             id: 'carrier',
@@ -19,6 +40,8 @@ function fixture() {
             serial: '2',
             sizeBytes: 32_000_000_000,
             sectorSize: 512,
+            removable: true,
+            hostVolumes: [],
         },
     ];
     return { workflow, service };
@@ -61,5 +84,62 @@ describe('device dialog safety controls', () => {
         );
         await fireEvent.click(view.getByRole('button', { name: 'Cancel' }));
         await waitFor(() => expect(service.close).toHaveBeenCalledWith('owned'));
+    });
+    it('opens the Abandon confirmation modal with safe Cancel focus and requires typed ABANDON', async () => {
+        const { workflow, service } = fixture();
+        workflow.operations = [
+            {
+                operationId: 'deadlocked-op',
+                kind: 'EDIT',
+                state: 'RECOVERY_REQUIRED',
+                model: 'Test',
+                serial: '1',
+                targetLabel: 'Disk',
+                targetSize: 1024,
+            },
+        ];
+        workflow.selectOperation('deadlocked-op');
+        const view = render(DeviceDialog, { workflow });
+        await fireEvent.click(view.getByRole('button', { name: 'Abandon…' }));
+        const modal = view.getByRole('dialog', { name: 'Abandon interrupted operation' });
+        const scoped = within(modal);
+        expect(document.activeElement).toBe(scoped.getByRole('button', { name: 'Cancel' }));
+        const submit = scoped.getByRole('button', { name: 'Abandon operation' }) as HTMLButtonElement;
+        expect(submit.disabled).toBe(true);
+        await fireEvent.click(scoped.getByRole('checkbox'));
+        await fireEvent.input(scoped.getByRole('textbox', { name: 'Abandon confirmation' }), {
+            target: { value: 'ABANDON' },
+        });
+        expect(submit.disabled).toBe(false);
+        await fireEvent.click(submit);
+        await waitFor(() => expect(service.abandon).toHaveBeenCalledWith('deadlocked-op'));
+    });
+    it('shows the torn-sector warning and consent checkbox only after torn sectors are detected', async () => {
+        const { workflow } = fixture();
+        workflow.connection = {
+            sessionId: 'owned',
+            candidate: workflow.candidates[0]!,
+            targets: [
+                {
+                    recoveryConfirmationText: 'RESTORE /dev/synthetic',
+                    id: 'disk',
+                    label: 'Disk',
+                    sizeBytes: 1024,
+                    offsetBytes: 0,
+                    scsi: null,
+                    sectorSize: 512,
+                    readOnly: false,
+                    notices: [],
+                },
+            ],
+            writesSupported: true,
+            writesAuthorized: false,
+            invalidated: false,
+        };
+        workflow.selectTarget('disk');
+        const view = render(DeviceDialog, { workflow });
+        expect(view.queryByText('Torn sectors detected in interrupted write range')).toBeNull();
+        workflow.tornSectorsDetected = true;
+        await waitFor(() => expect(view.getByText('Torn sectors detected in interrupted write range')).toBeTruthy());
     });
 });

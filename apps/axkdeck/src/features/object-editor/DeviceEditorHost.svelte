@@ -5,6 +5,7 @@
     import { provideEditorWidth } from './editorWidth';
     import type { InspectorSelection, ProgramSampleSelectRow } from '../../lib/types';
     import { objectEditors } from './context';
+    import { useDevices } from '../physical-devices/workflow.svelte';
     import { objectEditorAdapter } from './registry';
     import type { ObjectEditorDocument } from './workflow.svelte';
     import SampleEditor from '../devices/a-series/sample/SampleEditor.svelte';
@@ -34,6 +35,7 @@
         fallback?: Snippet;
     } = $props();
     const editors = objectEditors();
+    const devices = useDevices();
     const panelId = $props.id();
     let width = $state(0);
     provideEditorWidth(() => Math.max(0, width - 16));
@@ -69,6 +71,7 @@
     $effect(() => {
         const id = sampleId;
         const session = sessionId;
+        void devices?.live.capabilityVersion;
         let current = true;
         resolved = null;
         if (!editors || session === null || !id) {

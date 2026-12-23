@@ -1,15 +1,17 @@
 import { deviceIdentity } from '../../test/deviceFixture';
 import { describe, expect, it, vi } from 'vitest';
 import { OpenSourceWorkflow } from './openSource.svelte';
-import type { DeviceService, DeviceSession, DeviceXmlInspection } from '../../lib/httpDevices';
+import type { DeviceCandidate, DeviceService, DeviceSession, DeviceXmlInspection } from '../../lib/httpDevices';
 
-const candidate = {
+const candidate: DeviceCandidate = {
     identity: deviceIdentity,
     id: 'usb',
     model: 'Card',
     serial: 'test',
     sizeBytes: 1024,
     sectorSize: 512,
+    removable: true,
+    hostVolumes: [],
 };
 const target: DeviceSession['targets'][number] = {
     recoveryConfirmationText: 'RESTORE /dev/synthetic',
@@ -38,6 +40,7 @@ function fixture() {
         })),
         list: vi.fn(async () => ({ devices: [candidate], writesSupported: true })),
         connect: vi.fn(async () => ({ ...connection, targets: [{ ...target, id: 'disk' }] })),
+        inspectContents: vi.fn(),
         close: vi.fn(async () => {}),
         status: vi.fn(),
         authorize: vi.fn(),
@@ -145,9 +148,12 @@ describe('unified Open ownership', () => {
         await workflow.activate('Device');
         workflow.candidateId = 'usb';
         expect(await workflow.open()).toBe(true);
-        expect(service.connect).toHaveBeenCalledWith('usb', 'RAW', undefined);
+        expect(service.connect).toHaveBeenCalledWith('usb', 'RAW', undefined, expect.any(Function));
         expect(openImage).toHaveBeenCalledWith(
-            expect.objectContaining({ reference: { sessionId: 'owned', targetId: 'disk' } }),
+            expect.objectContaining({
+                reference: { sessionId: 'owned', targetId: 'disk' },
+                displayName: 'Card (test) · SCSI ID 0',
+            }),
             undefined,
         );
         await workflow.dispose();
@@ -177,7 +183,7 @@ describe('unified Open ownership', () => {
         workflow.xmlTargetId = '0';
         service.connect.mockResolvedValue(connection);
         expect(await workflow.open()).toBe(true);
-        expect(service.connect).toHaveBeenCalledWith('usb', 'SCSI2SD_XML', '<SCSI2SD/>');
+        expect(service.connect).toHaveBeenCalledWith('usb', 'SCSI2SD_XML', '<SCSI2SD/>', expect.any(Function));
     });
     it('ignores a stale XML result and a device list arriving after cancellation', async () => {
         const { workflow, service } = fixture();
@@ -269,5 +275,107 @@ describe('unified Open ownership', () => {
         expect(text).not.toHaveBeenCalled();
         expect(service.list).not.toHaveBeenCalled();
         expect(service.connect).not.toHaveBeenCalled();
+    });
+    it('blocks stale inspected session reuse synchronously when switching devices', async () => {
+        const { workflow, service, openImage } = fixture();
+        const second: DeviceCandidate = { ...candidate, id: 'usb-2', model: 'Second card', serial: 'second' };
+        service.list.mockResolvedValue({ devices: [candidate, second], writesSupported: true });
+        service.inspectContents.mockResolvedValue({
+            sessionId: 'owned',
+            targetId: 'disk',
+            openable: true,
+            detectedFormat: 'Yamaha SFS',
+            summary: 'Yamaha SFS · 1 partition: PART A (1 volume)',
+            partitions: [{ index: 0, name: 'PART A', volumeCount: 1, volumeNames: ['VOL1'] }],
+        });
+        await workflow.initialize();
+        await workflow.activate('Device');
+        await workflow.selectDevice('usb');
+        await workflow.inspectDevice();
+        expect(workflow.canOpen).toBe(true);
+        expect(workflow.connection?.sessionId).toBe('owned');
+
+        let finishClose!: () => void;
+        service.close.mockImplementationOnce(
+            () =>
+                new Promise<void>((resolve) => {
+                    finishClose = resolve;
+                }),
+        );
+        const switching = workflow.selectDevice('usb-2');
+        // Synchronously after switching devices, controls/Open must be blocked until the old session is released.
+        expect(workflow.connectionBlocksControls).toBe(true);
+        expect(workflow.canOpen).toBe(false);
+        expect(await workflow.open()).toBe(false);
+        expect(service.status).not.toHaveBeenCalled();
+        expect(openImage).not.toHaveBeenCalled();
+
+        await vi.waitFor(() => expect(finishClose).toBeTypeOf('function'));
+        finishClose();
+        await switching;
+        expect(workflow.connection).toBeNull();
+        expect(workflow.canOpen).toBe(true);
+    });
+    it('preserves connection cleanup error status when inspecting an unsupported device fails to close', async () => {
+        const { workflow, service } = fixture();
+        service.inspectContents.mockResolvedValue({
+            sessionId: 'owned',
+            targetId: 'disk',
+            openable: false,
+            detectedFormat: 'exFAT',
+            summary: 'Detected exFAT filesystem.',
+            partitions: [],
+        });
+        service.close.mockRejectedValueOnce(new Error('Close timed out'));
+        await workflow.initialize();
+        await workflow.activate('Device');
+        await workflow.selectDevice('usb');
+        await workflow.inspectDevice();
+        expect(workflow.statusIsError).toBe(true);
+        expect(workflow.status).toContain('Connection cleanup failed: Close timed out');
+    });
+    it('supports SCSI2SD XML Inspect, reuses verified sessions, and blocks opening unopenable targets', async () => {
+        const { workflow, service } = fixture();
+        service.connect.mockResolvedValue(connection);
+        service.status.mockResolvedValue(connection);
+        service.inspectContents
+            .mockResolvedValueOnce({
+                sessionId: 'owned',
+                targetId: '0',
+                openable: false,
+                detectedFormat: 'Damaged Yamaha SFS',
+                summary: 'Found Yamaha SFS header, but its >8 GiB declaration is damaged.',
+                partitions: [],
+            })
+            .mockResolvedValueOnce({
+                sessionId: 'owned',
+                targetId: '0',
+                openable: true,
+                detectedFormat: 'Yamaha SFS',
+                summary: 'Yamaha SFS · 1 partition: PART A (1 volume)',
+                partitions: [{ index: 0, name: 'PART A', volumeCount: 1, volumeNames: ['VOL1'] }],
+            });
+        await workflow.initialize();
+        await workflow.activate('SCSI2SD XML');
+        await workflow.loadXml({ name: 'card.xml', size: 1, text: async () => '<SCSI2SD/>' });
+        expect(workflow.canInspect).toBe(false);
+        await workflow.selectXmlDevice('usb');
+        expect(workflow.canInspect).toBe(false);
+        await workflow.selectXmlTarget('0');
+        expect(workflow.canInspect).toBe(true);
+
+        await workflow.inspectDevice();
+        expect(service.connect).toHaveBeenCalledWith('usb', 'SCSI2SD_XML', '<SCSI2SD/>', expect.any(Function));
+        expect(service.inspectContents).toHaveBeenCalledWith('owned', '0', expect.any(Function));
+        expect(service.close).toHaveBeenCalledWith('owned');
+        expect(workflow.inspectionResult?.detectedFormat).toBe('Damaged Yamaha SFS');
+        expect(workflow.canOpen).toBe(false);
+
+        await workflow.inspectDevice();
+        expect(workflow.inspectionResult?.openable).toBe(true);
+        expect(workflow.canOpen).toBe(true);
+        expect(await workflow.open()).toBe(true);
+        expect(service.connect).toHaveBeenCalledTimes(2);
+        expect(service.status).toHaveBeenCalledWith('owned');
     });
 });

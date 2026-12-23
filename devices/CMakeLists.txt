@@ -73,8 +73,8 @@ add_library(axklib::devices ALIAS rawdisk)
 rawdisk_target_options(rawdisk)
 
 if(WIN32)
-    target_sources(rawdisk PRIVATE src/win32_disk.cpp src/win32_identity.cpp src/win32_elevation.cpp src/win32_pipe.cpp)
-    target_link_libraries(rawdisk PRIVATE advapi32 shell32 ole32 bcrypt setupapi cfgmgr32 uuid)
+    target_sources(rawdisk PRIVATE src/win32_disk.cpp src/win32_identity.cpp src/win32_host_volumes.cpp src/win32_elevation.cpp src/win32_pipe.cpp)
+    target_link_libraries(rawdisk PRIVATE advapi32 shell32 ole32 bcrypt setupapi cfgmgr32 uuid user32)
 
     # The elevated helper. Must be deployed next to the app's .exe (or configure
     # ElevationOptions::helper_path). WIN32 = GUI subsystem: no console window.
@@ -97,7 +97,7 @@ elseif(APPLE)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_package(PkgConfig REQUIRED)
     pkg_check_modules(RAWDISK_DBUS REQUIRED IMPORTED_TARGET dbus-1>=1.10)
-    target_sources(rawdisk PRIVATE src/posix_disk.cpp src/posix_authorization.cpp src/enumerate_linux.cpp src/linux_authorization.cpp src/inspection_linux.cpp)
+    target_sources(rawdisk PRIVATE src/posix_disk.cpp src/posix_authorization.cpp src/enumerate_linux.cpp src/linux_host_volumes.cpp src/linux_authorization.cpp src/inspection_linux.cpp)
     target_link_libraries(rawdisk PRIVATE PkgConfig::RAWDISK_DBUS)
 else()
     message(FATAL_ERROR "rawdisk supports Windows, macOS and Linux")
@@ -118,7 +118,7 @@ endif()
 if(RAWDISK_BUILD_TESTS)
     enable_testing()
     foreach(t rawdisk_tests authorization_session_tests layout_tests v6_primary_tests open_tests cancellation_tests probe_tests ownership_tests
-            win32_identity_tests)
+            win32_identity_tests host_volumes_tests)
         if(t STREQUAL "rawdisk_tests")
             add_executable(${t} tests/tests.cpp)
         else()

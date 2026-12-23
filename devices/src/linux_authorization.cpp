@@ -149,7 +149,7 @@ std::error_code linux_authorization_error(std::string_view name) {
 }
 
 Result<PosixFd> linux_authorization_exchange(const std::string &path, Access access, AuthorizationDeadline deadline,
-                                             const AuthorizationCall &call) {
+                                             const AuthorizationCall &call, bool exclusive_readonly) {
     if (std::chrono::steady_clock::now() >= deadline)
         return fail(Errc::authorization_timeout);
     DbusMessage resolve(dbus_message_new_method_call(service, "/org/freedesktop/UDisks2/Manager",
@@ -176,8 +176,10 @@ Result<PosixFd> linux_authorization_exchange(const std::string &path, Access acc
         return fail(std::make_error_code(std::errc::not_enough_memory));
     dbus_message_set_allow_interactive_authorization(open.get(), true);
     dbus_message_iter_init_append(open.get(), &args);
-    const char *mode = access != Access::ReadOnly ? "rw" : "r";
-    const dbus_int32_t flags = O_DIRECT | O_CLOEXEC | O_NOCTTY | (access != Access::ReadOnly ? O_EXCL : 0);
+    const bool rw = access != Access::ReadOnly;
+    const bool exclusive = rw || exclusive_readonly;
+    const char *mode = rw ? "rw" : "r";
+    const dbus_int32_t flags = (exclusive_readonly ? 0 : O_DIRECT) | O_CLOEXEC | O_NOCTTY | (exclusive ? O_EXCL : 0);
     if (!dbus_message_iter_append_basic(&args, DBUS_TYPE_STRING, &mode) ||
         !dictionary(args, "flags", DBUS_TYPE_INT32, &flags))
         return fail(std::make_error_code(std::errc::not_enough_memory));
@@ -190,7 +192,8 @@ Result<PosixFd> linux_authorization_exchange(const std::string &path, Access acc
 }
 
 Result<PosixFd> linux_authorized_open(const std::string &path, Access access, AuthorizationSession &authorization,
-                                      AuthorizationDeadline deadline, const AuthorizationConnectionFactory &factory) {
+                                      AuthorizationDeadline deadline, const AuthorizationConnectionFactory &factory,
+                                      bool exclusive_readonly) {
     if (!AuthorizationSessionAccess::options(authorization).allow)
         return fail(std::make_error_code(std::errc::permission_denied));
     auto lock = lock_authorization(authorization, deadline);
@@ -219,11 +222,19 @@ Result<PosixFd> linux_authorized_open(const std::string &path, Access access, Au
         state->connection = std::move(*connected);
     }
     auto result = linux_authorization_exchange(
-        path, access, deadline, [&](DBusMessage *request, AuthorizationDeadline until) -> Result<DbusMessage> {
+        path, access, deadline,
+        [&](DBusMessage *request, AuthorizationDeadline until) -> Result<DbusMessage> {
             return state->connection->call(request, until);
-        });
+        },
+        exclusive_readonly);
     attempt.succeeded = result.has_value();
     return result;
+}
+
+Result<PosixFd> linux_authorized_open_exclusive_readonly(const std::string &path, AuthorizationSession &authorization,
+                                                         AuthorizationDeadline deadline,
+                                                         const AuthorizationConnectionFactory &factory) {
+    return linux_authorized_open(path, Access::ReadOnly, authorization, deadline, factory, true);
 }
 
 } // namespace rawdisk::detail

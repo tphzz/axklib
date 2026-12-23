@@ -4,10 +4,15 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <set>
+#include <span>
+#include <string_view>
 #include <tuple>
+#include <utility>
 
 #include <unicode/unistr.h>
 
@@ -373,5 +378,111 @@ Result<ContentInspection> inspect_contents(const RandomAccessReader &carrier, co
     if (auto active = inspector.deadline(); !active)
         return std::unexpected(active.error());
     return std::move(inspector.result);
+}
+
+std::optional<std::string> detect_non_sampler_filesystem(const RandomAccessReader &reader) {
+    const auto total = reader.size();
+    if (total < 512U)
+        return {};
+    auto sniff_bytes = [](std::span<const std::byte> buf) -> std::optional<std::string> {
+        const auto len = buf.size();
+        if (len < 512U || magic(buf, 0U, "YAMAHA_dev3"))
+            return {};
+        for (const auto &[at, sig, name] :
+             std::array<std::tuple<std::size_t, std::string_view, std::string_view>, 6>{{{3U, "NTFS    ", "NTFS"},
+                                                                                         {3U, "EXFAT   ", "exFAT"},
+                                                                                         {82U, "FAT32   ", "FAT32"},
+                                                                                         {3U, "-FVE-FS-", "BitLocker"},
+                                                                                         {0U, "LUKS\xba\xbe", "LUKS"},
+                                                                                         {32U, "NXSB", "APFS"}}}) {
+            if (magic(buf, at, sig))
+                return std::string{name};
+        }
+        if (len >= 1082U && *ByteReader{buf}.le16(1080U) == 0xef53U)
+            return "ext2/3/4";
+        if (len >= 1026U && (magic(buf, 1024U, "H+") || magic(buf, 1024U, "HX")))
+            return "HFS+";
+        return {};
+    };
+    auto sniff_block = [&](std::uint64_t offset, std::uint64_t avail) -> std::optional<std::string> {
+        const auto len = static_cast<std::size_t>(std::min<std::uint64_t>(4096U, avail));
+        if (len < 512U || offset > total || len > total - offset)
+            return {};
+        std::vector<std::byte> buf(len);
+        if (!reader.read_exact_at(offset, buf))
+            return {};
+        return sniff_bytes(buf);
+    };
+
+    const auto head_len = static_cast<std::size_t>(std::min<std::uint64_t>(4096U, total));
+    std::vector<std::byte> head(head_len);
+    if (!reader.read_exact_at(0U, head))
+        return {};
+    if (magic(head, 0U, "YAMAHA_dev3"))
+        return {};
+    if (auto direct = sniff_bytes(head))
+        return direct;
+
+    // GPT header at LBA 1 -> sniff up to 4 partitions for inner OS filesystem before falling back to "GPT".
+    if (head_len >= 1024U && magic(head, 512U, "EFI PART")) {
+        const ByteReader gpt_hdr{std::span{head}.subspan(512U, 512U)};
+        const auto part_lba = little64(gpt_hdr, 72U);
+        const auto count = std::min<std::uint32_t>(*gpt_hdr.le32(80U), 4U);
+        const auto entry_sz = *gpt_hdr.le32(84U);
+        if (part_lba >= 2U && count > 0U && entry_sz >= 128U && entry_sz <= 512U) {
+            const auto table_bytes = static_cast<std::size_t>(count) * entry_sz;
+            if (part_lba <= total / 512U && table_bytes <= total - part_lba * 512U) {
+                std::vector<std::byte> entries(table_bytes);
+                if (reader.read_exact_at(part_lba * 512U, entries)) {
+                    for (std::uint32_t i = 0U; i < count; ++i) {
+                        const auto row_span =
+                            std::span{entries}.subspan(static_cast<std::size_t>(i) * entry_sz, entry_sz);
+                        if (std::ranges::all_of(row_span.first(16U), [](std::byte b) { return b == std::byte{}; }))
+                            continue;
+                        const ByteReader row{row_span};
+                        const auto first = little64(row, 32U);
+                        const auto last = little64(row, 40U);
+                        if (first > 0U && last >= first && first <= total / 512U) {
+                            const auto start = first * 512U;
+                            const auto avail_sectors = (total - start) / 512U;
+                            const auto span_sectors =
+                                (last - first) >= avail_sectors ? avail_sectors : (last - first + 1U);
+                            if (auto inner = sniff_block(start, span_sectors * 512U))
+                                return inner;
+                        }
+                    }
+                }
+            }
+        }
+        return "GPT";
+    }
+
+    // MBR partition table -> sniff up to 4 primary partitions for inner OS filesystem.
+    if (head[510] == std::byte{0x55} && head[511] == std::byte{0xaa}) {
+        const ByteReader mbr_reader{head};
+        bool has_partition = false;
+        for (std::size_t i = 0U; i < 4U; ++i) {
+            const auto at = 0x1beU + i * 16U;
+            const auto type = *mbr_reader.u8(at + 4U);
+            const auto first_lba = static_cast<std::uint64_t>(*mbr_reader.le32(at + 8U));
+            const auto sector_count = static_cast<std::uint64_t>(*mbr_reader.le32(at + 12U));
+            if (type == 0U || first_lba == 0U || sector_count == 0U)
+                continue;
+            has_partition = true;
+            if (first_lba <= total / 512U) {
+                const auto start = first_lba * 512U;
+                const auto span_bytes = std::min(total - start, sector_count * 512U);
+                if (auto inner = sniff_block(start, span_bytes))
+                    return inner;
+            }
+        }
+        if (has_partition)
+            return "MBR";
+    }
+
+    if (magic(head, 0U, "ER") || (head_len >= 514U && magic(head, 512U, "PM")))
+        return "Apple partition map";
+
+    return {};
 }
 } // namespace axk::app::device_detail

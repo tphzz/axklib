@@ -203,8 +203,42 @@ void identity_mismatch_reasons() {
     actual.sector_size *= 2;
     CHECK(win32_identity_mismatch(actual, expected) == Errc::device_geometry_changed);
     actual = expected;
+    actual.removable = !expected.removable;
+    CHECK(win32_identity_mismatch(actual, expected) == Errc::device_descriptor_changed);
+    actual = expected;
     actual.path = R"(\\.\PhysicalDrive3)";
     CHECK(win32_identity_mismatch(actual, expected) == Errc::device_changed);
+}
+
+void shell_path_normalization_and_device_identity() {
+    const std::wstring sep{L'\\'};
+    const std::wstring verbatim = sep + sep + L"?" + sep;
+    const std::wstring local_drive =
+        std::wstring{L"C"} + L":" + sep + L"Program Files" + sep + L"axkdeck" + sep + L"axklib_helper.exe";
+    CHECK(normalize_win32_shell_path(verbatim + local_drive) == local_drive);
+
+    const std::wstring unc_tail = std::wstring{L"server"} + sep + L"share" + sep + L"axklib_helper.exe";
+    CHECK(normalize_win32_shell_path(verbatim + L"UNC" + sep + unc_tail) == sep + sep + unc_tail);
+
+    const std::wstring volume_guid = verbatim + L"Volume{1234}" + sep;
+    CHECK(normalize_win32_shell_path(volume_guid) == volume_guid);
+
+    const std::wstring plain_drive = std::wstring{L"C"} + L":" + sep + L"axkdeck" + sep + L"axklib_helper.exe";
+    CHECK(normalize_win32_shell_path(plain_drive) == plain_drive);
+
+    DeviceInfo a{.path = "/dev/sdb",
+                 .model = "Reader",
+                 .serial = "123",
+                 .size_bytes = 4096,
+                 .sector_size = 512,
+                 .removable = true,
+                 .carrier_id = "carrier",
+                 .connection_id = "conn"};
+    DeviceInfo b = a;
+    b.host_volumes.push_back({"/dev/sdb1", "/media/x", "FAT32", "X", true});
+    CHECK(same_device_identity(a, b));
+    b.removable = false;
+    CHECK(!same_device_identity(a, b));
 }
 
 } // namespace
@@ -219,5 +253,6 @@ int main() {
     incomplete_identity_is_not_admitted();
     traversal_is_bounded_and_selects_the_usb_parent();
     identity_mismatch_reasons();
+    shell_path_normalization_and_device_identity();
     return finish_tests();
 }

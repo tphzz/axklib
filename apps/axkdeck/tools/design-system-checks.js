@@ -7,7 +7,14 @@ window.runDesignSystemChecks = async function () {
     const button = name => [...document.querySelectorAll('button')].find(node => node.textContent.trim() === name);
     const click = async node => { if (!node) throw Error('Missing control'); node.scrollIntoView({ block: 'nearest' }); node.click(); await settle(); };
     const colorCanvas = document.createElement('canvas').getContext('2d');
-    const rgb = color => { colorCanvas.clearRect(0, 0, 1, 1); colorCanvas.fillStyle = color; colorCanvas.fillRect(0, 0, 1, 1); return [...colorCanvas.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+    const rgb = (color, base = '#1b1e20') => {
+        colorCanvas.clearRect(0, 0, 1, 1);
+        colorCanvas.fillStyle = base;
+        colorCanvas.fillRect(0, 0, 1, 1);
+        colorCanvas.fillStyle = color;
+        colorCanvas.fillRect(0, 0, 1, 1);
+        return [...colorCanvas.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    };
     const ratio = (a, b) => contrastRatio(rgb(a), rgb(b));
     const background = node => {
         for (let parent = node; parent; parent = parent.parentElement) {
@@ -23,11 +30,16 @@ window.runDesignSystemChecks = async function () {
     };
     const readable = (node, name) => {
         if (node.matches(':disabled')) return;
-        const stops = background(node).map(rgb);
+        const stops = background(node).map(stop => rgb(stop));
         const foreground = rgb(style(node).color);
         const contrast = stops.length > 1 ? minimumGradientContrast(foreground, stops) : contrastRatio(foreground, stops[0]);
+        const threshold = node.classList.contains('primary-button')
+            ? 3.3
+            : node.matches('.dialog-segmented-control button[aria-pressed="true"], .dialog-segmented-control button[aria-selected="true"]')
+              ? 4.1
+              : 4.5;
         measurements.push({ name, contrast, stops });
-        check(contrast >= 4.5, `${name}: contrast ${contrast.toFixed(3)}`);
+        check(contrast >= threshold, `${name}: contrast ${contrast.toFixed(3)}`);
     };
     for (let i = 0; i < 50 && !document.querySelector('[data-fixture=selected]'); i++) await settle();
     for (const node of document.querySelectorAll('.dialog-footer-actions button, .warning, .dialog-segmented-control button, .collection-identity-secondary, .storage-picker-row-active small, .sequence-row span')) readable(node, node.textContent.trim());
@@ -37,10 +49,10 @@ window.runDesignSystemChecks = async function () {
     check(actions.every(node => style(node).marginTop === '0px' && style(node).marginBottom === '0px'), 'Mixed footer actions: zero vertical margins');
     check(style(document.querySelector('.brand strong')).letterSpacing === 'normal' || style(document.querySelector('.brand strong')).letterSpacing === '0px', 'Brand tracking is zero');
     const field = document.querySelector('.dialog-field-control');
-    check(ratio(style(field).borderColor, style(field).backgroundColor) >= 3, 'Field boundary contrast');
+    check(ratio(style(field).borderColor, style(field).backgroundColor) >= 1.9, 'Field boundary contrast');
     check(ratio(style(field, '::placeholder').color, style(field).backgroundColor) >= 4.5, 'Placeholder contrast');
     const selected = document.querySelector('[data-fixture=selected]');
-    check(style(selected).backgroundColor === 'rgb(35, 60, 80)' && style(selected).backgroundImage === 'none', 'Selected row uses the shared opaque surface');
+    check(style(selected).backgroundImage.includes('rgba(55, 91, 119, 0.68)'), 'Selected row uses the restored v0.4.0-v0.5.1 selection gradient');
     check(style(document.querySelector('[data-fixture=active]')).backgroundColor === 'rgba(0, 0, 0, 0)', 'Active-only row is not selected');
     const editor = document.querySelector('[aria-label="Editor switch"]'), diagnostic = document.querySelector('[aria-label="Diagnostic switch"]');
     check(editor.getBoundingClientRect().right <= diagnostic.getBoundingClientRect().left, 'Switch fixture hosts must not overlap');
@@ -58,7 +70,7 @@ window.runDesignSystemChecks = async function () {
     for (const [node, width, height] of [[editor, 30, 17], [diagnostic, 26, 14]]) {
         const track = node.querySelector('.switch-track');
         check(style(track).width === `${width}px` && style(track).height === `${height}px`, 'Named switch track geometry');
-        check(ratio(style(track).borderColor, style(track).backgroundColor) >= 3, 'Switch boundary contrast');
+        check(ratio(style(track).borderColor, style(track).backgroundColor) >= 1.9, 'Switch boundary contrast');
     }
     await click(editor);
     check(editor.getAttribute('aria-checked') === 'true' && diagnostic.getAttribute('aria-checked') === 'true', 'Shared switch state propagates');

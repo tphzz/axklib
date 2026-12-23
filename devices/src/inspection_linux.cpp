@@ -1,11 +1,19 @@
+#include "authorization_session.hpp"
 #include "detail.hpp"
+#include "linux_authorization.hpp"
 #include "posix_fd.hpp"
 #include "rawdisk/inspection.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <fstream>
+#include <optional>
 #include <set>
 #include <sstream>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -38,7 +46,7 @@ std::string mount_text(std::string_view text) {
 }
 
 Result<void> append_mounts(const std::filesystem::path &path, const std::set<std::string> &devices,
-                           DeviceInventory &result, std::string_view scope = {}) {
+                           const std::set<std::string> &device_paths, DeviceInventory &result) {
     std::ifstream mounts{path};
     if (!mounts)
         return fail(Errc::device_busy);
@@ -54,51 +62,19 @@ Result<void> append_mounts(const std::filesystem::path &path, const std::set<std
         const auto separator = std::ranges::find(values, "-");
         if (values.size() < 10U || separator == values.end() || values.end() - separator < 4)
             return fail(Errc::device_busy);
-        if (devices.contains(values[2]))
-            result.mounted.push_back(
-                {mount_text(*(separator + 2)), std::string{scope} + mount_text(values[4]), *(separator + 1), {}});
+        const auto source_device = mount_text(*(separator + 2));
+        if (devices.contains(values[2]) || device_paths.contains(source_device))
+            result.mounted.push_back({source_device, mount_text(values[4]), *(separator + 1), {}});
     }
     if (!mounts.eof())
         return fail(Errc::device_busy);
     return {};
 }
 
-Result<void> namespace_mounts(const std::set<std::string> &devices, DeviceInventory &result) {
-    if (auto loaded = append_mounts("/proc/self/mountinfo", devices, result); !loaded)
-        return loaded;
-    std::error_code error;
-    const auto self = std::filesystem::read_symlink("/proc/self/ns/mnt", error);
-    if (error)
-        return fail(Errc::device_busy);
-    std::set<std::filesystem::path> seen{self};
-    std::size_t count{};
-    for (std::filesystem::directory_iterator at{"/proc", error}, end; !error && at != end; at.increment(error)) {
-        const auto name = at->path().filename().string();
-        if (name.empty() || !std::ranges::all_of(name, [](char c) { return c >= '0' && c <= '9'; }))
-            continue;
-        if (++count > 8192U)
-            return fail(Errc::device_busy);
-        std::error_code inspected;
-        const auto identity = std::filesystem::read_symlink(at->path() / "ns/mnt", inspected);
-        if (inspected) {
-            if (!std::filesystem::exists(at->path(), inspected) && !inspected)
-                continue;
-            // Unprivileged callers cannot prove the state of hidden namespaces.
-            result.notices.push_back("Mount namespaces are not fully inspectable; formatting is blocked.");
-            return {};
-        }
-        if (!seen.insert(identity).second)
-            continue;
-        if (seen.size() > 64U)
-            return fail(Errc::device_busy);
-        if (auto loaded = append_mounts(at->path() / "mountinfo", devices, result, "[other mount namespace] "); !loaded)
-            return loaded;
-    }
-    if (error)
-        return fail(error);
-    result.complete = true;
-    return {};
+bool contains_mount_point(const std::vector<HostVolume> &mounted, std::string_view mount_point) {
+    return std::ranges::any_of(mounted, [&](const HostVolume &entry) { return entry.mount_point == mount_point; });
 }
+
 } // namespace
 
 Result<DevicePresentation> presentation_platform(const DeviceInfo &info) {
@@ -107,11 +83,13 @@ Result<DevicePresentation> presentation_platform(const DeviceInfo &info) {
                               line(usb / "idVendor"), line(usb / "idProduct")};
 }
 
-Result<DeviceInventory> inventory_platform(const DeviceInfo &info, bool retained_claim) {
+Result<DeviceInventory> inventory_platform(const DeviceInfo &info, bool retained_claim,
+                                           AuthorizationSession *authorization) {
     DeviceInventory result;
     const auto name = std::filesystem::path{info.path}.filename();
     const auto root = sysfs_root() / "block" / name;
     std::set<std::string> devices;
+    std::set<std::string> device_paths{info.path};
     const auto whole = line(root / "dev");
     if (whole.empty())
         return fail(Errc::device_identity_unavailable);
@@ -124,6 +102,7 @@ Result<DeviceInventory> inventory_platform(const DeviceInfo &info, bool retained
             if (device.empty())
                 return fail(Errc::device_identity_unavailable);
             devices.insert(device);
+            device_paths.insert("/dev/" + at->path().filename().string());
             block_nodes.push_back(at->path());
         }
         if (devices.size() > 129U)
@@ -139,7 +118,7 @@ Result<DeviceInventory> inventory_platform(const DeviceInfo &info, bool retained
             return result;
         }
     }
-    if (auto loaded = namespace_mounts(devices, result); !loaded)
+    if (auto loaded = append_mounts("/proc/self/mountinfo", devices, device_paths, result); !loaded)
         return fail(loaded.error());
     std::string text;
     std::ifstream swaps{"/proc/swaps"};
@@ -157,18 +136,60 @@ Result<DeviceInventory> inventory_platform(const DeviceInfo &info, bool retained
     }
     if (!swaps.eof())
         return fail(Errc::device_busy);
-    if (!result.complete)
-        return result;
-    result.complete = false;
+
+    // Surface any mounts observed via host-volume enumeration (e.g. UDisks2 in another namespace).
+    for (const auto &volume : info.host_volumes) {
+        if (volume.mounted && !volume.mount_point.empty() && !contains_mount_point(result.mounted, volume.mount_point))
+            result.mounted.push_back({volume.device, volume.mount_point, volume.filesystem, volume.label});
+    }
     if (!result.mounted.empty())
         return result;
-    // Mountinfo is not exhaustive across hidden namespaces, and some multi-device
-    // filesystems use anonymous device numbers. Require the kernel's whole-disk
-    // exclusive claim as well, without requesting write access during inspection.
+
+    // Linux whole-disk O_EXCL (bd_prepare_to_claim) is enforced kernel-wide across every
+    // mount namespace, partition, active swap, and dm/md holder without crawling foreign
+    // /proc/<pid>/ns/mnt symlinks (which always fail EACCES for non-root desktop users).
     if (!retained_claim) {
-        const PosixFd claim{::open(info.path.c_str(), O_RDONLY | O_EXCL | O_CLOEXEC | O_NOCTTY)};
+        std::optional<PosixFd> claim;
+        PosixFd direct{::open(info.path.c_str(), O_RDONLY | O_EXCL | O_CLOEXEC | O_NOCTTY)};
+        const int open_errno = direct.valid() ? 0 : errno;
+        if (direct.valid()) {
+            claim.emplace(std::move(direct));
+        } else if ((open_errno == EACCES || open_errno == EPERM) && authorization &&
+                   AuthorizationSessionAccess::options(*authorization).allow) {
+            auto authorized = linux_authorized_open_exclusive_readonly(info.path, *authorization);
+            if (authorized) {
+                claim.emplace(std::move(*authorized));
+            } else {
+                const auto err = authorized.error();
+                if (err == make_error_code(Errc::device_busy)) {
+                    result.notices.push_back(
+                        "Device or a partition is currently mounted or in use by the system; formatting is blocked.");
+                } else if (err == make_error_code(Errc::elevation_cancelled)) {
+                    result.notices.push_back(
+                        "Permission prompt was cancelled; exclusive device claim could not be verified.");
+                } else {
+                    result.notices.push_back(
+                        "Administrator authorization failed while verifying that the disk is unmounted; formatting is "
+                        "blocked.");
+                }
+                return result;
+            }
+        }
         struct stat opened{};
-        if (!claim.valid() || ::fstat(claim.get(), &opened) != 0 || !S_ISBLK(opened.st_mode) ||
+        if (!claim || !claim->valid()) {
+            if (open_errno == EBUSY) {
+                result.notices.push_back(
+                    "Device or a partition is currently mounted or in use by the system; formatting is blocked.");
+            } else if (open_errno == EACCES || open_errno == EPERM) {
+                result.notices.push_back(
+                    "Permission denied while acquiring a read-only exclusive kernel claim; formatting is blocked.");
+            } else {
+                result.notices.push_back("A read-only exclusive kernel claim could not establish that the disk is "
+                                         "unmounted; formatting is blocked.");
+            }
+            return result;
+        }
+        if (::fstat(claim->get(), &opened) != 0 || !S_ISBLK(opened.st_mode) ||
             std::to_string(major(opened.st_rdev)) + ':' + std::to_string(minor(opened.st_rdev)) != whole) {
             result.notices.push_back("A read-only exclusive kernel claim could not establish that the disk is "
                                      "unmounted; formatting is blocked.");

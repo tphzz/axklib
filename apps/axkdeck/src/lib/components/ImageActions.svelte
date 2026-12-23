@@ -1,9 +1,10 @@
 <script lang="ts">
     import Icon from './Icon.svelte';
     import { useDevices } from '../../features/physical-devices/workflow.svelte';
+    import DeviceWriteUpgradeModal from '../../features/physical-devices/DeviceWriteUpgradeModal.svelte';
     const devices = useDevices();
     interface Props {
-        image: { displayName: string } | null;
+        image: { displayName: string; kind?: string } | null;
         sourceNames?: string[];
         opening: boolean;
         storageLocationsAvailable: boolean;
@@ -27,11 +28,29 @@
         onmanagelocations,
     }: Props = $props();
     let imageMenuOpen = $state(false);
-    const pathParts = $derived(image?.displayName.replaceAll('\\', '/').split('/').filter(Boolean) ?? []);
-    const multiple = $derived(sourceNames.length > 1);
-    const imageName = $derived(multiple ? 'Multiple' : (pathParts.at(-1) ?? 'No image open'));
-    const imageLocation = $derived(multiple ? `${sourceNames.length} sources` : pathParts.slice(0, -1).join('/'));
+    const isDevice = $derived(image?.kind === 'device');
+    const live = $derived(isDevice ? devices?.live : undefined);
+    const liveAccess = $derived(isDevice ? (live?.access ?? 'read-only') : null);
+    const pathParts = $derived(
+        isDevice ? [] : (image?.displayName.replaceAll('\\', '/').split('/').filter(Boolean) ?? []),
+    );
+    const multiple = $derived(!isDevice && sourceNames.length > 1);
+    const imageName = $derived(
+        isDevice
+            ? live?.model || image?.displayName || 'USB device'
+            : multiple
+              ? 'Multiple'
+              : (pathParts.at(-1) ?? 'No image open'),
+    );
+    const imageLocation = $derived(
+        isDevice
+            ? [live?.serial, live?.targetLabel].filter(Boolean).join(' · ') || 'Physical device'
+            : multiple
+              ? `${sourceNames.length} sources`
+              : pathParts.slice(0, -1).join('/'),
+    );
     const imageTitle = $derived(multiple ? sourceNames.join('\n') : image?.displayName);
+    const ejectLabel = $derived(isDevice ? 'Eject device' : multiple ? 'Eject all images' : 'Eject image');
 </script>
 
 <svelte:window
@@ -40,9 +59,11 @@
         if (event.key === 'Escape') imageMenuOpen = false;
     }}
 />
-<section class="image-summary" aria-label="Open images">
+<section class="image-summary" aria-label={isDevice ? 'Open USB device' : 'Open images'}>
     <header class="image-summary-heading">
-        <p class="eyebrow">Image</p>
+        <p class="eyebrow" class:device-rw-eyebrow={liveAccess === 'read-write'}>
+            {isDevice ? 'USB Device' : 'Image'}
+        </p>
         {#if storageLocationsAvailable}
             <button
                 class="icon-button"
@@ -65,8 +86,13 @@
         <div
             class="active-image"
             class:multiple
+            class:device-rw-card={liveAccess === 'read-write'}
             role="group"
-            aria-label={multiple ? `${sourceNames.length} open sources` : `Current image: ${imageName}`}
+            aria-label={isDevice
+                ? `Current USB device: ${imageName}`
+                : multiple
+                  ? `${sourceNames.length} open sources`
+                  : `Current image: ${imageName}`}
             aria-busy={opening}
         >
             <Icon name="hard-drive" size={16} />
@@ -88,8 +114,8 @@
                 <button
                     class="icon-button"
                     type="button"
-                    aria-label={multiple ? 'Eject all images' : 'Eject image'}
-                    title={multiple ? 'Eject all images' : 'Eject image'}
+                    aria-label={ejectLabel}
+                    title={ejectLabel}
                     disabled={opening}
                     onclick={onclose}
                 >
@@ -97,6 +123,33 @@
                 </button>
             </div>
         </div>
+        {#if isDevice && liveAccess}
+            <div
+                class="live-device-strip"
+                class:live-device-rw={liveAccess === 'read-write'}
+                role="status"
+                aria-label={liveAccess === 'read-write' ? 'Live USB Read and Write' : 'USB Read-Only'}
+            >
+                <div class="live-device-strip-header">
+                    <strong>{liveAccess === 'read-write' ? 'LIVE USB · READ & WRITE' : 'USB · READ-ONLY'}</strong>
+                </div>
+                <p>
+                    {liveAccess === 'read-write'
+                        ? 'Writes directly to this physical card. Eject device before unplugging.'
+                        : 'Protected from writes while browsing.'}
+                </p>
+                {#if liveAccess === 'read-only' && live?.canAuthorizeWrites}
+                    <button
+                        class="secondary-button live-device-upgrade"
+                        type="button"
+                        disabled={opening || live.authorizing}
+                        onclick={() => live.openUpgradeModal()}
+                    >
+                        Enable Read &amp; Write…
+                    </button>
+                {/if}
+            </div>
+        {/if}
     {:else}
         <div class="image-empty-state">
             <div class="image-empty-actions">
@@ -170,9 +223,54 @@
             </button>
         </div>
     {/if}
+    {#if live}
+        <DeviceWriteUpgradeModal {live} />
+    {/if}
 </section>
 
 <style>
+    .device-rw-eyebrow {
+        color: var(--color-warning);
+    }
+    .active-image.device-rw-card {
+        border-color: color-mix(in srgb, var(--color-warning) 55%, transparent);
+    }
+    .live-device-strip {
+        margin-top: 6px;
+        padding: 6px 8px;
+        border-radius: 4px;
+        border: 1px solid var(--color-border);
+        background: color-mix(in srgb, var(--color-panel-raised) 85%, transparent);
+        display: grid;
+        gap: 4px;
+    }
+    .live-device-strip.live-device-rw {
+        border-color: color-mix(in srgb, var(--color-warning) 48%, transparent);
+        background: color-mix(in srgb, var(--color-warning) 12%, var(--color-panel));
+    }
+    .live-device-strip-header strong {
+        font-size: 8.5px;
+        color: var(--color-text-strong);
+    }
+    .live-device-strip.live-device-rw .live-device-strip-header strong {
+        color: var(--color-warning);
+    }
+    .live-device-strip p {
+        margin: 0;
+        font-size: 9px;
+        line-height: 1.35;
+        color: var(--color-text);
+    }
+    .live-device-strip.live-device-rw p {
+        color: var(--color-warning);
+    }
+    .live-device-upgrade {
+        margin-top: 2px;
+        justify-self: start;
+        font-size: 10px;
+        height: 26px;
+        padding: 0 8px;
+    }
     @media (max-width: 540px) {
         .active-image.multiple {
             grid-template-columns: 18px minmax(0, 1fr);

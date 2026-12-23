@@ -91,6 +91,67 @@ TEST(ServerContract, RequiresExactDeviceTargetMetadataAndRejectsMalformedScsiIde
     EXPECT_TRUE(validator.validate("DeviceTarget", target));
 }
 
+TEST(ServerContract, AcceptsLargePhysicalDeviceTargetsHostVolumesAndContentInspectionContract) {
+    const axk::server::OpenApiValidator validator;
+    nlohmann::json large_target{{"id", "disk"},
+                                {"label", "Whole disk"},
+                                {"offsetBytes", 0U},
+                                {"sizeBytes", 128'320'801'792ULL},
+                                {"sectorSize", 512U},
+                                {"readOnly", false},
+                                {"recoveryConfirmationText", "RESTORE /dev/sdb"},
+                                {"notices", nlohmann::json::array()},
+                                {"scsi", nullptr}};
+    EXPECT_TRUE(validator.validate("DeviceTarget", large_target));
+    large_target["sizeBytes"] = 2'000'400'000'000ULL;
+    EXPECT_TRUE(validator.validate("DeviceTarget", large_target));
+
+    nlohmann::json candidate{{"id", "dev-1"},
+                             {"model", "Samsung Flash Drive FIT"},
+                             {"serial", "AA00000000000489"},
+                             {"sizeBytes", 128'320'801'792ULL},
+                             {"sectorSize", 512U},
+                             {"removable", true},
+                             {"hostVolumes", nlohmann::json::array({{{"device", "/dev/sdb1"},
+                                                                     {"mountPoint", "/media/USB"},
+                                                                     {"filesystem", "exFAT"},
+                                                                     {"label", "USB_BACKUP"},
+                                                                     {"mounted", true}}})},
+                             {"identity",
+                              {{"devicePath", "/dev/sdb"},
+                               {"usbManufacturer", "Samsung"},
+                               {"usbProduct", "Flash Drive FIT"},
+                               {"usbSerial", "AA00000000000489"},
+                               {"usbVendorId", "090c"},
+                               {"usbProductId", "1000"}}}};
+    EXPECT_TRUE(validator.validate("DeviceCandidate", candidate));
+    auto missing_removable = candidate;
+    missing_removable.erase("removable");
+    EXPECT_FALSE(validator.validate("DeviceCandidate", missing_removable));
+    auto missing_mounted = candidate;
+    missing_mounted["hostVolumes"][0].erase("mounted");
+    EXPECT_FALSE(validator.validate("DeviceCandidate", missing_mounted));
+
+    EXPECT_TRUE(validator.validate("DeviceContentInspectionRequest", {{"sessionId", "s1"}, {"targetId", "disk"}}));
+    EXPECT_TRUE(validator.validate(
+        "DeviceContentInspection",
+        {{"sessionId", "s1"},
+         {"targetId", "disk"},
+         {"openable", true},
+         {"detectedFormat", "Yamaha SFS"},
+         {"summary", "Yamaha SFS · 1 partition: PART A (2 volumes)"},
+         {"partitions",
+          nlohmann::json::array(
+              {{{"index", 0U}, {"name", "PART A"}, {"volumeCount", 2U}, {"volumeNames", {"VOL1", "VOL2"}}}})}}));
+
+    const auto registry = axk::app::make_operation_registry();
+    const auto *inspect_contents = registry.find("devices.contents.inspect");
+    ASSERT_NE(inspect_contents, nullptr);
+    EXPECT_EQ(inspect_contents->operation_class, axk::app::OperationClass::read);
+    EXPECT_EQ(inspect_contents->mode, axk::app::ExecutionMode::job);
+    EXPECT_EQ(inspect_contents->route, "/api/v1/device-content-inspections");
+}
+
 TEST(ServerContract, CompanionResolutionHasOneBoundedReadOnlyContract) {
     const axk::server::OpenApiValidator validator;
     const nlohmann::json source{{"kind", "FILE"}, {"file", file_ref("disk.img")}};
@@ -387,7 +448,7 @@ TEST(ServerContract, SystemProgramContextsArePartitionScopedAndIndependentlyAvai
 TEST(ServerContract, RegistryIsTheOnlyDomainOperationRouteInventory) {
     const auto registry = axk::app::make_operation_registry();
     const auto entries = registry.entries();
-    EXPECT_EQ(entries.size(), 93U);
+    EXPECT_EQ(entries.size(), 95U);
     ASSERT_NE(registry.find("conversions.inspect"), nullptr);
     EXPECT_EQ(entries.front().descriptor.id, "system.version");
     EXPECT_EQ(entries.front().descriptor.route, "/api/v1/system/version");

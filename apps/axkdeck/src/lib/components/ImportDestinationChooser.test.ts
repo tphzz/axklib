@@ -190,14 +190,14 @@ describe('ImportDestinationChooser', () => {
         expect(appStyles).toContain('--density-control: 26px');
         expect(appStyles).toContain('--dialog-control-font-size: var(--control-font-size)');
         expect(appStyles).toContain('--control-font-size: 11px');
-        expect(appStyles).toContain('--color-bg-deep: #0e1013');
+        expect(appStyles).toContain('--color-bg-deep: #0b0d0f');
 
         const style = document.createElement('style');
         style.textContent = `${controlRule}\n${listRule}\n${optionRule}`
             .replaceAll('var(--density-control)', '26px')
             .replaceAll('var(--dialog-control-font-size)', '11px')
-            .replaceAll('var(--color-popup)', '#161a1e')
-            .replaceAll('var(--color-bg-deep)', '#0e1013');
+            .replaceAll('var(--color-popup)', '#101516')
+            .replaceAll('var(--color-bg-deep)', '#0b0d0f');
         document.head.append(style);
 
         const controlStyle = getComputedStyle(combobox);
@@ -205,7 +205,7 @@ describe('ImportDestinationChooser', () => {
         const optionStyle = getComputedStyle(option);
         expect(controlStyle.height).toBe('26px');
         expect(controlStyle.fontSize).toBe('11px');
-        expect(listStyle.backgroundColor).toBe('rgb(22, 26, 30)');
+        expect(listStyle.backgroundColor).toBe('rgb(16, 21, 22)');
         expect(optionStyle.minHeight).toBe('28px');
         expect(optionStyle.fontSize).toBe('11px');
 

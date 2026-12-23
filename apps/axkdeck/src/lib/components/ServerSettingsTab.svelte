@@ -238,7 +238,7 @@
         font-weight: 500;
     }
     .settings-mode-pill.remote {
-        border-color: var(--color-primary-border);
+        border-color: var(--state-active-border);
         background: var(--color-selection);
     }
     .settings-mode-pill.unavailable {

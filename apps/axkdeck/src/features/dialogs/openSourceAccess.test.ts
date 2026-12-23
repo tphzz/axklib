@@ -14,6 +14,8 @@ const candidate = {
     serial: 'test',
     sizeBytes: 1024,
     sectorSize: 512,
+    removable: true,
+    hostVolumes: [],
 };
 const target = {
     recoveryConfirmationText: 'RESTORE /dev/synthetic',
@@ -42,6 +44,7 @@ function fixture() {
         inspectXml: vi.fn(async () => ({ targets: [{ ...target, id: '0', enabled: true, eligible: true }] })),
         list: vi.fn(async () => ({ devices: [candidate], writesSupported: true })),
         connect: vi.fn(async () => connection),
+        inspectContents: vi.fn(),
         close: vi.fn(async () => {}),
         status: vi.fn(),
         authorize: vi.fn<DeviceService['authorize']>(async () => {}),

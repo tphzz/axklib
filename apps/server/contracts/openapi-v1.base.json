@@ -3074,7 +3074,9 @@
           "serial",
           "sizeBytes",
           "sectorSize",
-          "identity"
+          "identity",
+          "removable",
+          "hostVolumes"
         ],
         "properties": {
           "id": {
@@ -3097,6 +3099,15 @@
           },
           "identity": {
             "$ref": "#/components/schemas/DeviceIdentityDetails"
+          },
+          "removable": {
+            "type": "boolean"
+          },
+          "hostVolumes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeviceHostVolume"
+            }
           }
         }
       },
@@ -3139,7 +3150,8 @@
           "device",
           "mountPoint",
           "filesystem",
-          "label"
+          "label",
+          "mounted"
         ],
         "properties": {
           "device": {
@@ -3153,6 +3165,93 @@
           },
           "label": {
             "type": "string"
+          },
+          "mounted": {
+            "type": "boolean"
+          }
+        }
+      },
+      "DeviceContentInspectionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sessionId",
+          "targetId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "targetId": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "DeviceContentPartition": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "index",
+          "name",
+          "volumeCount",
+          "volumeNames"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "volumeCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "volumeNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "DeviceContentInspection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sessionId",
+          "targetId",
+          "openable",
+          "detectedFormat",
+          "summary",
+          "partitions"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "targetId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "openable": {
+            "type": "boolean"
+          },
+          "detectedFormat": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "partitions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeviceContentPartition"
+            }
           }
         }
       },
@@ -3377,6 +3476,9 @@
           "dataLossAcknowledged": {
             "type": "boolean",
             "const": true
+          },
+          "allowTornPatchedSectors": {
+            "type": "boolean"
           }
         }
       },
@@ -3621,8 +3723,7 @@
           },
           "sizeBytes": {
             "type": "integer",
-            "minimum": 1,
-            "maximum": 9000000000
+            "minimum": 1
           },
           "sectorSize": {
             "type": "integer",
@@ -3777,14 +3878,16 @@
               "PREPARED",
               "COMMITTED",
               "ROLLED_BACK",
-              "RECOVERY_REQUIRED"
+              "RECOVERY_REQUIRED",
+              "ABANDONED"
             ],
             "x-axklib-application-enum": {
               "NO_WRITE": "no_write",
               "PREPARED": "prepared",
               "COMMITTED": "committed",
               "ROLLED_BACK": "rolled_back",
-              "RECOVERY_REQUIRED": "recovery_required"
+              "RECOVERY_REQUIRED": "recovery_required",
+              "ABANDONED": "abandoned"
             }
           },
           "model": {
@@ -3826,6 +3929,25 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 128
+          }
+        }
+      },
+      "DeviceOperationAbandonRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "operationId",
+          "dataLossAcknowledged"
+        ],
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "dataLossAcknowledged": {
+            "type": "boolean",
+            "const": true
           }
         }
       },
@@ -3879,6 +4001,9 @@
           "dataLossAcknowledged": {
             "type": "boolean",
             "const": true
+          },
+          "allowTornPatchedSectors": {
+            "type": "boolean"
           }
         }
       },
@@ -8995,6 +9120,15 @@
           },
           "audioImport": {
             "$ref": "#/components/schemas/AudioImportCapabilities"
+          },
+          "deviceFormattingSupported": {
+            "type": "boolean"
+          },
+          "deviceFormattingUnavailableReason": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

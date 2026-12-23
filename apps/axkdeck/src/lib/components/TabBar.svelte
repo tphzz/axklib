@@ -30,12 +30,12 @@
         height: var(--density-section-toolbar);
         flex: 0 0 var(--density-section-toolbar);
         min-width: 0;
-        padding: 0 8px;
+        padding: 0 8px 0 0;
         box-shadow: inset 0 -1px var(--color-border);
         background: var(--color-panel);
     }
     .tab-bar[data-context='dialog'] {
-        padding: 0 var(--density-section-gap);
+        padding: 0;
     }
     .single {
         grid-template-columns: minmax(0, 1fr);

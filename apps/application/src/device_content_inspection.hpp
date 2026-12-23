@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -34,4 +35,9 @@ using InspectionClock = std::function<std::chrono::steady_clock::time_point()>;
                                                          const DeviceTargetDescription &target,
                                                          const CancellationToken &cancellation = {},
                                                          InspectionClock now = std::chrono::steady_clock::now);
+
+// Bounded signature sniff (<= 64 KiB read) for clear user-facing errors when a physical
+// device holds a non-sampler OS filesystem (NTFS, exFAT, FAT32, APFS, HFS+, ext2/3/4,
+// BitLocker, LUKS, GPT, Apple partition map, or MBR).
+[[nodiscard]] std::optional<std::string> detect_non_sampler_filesystem(const RandomAccessReader &reader);
 } // namespace axk::app::device_detail

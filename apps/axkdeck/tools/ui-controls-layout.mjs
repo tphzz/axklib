@@ -110,7 +110,7 @@ try {
             const device = deviceDialog.getByRole('combobox', { name: 'Device', exact: true });
             await device.click();
             const popup = page.getByRole('listbox', { name: 'Device', exact: true });
-            assert.equal(await popup.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(22, 26, 30)');
+            assert.equal(await popup.evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(16, 21, 22)');
             assert.equal(await popup.getByRole('option').count(), 1);
             await page.screenshot({ path: resolve(output, `empty-device-${name}.png`) });
             await page.keyboard.press('Escape');

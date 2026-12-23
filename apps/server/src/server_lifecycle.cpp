@@ -239,7 +239,7 @@ ServerApplication::ServerApplication(axk::server::Config config, axk::app::Opera
       archive_download_budget_(config_.maximum_concurrent_archive_downloads),
       alteration_journals_(alteration_journal_directory(), config_.maximum_alteration_journal_bytes),
       devices_(config_.state_directory / "devices", config_.enable_devices, app::native_device_writes_qualified(),
-               app::native_device_provider(config_.device_helper)),
+               app::native_device_provider(config_.device_helper, config_.parent_window)),
       images_(sandbox_, config_.maximum_image_sessions, config_.maximum_page_size,
               std::chrono::seconds{config_.image_idle_seconds}, std::chrono::steady_clock::now, &path_reservations_,
               config_.maximum_audition_bundle_bytes, 256U, &devices_, configure_formats),
@@ -258,6 +258,7 @@ ServerApplication::ServerApplication(axk::server::Config config, axk::app::Opera
       event_tickets_(std::chrono::seconds{config_.event_ticket_ttl_seconds}, config_.maximum_event_tickets),
       event_dispatcher_(config_.maximum_websocket_delivery_events,
                         [this](const axk::app::JobEvent &event) { broadcast(event); }) {
+    devices_.set_idle_image_reaper([this] { images_.cleanup(); });
     if (auto bound = conversions_.bind(registry_); !bound)
         throw std::logic_error(bound.error().message);
     app_.template get_middleware<CorsMiddleware>().allowed_origins = config_.allowed_origins;
@@ -288,6 +289,7 @@ ServerApplication::ServerApplication(axk::server::Config config, axk::app::Opera
 }
 
 ServerApplication::~ServerApplication() {
+    devices_.set_idle_image_reaper({});
     jobs_.unsubscribe(job_subscription_);
     jobs_.shutdown();
     event_dispatcher_.shutdown();

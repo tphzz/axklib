@@ -21,8 +21,12 @@
     import { userFacingMessage } from '../../../lib/userFacingMessage';
     import type { DiskTreeItem } from '../../../lib/types';
     import { ViewMemory, shellViewState } from '../../workspace/viewMemory';
+    import { useDevices } from '../../physical-devices/workflow.svelte';
+    import { objectEditors } from '../../object-editor/context';
 
     let { mode = $bindable('files'), inspectorOpen = $bindable(true), ...workspace }: WorkspaceProps = $props();
+    const devices = useDevices();
+    const editors = objectEditors();
     const document = $derived(workspace.documents.find((item) => item.id === workspace.documentId));
     const source = $derived(workspace.sources.find((item) => item.id === workspace.activeSourceMemberId));
     const documentsForImage = $derived(
@@ -88,8 +92,22 @@
     const fileDiagnostics = $derived(source?.diagnostics ?? []);
 
     $effect(() => {
+        const location = workspace.imageLocation;
+        void workspace.revision;
+        void devices?.live.sync(location);
+    });
+    let lastCapabilityVersion = 0;
+    $effect(() => {
+        const version = devices?.live.capabilityVersion ?? 0;
+        if (version > lastCapabilityVersion) {
+            lastCapabilityVersion = version;
+            untrack(() => editors?.clear());
+        }
+    });
+    $effect(() => {
         const sessionId = workspace.sessionId;
         const revision = workspace.revision;
+        void devices?.live.capabilityVersion;
         const member = source;
         workspace.documentId;
         ++modeGeneration;
@@ -346,7 +364,10 @@
             bind:inspectorOpen
             lowerOpen={state.lowerOpen}
             onlowerchange={state.setLowerOpen}
-            imageName={workspace.imageLocation?.displayName.split(/[\\/]/).at(-1) ?? ''}
+            imageName={workspace.imageLocation?.kind === 'device'
+                ? workspace.imageLocation.displayName
+                : (workspace.imageLocation?.displayName.split(/[\\/]/).at(-1) ?? '')}
+            deviceBadge={workspace.imageLocation?.kind === 'device' ? (devices?.live.access ?? 'read-only') : null}
             context={document?.name ?? `${workspace.sources.length} sources`}
             status={workspace.switchingDocument
                 ? 'Opening native document'

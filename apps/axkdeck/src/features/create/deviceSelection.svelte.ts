@@ -7,6 +7,8 @@ import type { DeviceInspection } from '../../lib/httpDeviceFormatting';
 export class CreateDeviceSelection {
     tab = $state<SourceTab>('Image');
     available = $state(false);
+    formattingSupported = $state(false);
+    formattingUnavailableReason = $state('');
     reason = $state('Device formatting requires the local desktop backend.');
     candidates = $state<DeviceCandidate[]>([]);
     candidateId = $state('');
@@ -16,6 +18,7 @@ export class CreateDeviceSelection {
     xmlName = $state('');
     busy = $state(false);
     status = $state('');
+    progressStatus = $state('');
     constructor(
         readonly service: DeviceService | undefined,
         private readonly invalidate: () => void,
@@ -28,12 +31,39 @@ export class CreateDeviceSelection {
     }
     async initialize() {
         try {
-            this.available =
-                !!this.service?.formatting &&
-                (await this.service.available()) &&
-                (await this.service.formatting.available());
-            this.reason = this.available ? '' : 'This backend does not provide safe device formatting.';
+            const devicesAvailable = Boolean(this.service?.formatting && (await this.service.available()));
+            if (!devicesAvailable) {
+                this.available = false;
+                this.formattingSupported = false;
+                this.formattingUnavailableReason = '';
+                this.reason = 'This backend does not provide safe device formatting.';
+                return;
+            }
+            const formatting = this.service!.formatting!;
+            const availability = formatting.availability
+                ? await formatting.availability()
+                : { available: await formatting.available() };
+            if (availability.available) {
+                this.available = true;
+                this.formattingSupported = true;
+                this.formattingUnavailableReason = '';
+                this.reason = '';
+            } else if (availability.platformUnsupported) {
+                this.available = true;
+                this.formattingSupported = false;
+                this.formattingUnavailableReason =
+                    availability.reason || 'Physical device formatting is unavailable on this platform.';
+                this.reason = '';
+            } else {
+                this.available = false;
+                this.formattingSupported = false;
+                this.formattingUnavailableReason = '';
+                this.reason = availability.reason || 'This backend does not provide safe device formatting.';
+            }
         } catch (error) {
+            this.available = false;
+            this.formattingSupported = false;
+            this.formattingUnavailableReason = '';
             this.reason = userFacingMessage(error);
         }
     }
@@ -45,11 +75,13 @@ export class CreateDeviceSelection {
             this.tab = tab;
             this.candidateId = '';
             this.candidates =
-                tab === 'Image' || (tab === 'SCSI2SD XML' && !this.xml) ? [] : (await this.service!.list()).devices;
+                tab === 'Image' || !this.formattingSupported || (tab === 'SCSI2SD XML' && !this.xml)
+                    ? []
+                    : (await this.service!.list()).devices;
         });
     }
     async refresh() {
-        if (this.tab === 'SCSI2SD XML' && !this.xml) return;
+        if (!this.formattingSupported || (this.tab === 'SCSI2SD XML' && !this.xml)) return;
         await this.run(async () => {
             if (!(await this.release())) return;
             this.invalidate();
@@ -58,7 +90,11 @@ export class CreateDeviceSelection {
         });
     }
     async select(candidateId: string) {
-        if (!this.visibleCandidates.some((candidate) => candidate.id === candidateId) && candidateId !== '') return;
+        if (
+            !this.formattingSupported ||
+            (!this.visibleCandidates.some((candidate) => candidate.id === candidateId) && candidateId !== '')
+        )
+            return;
         await this.run(async () => {
             if (!(await this.release())) return;
             this.invalidate();
@@ -66,11 +102,15 @@ export class CreateDeviceSelection {
             if (!candidateId) return;
             const layout: DeviceLayout =
                 this.tab === 'Device' ? 'RAW' : this.tab === 'SCSI2SDv6' ? 'SCSI2SD_V6' : 'SCSI2SD_XML';
-            this.connection = await this.service!.connect(candidateId, layout, this.xml);
+            this.progressStatus = 'Connecting read-only (approve OS prompt if requested)';
+            this.connection = await this.service!.connect(candidateId, layout, this.xml, (progress) => {
+                if (progress.label) this.progressStatus = progress.label;
+            });
             if (layout === 'RAW') this.targetId = this.connection.targets[0]?.id ?? '';
         });
     }
     async loadXml(file: Pick<File, 'name' | 'size' | 'text'>) {
+        if (!this.formattingSupported) return;
         await this.run(async () => {
             if (!(await this.release())) return;
             this.invalidate();
@@ -144,11 +184,13 @@ export class CreateDeviceSelection {
         if (this.busy || !this.service) return;
         this.busy = true;
         this.status = '';
+        this.progressStatus = '';
         try {
             await action();
         } catch (error) {
             this.status = userFacingMessage(error);
         } finally {
+            this.progressStatus = '';
             this.busy = false;
         }
     }

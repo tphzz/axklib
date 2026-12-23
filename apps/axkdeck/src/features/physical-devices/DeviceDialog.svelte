@@ -3,10 +3,31 @@
     import { modal } from '../../lib/modal';
     import Icon from '../../lib/components/Icon.svelte';
     import SelectControl from '../../lib/components/SelectControl.svelte';
+    import DeviceIdentity from '../dialogs/DeviceIdentity.svelte';
+    import DeviceAbandonConfirmation from './DeviceAbandonConfirmation.svelte';
+    import { classifyDeviceCandidate, type ClassifiedDeviceCandidate } from '../dialogs/devicePresentation';
     let { workflow }: { workflow: DeviceWorkflow } = $props();
     const pending = $derived(
         workflow.operations.filter((item) => ['PREPARED', 'RECOVERY_REQUIRED'].includes(item.state)),
     );
+    interface RecoveryDeviceOption {
+        value: string;
+        label: string;
+        title?: string;
+        classified?: ClassifiedDeviceCandidate;
+    }
+    const deviceOptions = $derived<RecoveryDeviceOption[]>([
+        { value: '', label: 'Select a device' },
+        ...workflow.visibleCandidates.map((candidate) => {
+            const classified = classifyDeviceCandidate(candidate, 'open');
+            return {
+                value: candidate.id,
+                label: classified.triggerLabel,
+                title: `${classified.triggerLabel}${classified.secondaryLine ? ` — ${classified.secondaryLine}` : ''}`,
+                classified,
+            };
+        }),
+    ]);
     async function loadXml(event: Event) {
         const file = (event.currentTarget as HTMLInputElement).files?.[0];
         if (!file) return;
@@ -47,15 +68,27 @@
                     label="Device"
                     value={workflow.candidateId}
                     onchange={(value) => (workflow.candidateId = value)}
-                    options={[
-                        { value: '', label: 'Select a device' },
-                        ...workflow.visibleCandidates.map((candidate) => ({
-                            value: candidate.id,
-                            label: `${candidate.model} / ${candidate.serial} / ${(candidate.sizeBytes / 1e9).toFixed(2)} GB / ${candidate.sectorSize} B`,
-                        })),
-                    ]}
+                    options={deviceOptions}
                     disabled={workflow.busy || !!workflow.connection}
-                />
+                >
+                    {#snippet renderTrigger(option)}
+                        {option.label}
+                    {/snippet}
+                    {#snippet renderOption(option)}
+                        {#if option.classified}
+                            <span class="recovery-device-option">
+                                <span class="recovery-device-title"
+                                    >{option.classified.primaryTitle} · {option.classified.capacityText}</span
+                                >
+                                {#if option.classified.secondaryLine}
+                                    <span class="recovery-device-meta">{option.classified.secondaryLine}</span>
+                                {/if}
+                            </span>
+                        {:else}
+                            {option.label}
+                        {/if}
+                    {/snippet}
+                </SelectControl>
             </label>
             <label class="field"
                 >Layout
@@ -100,16 +133,7 @@
                 >
             </div>
             {#if workflow.connection}
-                <dl class="identity">
-                    <dt>Device</dt>
-                    <dd>{workflow.connection.candidate.model}</dd>
-                    <dt>Serial</dt>
-                    <dd>{workflow.connection.candidate.serial}</dd>
-                    <dt>Carrier</dt>
-                    <dd>
-                        {workflow.connection.candidate.sizeBytes} bytes, {workflow.connection.candidate.sectorSize} B / sector
-                    </dd>
-                </dl>
+                <DeviceIdentity candidate={workflow.connection.candidate} />
                 <label class="field"
                     >Target
                     <SelectControl
@@ -164,6 +188,34 @@
                         ]}
                     />
                 </label>
+                {#if workflow.tornSectorsDetected}
+                    <div class="torn-sector-box" role="note">
+                        <div class="torn-sector-heading">
+                            <Icon name="triangle-alert" size={14} />
+                            <strong>Torn sectors detected in interrupted write range</strong>
+                        </div>
+                        <p>
+                            {#if !workflow.connection || !workflow.targetId}
+                                Device identity, geometry, and unmodified guard sectors match, but patched sectors were
+                                partially written before power loss. Click Connect read-only, re-select the target, and
+                                confirm below to restore original journal bytes over torn patched sectors.
+                            {:else}
+                                Device identity, geometry, and unmodified guard sectors match, but patched sectors were
+                                partially written before power loss. Confirm below to overwrite torn patched sectors
+                                with the recorded original journal bytes.
+                            {/if}
+                        </p>
+                        <label class="acknowledgement">
+                            <input
+                                class="dialog-checkbox"
+                                type="checkbox"
+                                disabled={workflow.busy || !workflow.connection || !workflow.targetId}
+                                bind:checked={workflow.allowTornPatchedSectors}
+                            />
+                            Allow restoring original journal bytes over torn patched sectors.
+                        </label>
+                    </div>
+                {/if}
                 {#if workflow.formatRecovery}
                     <p class="dialog-warning">
                         Recovery will write the recorded original bytes to this device. Verify the physical device and
@@ -210,7 +262,12 @@
             {/if}
         </div>
         <footer class="dialog-footer">
-            <span class="dialog-footer-status" role="status" title={workflow.status}>{workflow.status}</span>
+            <span
+                class="dialog-footer-status"
+                class:status-warning={workflow.tornSectorsDetected}
+                role="status"
+                title={workflow.status}>{workflow.status}</span
+            >
             <div class="dialog-footer-actions">
                 {#if workflow.mode === 'recovery'}<button
                         class="secondary-button"
@@ -218,7 +275,12 @@
                         disabled={workflow.busy}
                         onclick={() => void workflow.run('Checking status', () => workflow.checkStatus())}
                         ><Icon name="refresh" size={14} /> Check status</button
-                    >{/if}
+                    >{#if workflow.service.abandon}<button
+                            class="secondary-button"
+                            type="button"
+                            disabled={!workflow.canOpenAbandon}
+                            onclick={() => workflow.openAbandon()}>Abandon…</button
+                        >{/if}{/if}
                 <button
                     class="secondary-button"
                     type="button"
@@ -236,6 +298,7 @@
         </footer>
     </div>
 </div>
+<DeviceAbandonConfirmation {workflow} />
 
 <style>
     .device-dialog {
@@ -265,18 +328,27 @@
         max-width: 100%;
         font-size: 11px;
     }
-    .identity {
+    .recovery-device-option {
         display: grid;
-        grid-template-columns: 100px minmax(0, 1fr);
-        gap: 6px 8px;
-        margin: 0;
+        gap: 2px;
+        min-width: 0;
+        padding: 2px 0;
     }
-    dt {
-        font-size: 10px;
+    .recovery-device-title {
+        color: var(--color-text-strong);
+        font-weight: 500;
     }
-    dd {
-        margin: 0;
+    .recovery-device-meta {
+        color: var(--color-text-muted);
+        font-family: var(--font-mono);
+        font-size: var(--dialog-option-metadata-font-size);
         overflow-wrap: anywhere;
+    }
+    @media (forced-colors: active) {
+        :global(.select-popup .active) .recovery-device-title,
+        :global(.select-popup .active) .recovery-device-meta {
+            color: HighlightText;
+        }
     }
     .connection-actions {
         display: flex;
@@ -292,6 +364,45 @@
         max-height: 180px;
         overflow: auto;
         border-top: 1px solid var(--color-border);
+    }
+    .torn-sector-box {
+        display: grid;
+        gap: 8px;
+        padding: 9px 11px;
+        border-radius: 5px;
+        border: 1px solid color-mix(in srgb, var(--color-warning) 50%, transparent);
+        background: color-mix(in srgb, var(--color-warning) 11%, var(--color-panel));
+    }
+    .torn-sector-heading {
+        display: flex;
+        align-items: flex-start;
+        gap: 6px;
+        color: var(--color-warning);
+    }
+    .torn-sector-heading :global(svg) {
+        flex: none;
+        margin-top: 1px;
+    }
+    .status-warning {
+        color: var(--color-warning);
+    }
+    @media (max-width: 460px) {
+        .device-dialog .dialog-footer {
+            flex-direction: column;
+            align-items: stretch;
+            gap: 8px;
+        }
+        .device-dialog .dialog-footer-status:empty {
+            display: none;
+        }
+        .device-dialog .dialog-footer-actions {
+            justify-content: flex-end;
+            gap: 5px;
+        }
+        .device-dialog .dialog-footer-actions button {
+            padding: 0 8px;
+            gap: 4px;
+        }
     }
     p {
         margin: 0;

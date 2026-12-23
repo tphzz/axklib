@@ -97,10 +97,12 @@ describe('device status reconciliation', () => {
 
 describe('device XML inspection', () => {
     it('requires all local device operations without listing or connecting devices', async () => {
-        const operations = ['devices.list', 'devices.connect', 'devices.xml.inspect'].map((id) => ({
-            id,
-            implemented: true,
-        }));
+        const operations = ['devices.list', 'devices.connect', 'devices.contents.inspect', 'devices.xml.inspect'].map(
+            (id) => ({
+                id,
+                implemented: true,
+            }),
+        );
         const serverCapabilities = vi.fn(async () => ({ operations }));
         const invoke = vi.fn();
         const client = { serverCapabilities, invoke } as unknown as AxklibHttpApiClient;
@@ -143,4 +145,35 @@ it('forwards initial and live write-authorization progress', async () => {
     const onProgress = vi.fn();
     await new HttpDevices(client, jobs).authorize('owned', 'disk', onProgress);
     expect(onProgress.mock.calls).toEqual([[verifying], [requesting]]);
+});
+
+it('runs read-only device content inspection via the devices.contents.inspect job operation', async () => {
+    const inspection = {
+        sessionId: 'owned',
+        targetId: 'disk',
+        openable: true,
+        detectedFormat: 'Yamaha SFS',
+        summary: 'Yamaha SFS · 1 partition: PART A (1 volume)',
+        partitions: [{ index: 0, name: 'PART A', volumeCount: 1, volumeNames: ['VOL1'] }],
+    };
+    const invoke = vi.fn(async () => ({
+        jobId: 'inspect-job',
+        operationId: 'devices.contents.inspect',
+        state: 'COMPLETED',
+    }));
+    const client = { invoke, deviceWrites: new DeviceWriteTracking(localStorage) } as unknown as AxklibHttpApiClient;
+    const jobs = new HttpJobController(client);
+    vi.spyOn(jobs, 'map').mockReturnValue({
+        jobId: 1,
+        kind: 'devices.contents.inspect',
+        status: 'completed',
+        result: inspection,
+    });
+    const result = await new HttpDevices(client, jobs).inspectContents('owned', 'disk');
+    expect(result).toEqual(inspection);
+    expect(invoke).toHaveBeenCalledWith(
+        'devices.contents.inspect',
+        { sessionId: 'owned', targetId: 'disk' },
+        expect.objectContaining({ idempotencyKey: expect.any(String) }),
+    );
 });

@@ -16,6 +16,7 @@ namespace axk::app::device_detail {
 using Json = nlohmann::json;
 using Guards = std::map<std::uint64_t, std::string>;
 inline constexpr std::size_t maximum_guard_sectors = 65'536U;
+inline constexpr std::size_t maximum_retained_terminal_operations = 512U;
 
 struct Connection {
     std::string id;
@@ -69,7 +70,8 @@ class Source final : public RandomAccessReader {
 class Mutation final : public MutationTarget {
   public:
     Mutation(std::shared_ptr<Connection> connection, DeviceTargetDescription target, std::string operation,
-             std::filesystem::path directory, bool recovery = false, std::uint64_t logical_size = 0U);
+             std::filesystem::path directory, bool recovery = false, std::uint64_t logical_size = 0U,
+             std::function<void()> on_finish = {});
     ~Mutation() override;
     std::uint64_t size() const noexcept override;
     axk::Result<void> read_exact_at(std::uint64_t offset, std::span<std::byte> bytes) const override;
@@ -102,13 +104,21 @@ class Mutation final : public MutationTarget {
     mutable MetadataReadCache cache_;
     ReadCounters initial_reads_;
     std::uint64_t logical_size_{};
+    std::function<void()> on_finish_;
 };
 
 [[nodiscard]] Result<std::vector<AlterationJournalPatch>>
 align_patches(const std::shared_ptr<MutationTarget> &target, std::span<const AlterationJournalPatch> patches);
 
 [[nodiscard]] Result<std::shared_ptr<Source>> prepare_source(const std::shared_ptr<Connection> &connection,
-                                                             const DeviceTargetDescription &target);
+                                                             const DeviceTargetDescription &target,
+                                                             const CancellationToken &cancellation = {},
+                                                             bool allow_target_mutation = true);
+[[nodiscard]] std::int64_t operation_timestamp_ms() noexcept;
+[[nodiscard]] bool is_ignored_host_metadata_entry(const std::filesystem::directory_entry &entry,
+                                                  std::error_code &error);
+void prune_terminal_operations(const std::filesystem::path &root,
+                               std::size_t max_terminal = maximum_retained_terminal_operations);
 [[nodiscard]] std::string carrier_fence(const Connection &connection);
 [[nodiscard]] Result<void> require_clear_carrier(const std::filesystem::path &directory, std::string_view fence,
                                                  std::string_view except_operation = {});
@@ -118,6 +128,46 @@ align_patches(const std::shared_ptr<MutationTarget> &target, std::span<const Alt
                                                   std::uint64_t target_offset = 0U,
                                                   std::span<const AlterationJournalPatch> excluded = {},
                                                   const CancellationToken &cancellation = {});
+
+struct ActiveOperations {
+    std::mutex mutex;
+    std::set<std::string, std::less<>> keys;
+};
+
+class ActiveOperationGuard {
+  public:
+    ActiveOperationGuard() = default;
+    ActiveOperationGuard(std::shared_ptr<ActiveOperations> store, std::string key)
+        : store_(std::move(store)), key_(std::move(key)) {}
+    ~ActiveOperationGuard() { release(); }
+    ActiveOperationGuard(ActiveOperationGuard &&other) noexcept
+        : store_(std::move(other.store_)), key_(std::move(other.key_)) {}
+    ActiveOperationGuard &operator=(ActiveOperationGuard &&other) noexcept {
+        if (this != &other) {
+            release();
+            store_ = std::move(other.store_);
+            key_ = std::move(other.key_);
+        }
+        return *this;
+    }
+    ActiveOperationGuard(const ActiveOperationGuard &) = delete;
+    ActiveOperationGuard &operator=(const ActiveOperationGuard &) = delete;
+
+    void release() noexcept {
+        if (!store_)
+            return;
+        try {
+            const std::scoped_lock lock{store_->mutex};
+            store_->keys.erase(key_);
+        } catch (...) {
+        }
+        store_.reset();
+    }
+
+  private:
+    std::shared_ptr<ActiveOperations> store_;
+    std::string key_;
+};
 
 } // namespace axk::app::device_detail
 
@@ -129,8 +179,12 @@ struct axk::app::DeviceSessionManager::Implementation {
     std::shared_ptr<DeviceProvider> provider;
     mutable std::mutex mutex;
     std::mutex operation_admission;
+    std::size_t pending_connects{};
+    std::function<void()> idle_image_reaper;
     std::map<std::string, std::shared_ptr<device_detail::Connection>, std::less<>> sessions;
     std::map<std::string, std::set<std::string>, std::less<>> candidates;
+    std::shared_ptr<device_detail::ActiveOperations> active_operations{
+        std::make_shared<device_detail::ActiveOperations>()};
 
     Result<std::shared_ptr<device_detail::Connection>> owned(std::string_view id, std::string_view owner) const;
 };

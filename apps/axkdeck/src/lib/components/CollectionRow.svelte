@@ -77,9 +77,10 @@
     }
 
     .collection-row.selected {
+        color: #e8edf1;
         border-color: var(--state-active-border);
         border-radius: 5px;
-        background: var(--state-selected-surface);
+        background: var(--state-selected-row-surface);
     }
 
     .collection-row-identity {

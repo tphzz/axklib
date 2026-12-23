@@ -17,7 +17,7 @@ function server() {
         const { port, pathname } = new URL(url);
         expect(new Headers(init.headers).get('Authorization')).toBe('Bearer test');
         calls.push(`${port} ${init.method} ${pathname}${init.keepalive ? ' keepalive' : ''}`);
-        if (init.method === 'DELETE') {
+        if (init.method === 'DELETE' || pathname.endsWith('/device-close')) {
             if (init.keepalive) throw new TypeError('Window was unloaded');
             if (busy)
                 return Response.json(
@@ -98,7 +98,7 @@ it('never closes a live reader and keeps a busy departing session for a later re
     await next.closeImage(reopened.sessionId);
 });
 
-it('does not release physical devices on page exit', async () => {
+it('releases departed physical device sessions on page exit and reload recovery', async () => {
     const { calls } = server();
     await transport().openImage([
         { kind: 'device', reference: { sessionId: 'owned', targetId: 'disk' }, displayName: 'USB disk' },
@@ -106,6 +106,12 @@ it('does not release physical devices on page exit', async () => {
     hide(false);
     const next = transport();
     const opened = await next.openImage([target]);
-    expect(calls).toEqual(['4000 POST /api/v1/images', '4000 POST /api/v1/images']);
+    expect(calls).toEqual([
+        '4000 POST /api/v1/images',
+        '4000 DELETE /api/v1/images/image-1 keepalive',
+        '4000 DELETE /api/v1/images/image-1',
+        '4000 POST /api/v1/device-close',
+        '4000 POST /api/v1/images',
+    ]);
     await next.closeImage(opened.sessionId);
 });

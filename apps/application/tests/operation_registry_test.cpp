@@ -11,7 +11,7 @@ namespace {
 TEST(OperationRegistry, DeclaresEveryMaintainedCliParityOperationExactlyOnce) {
     const auto registry = axk::app::make_operation_registry();
     const auto entries = registry.entries();
-    EXPECT_EQ(entries.size(), 93U);
+    EXPECT_EQ(entries.size(), 95U);
 
     std::set<std::string> ids;
     std::set<std::string> cli_commands;
@@ -48,7 +48,7 @@ TEST(OperationRegistry, DeclaresImageOpeningAsAReadJob) {
 TEST(OperationRegistry, DeviceFormatReviewIsReadOnlyAndOnlyFormattingRequiresIdempotentWriteAdmission) {
     const auto registry = axk::app::make_operation_registry();
     const auto entries = registry.entries();
-    for (const auto id : {"devices.inspect", "devices.sfs.plan", "devices.sfs.format"}) {
+    for (const auto id : {"devices.contents.inspect", "devices.inspect", "devices.sfs.plan", "devices.sfs.format"}) {
         const auto operation =
             std::ranges::find_if(entries, [&](const auto &entry) { return entry.descriptor.id == id; });
         ASSERT_NE(operation, entries.end());

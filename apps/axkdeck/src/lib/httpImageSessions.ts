@@ -59,7 +59,15 @@ import type {
 import { randomIdempotencyKey, serverInput } from './httpTransportWire';
 import { inspectVolumeCapacity, inspectVolumeDeletion } from './httpVolumeOperations';
 import { startSu700Import } from './httpSu700Import';
-import { inspectFilesystemInputs, inspectFilesystemImage, filesystemEditWire } from './httpFilesystemInputs';
+import {
+    inspectFilesystemInputs,
+    inspectFilesystemImage,
+    inspectFilesystemExportOp,
+    queryFilesystemPage,
+    startFilesystemExportOp,
+    startFilesystemImportInspectionOp,
+    filesystemEditWire,
+} from './httpFilesystemInputs';
 import type { Su700Request } from './su700Import';
 import type { FilesystemEdit, FilesystemPage, FilesystemQuery, FilesystemImportEntry } from './filesystem';
 import type {
@@ -74,87 +82,68 @@ export class HttpImageSessions {
     startSu700Import(request: Su700Request): Promise<JobState> {
         return startSu700Import(this.client, this.jobs, (id) => this.get(id).remoteId, request);
     }
-    async startFilesystemImportInspection(
+    startFilesystemImportInspection(
         sessionId: number,
         expectedRevision: number,
         parentEntryId: string,
         entries: FilesystemImportEntry[],
     ): Promise<JobState> {
-        if (!entries.length || entries.length > 10000) throw new Error('Choose between 1 and 10000 import entries');
-        const job = await this.client.invoke<never>('images.filesystem.import.inspect', {
-            imageId: this.get(sessionId).remoteId,
+        return startFilesystemImportInspectionOp(
+            this.client,
+            this.jobs,
+            this.get(sessionId).remoteId,
             expectedRevision,
             parentEntryId,
             entries,
-        });
-        if (!this.jobs.isJob(job)) throw new Error('images.filesystem.import.inspect did not return a job');
-        return this.jobs.map(job);
+        );
     }
-    async startFilesystemInputInspection(inputs: InputFileLocation[]): Promise<JobState> {
+    startFilesystemInputInspection(inputs: InputFileLocation[]): Promise<JobState> {
         return inspectFilesystemInputs(this.client, this.jobs, inputs);
     }
-    async startFilesystemImageInspection(source: InputFileLocation): Promise<JobState> {
+    startFilesystemImageInspection(source: InputFileLocation): Promise<JobState> {
         return inspectFilesystemImage(this.client, this.jobs, source);
     }
     async releaseFilesystemImageInspection(inspectionToken: string): Promise<void> {
         await this.client.invoke('filesystem.images.release', { inspectionToken });
     }
-    async inspectFilesystemExport(
+    inspectFilesystemExport(
         sessionId: number,
         expectedRevision: number,
         entryIds: string[],
         layout: FilesystemExportLayout = 'SELECTED_ENTRIES',
     ): Promise<FilesystemExportInspection> {
-        if (!entryIds.length) throw new Error('At least one filesystem entry is required');
-        const session = this.get(sessionId);
-        const result = await this.client.invoke<FilesystemExportInspection>('images.filesystem.export.inspect', {
-            imageId: session.remoteId,
+        return inspectFilesystemExportOp(
+            this.client,
+            this.jobs,
+            this.get(sessionId).remoteId,
             expectedRevision,
             entryIds,
             layout,
-        });
-        if (this.jobs.isJob(result)) throw new Error('images.filesystem.export.inspect unexpectedly returned a job');
-        return result;
+        );
     }
-
-    async startFilesystemExport(
+    startFilesystemExport(
         sessionId: number,
         expectedRevision: number,
         entryIds: string[],
         destination: FilesystemExportDestination,
         layout: FilesystemExportLayout = 'SELECTED_ENTRIES',
     ): Promise<JobState> {
-        if (!entryIds.length) throw new Error('At least one filesystem entry is required');
-        const session = this.get(sessionId);
-        const job = await this.client.invoke<never>(
-            'images.filesystem.export',
-            {
-                imageId: session.remoteId,
-                expectedRevision,
-                entryIds,
-                destination,
-                layout,
-            },
-            { idempotencyKey: randomIdempotencyKey() },
+        return startFilesystemExportOp(
+            this.client,
+            this.jobs,
+            this.get(sessionId).remoteId,
+            expectedRevision,
+            entryIds,
+            destination,
+            layout,
         );
-        if (!this.jobs.isJob(job)) throw new Error('images.filesystem.export did not return a job');
-        return this.jobs.map(job);
     }
-
     async filesystem(sessionId: number, filter: FilesystemQuery = {}): Promise<FilesystemPage> {
         const session = this.get(sessionId);
-        const query = new URLSearchParams({ expectedRevision: String(session.revision), limit: '200' });
-        if (filter.objectId || filter.contentScopeId) query.set('documentId', documentTarget(session).documentId);
-        for (const [key, value] of Object.entries(filter)) {
-            if (value !== undefined) query.set(key, String(value));
-        }
-        const page = await this.client.request<components['schemas']['ImageFilesystemPage']>(
-            'GET',
-            `/images/${encodeURIComponent(session.remoteId)}/filesystem?${query}`,
-        );
+        const docId = filter.objectId || filter.contentScopeId ? documentTarget(session).documentId : undefined;
+        const page = await queryFilesystemPage(this.client, session.remoteId, session.revision, docId, filter);
         this.assertCurrent(sessionId, session);
-        const kinds = { ROOT: 'root', PARTITION: 'partition', DIRECTORY: 'directory', FILE: 'file' } as const;
-        return { ...page, items: page.items.map((entry) => ({ ...entry, kind: kinds[entry.kind] })) };
+        return page;
     }
     async startFilesystemEdits(
         sessionId: number,
@@ -195,7 +184,7 @@ export class HttpImageSessions {
 
     async open(locations: ImageLocation[], options: ImageOpenOptions = {}): Promise<OpenedImage> {
         const sources = imageOpenSources(locations);
-        if (locations[0].kind !== 'device') await this.departing?.recover();
+        await this.departing?.recover();
         const submitted = await this.client.request<components['schemas']['Job']>('POST', '/images', { sources });
         if (!this.jobs.isJob(submitted)) throw new Error('images.open did not return a job');
         const localJob = this.jobs.map(submitted);
@@ -218,8 +207,12 @@ export class HttpImageSessions {
         }
         const summary = completed.result as ApiImageSummary;
         const sessionId = this.nextSessionId++;
-        if (locations[0].kind === 'device') this.client.deviceWrites.bind(summary.imageId, locations[0]);
-        else this.departing?.track(summary.imageId);
+        if (locations[0].kind === 'device') {
+            this.client.deviceWrites.bind(summary.imageId, locations[0]);
+            this.departing?.track(summary.imageId, locations[0].reference.sessionId);
+        } else {
+            this.departing?.track(summary.imageId);
+        }
         this.sessions.set(sessionId, { ...documentSession(summary), sources: locations, source: locations[0] });
         try {
             return await this.openedImage(sessionId, summary);
@@ -442,7 +435,11 @@ export class HttpImageSessions {
     async close(sessionId: number): Promise<void> {
         const session = this.sessions.get(sessionId);
         if (!session) return;
-        await this.client.request('DELETE', `/images/${encodeURIComponent(session.remoteId)}`);
+        try {
+            await this.client.request('DELETE', `/images/${encodeURIComponent(session.remoteId)}`);
+        } catch (error) {
+            if (!(error instanceof AxklibApiError && error.code === 'image_not_found')) throw error;
+        }
         this.departing?.forget(session.remoteId);
         this.client.deviceWrites.unbind(session.remoteId);
         this.sessions.delete(sessionId);
@@ -453,8 +450,13 @@ export class HttpImageSessions {
                 (other) =>
                     other.source.kind === 'device' && other.source.reference.sessionId === source.reference.sessionId,
             )
-        )
-            await this.client.invoke('devices.close', { sessionId: source.reference.sessionId });
+        ) {
+            try {
+                await this.client.invoke('devices.close', { sessionId: source.reference.sessionId });
+            } catch (error) {
+                if (!(error instanceof AxklibApiError && error.code === 'device_session_missing')) throw error;
+            }
+        }
     }
 
     async inspectVolumeDeletion(

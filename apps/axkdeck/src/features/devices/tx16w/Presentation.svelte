@@ -427,10 +427,10 @@
         text-align: left;
         min-height: 26px;
         padding: 3px 6px;
-        border: 1px solid color-mix(in srgb, var(--state-active-border) 35%, transparent);
+        border: 1px solid var(--state-active-border);
         border-radius: 4px;
-        background: var(--state-selected-surface);
-        color: var(--color-text);
+        background: var(--state-selected-tree-surface);
+        color: var(--color-text-strong);
         font-size: 11px;
     }
     .tx-objects {

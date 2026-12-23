@@ -41,12 +41,12 @@
 
 <style>
     .source-tabs {
-        margin: 10px 0;
+        margin: 0;
         flex: 0 0 auto;
         min-width: 0;
     }
     .source-reason {
-        margin: 0 12px 10px;
+        margin: 8px 12px 2px;
         color: var(--color-text-muted);
         font-size: var(--dialog-metadata-font-size);
     }

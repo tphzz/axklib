@@ -254,6 +254,8 @@ try {
                     bottom: shell.bottom,
                     footerTop: node.getBoundingClientRect().top,
                     actions: [...node.querySelectorAll('.dialog-footer-actions button')].map((button) => ({
+                        left: button.getBoundingClientRect().left,
+                        right: button.getBoundingClientRect().right,
                         height: button.getBoundingClientRect().height,
                         top: button.getBoundingClientRect().top,
                         marginTop: getComputedStyle(button).marginTop,
@@ -264,6 +266,8 @@ try {
             assert(geometry.x >= 0 && geometry.right <= width + 1);
             assert(geometry.y >= 0 && geometry.bottom <= 845);
             for (const action of geometry.actions) {
+                assert(action.left >= geometry.x + 10, `Footer button clipped on left edge (${action.left} < ${geometry.x + 10})`);
+                assert(action.right <= geometry.right - 10, `Footer button clipped on right edge (${action.right} > ${geometry.right - 10})`);
                 assert.equal(action.marginTop, '0px');
                 assert.equal(action.marginBottom, '0px');
                 assert.equal(action.height, geometry.actions[0].height);
@@ -310,6 +314,58 @@ try {
             await page.close();
         }
     results.push(...await checkSourceTabTransitions(browser, `http://127.0.0.1:${port}`, output));
+
+    // Exercise filtered hardware device picker, explicit Inspect, and clear exFAT error banner
+    {
+        const page = await browser.newPage({ viewport: { width: 1366, height: 844 } });
+        page.setDefaultTimeout(10000);
+        const errors = [];
+        page.on('pageerror', (error) => errors.push(error.message));
+        await page.goto(`http://127.0.0.1:${port}/tools/layout-fixtures/device-dialog.html?mode=device-filtered`);
+        const dialog = page.getByRole('dialog', { name: 'Open', exact: true });
+        await dialog.waitFor();
+        await dialog.getByRole('tab', { name: 'Device', exact: true }).click();
+        const panel = dialog.locator('#open-panel-Device');
+        await panel.getByText('2 mounted or OS-formatted USB drives hidden').waitFor();
+        const device = panel.getByRole('combobox', { name: 'Device', exact: true });
+        const listbox = await openSelect(device);
+        assert.equal(await listbox.getByRole('option', { name: /Samsung Flash Drive FIT/ }).count(), 0);
+        assert.equal(await listbox.getByRole('option', { name: /Generic MassStorageClass/ }).count(), 1);
+        await page.screenshot({ path: resolve(output, 'device-filtered-dropdown-1366.png') });
+        await listbox.getByRole('option', { name: /Generic MassStorageClass/ }).click();
+        await panel.getByRole('button', { name: 'Inspect', exact: true }).click();
+        await panel.getByText('PART A', { exact: true }).waitFor();
+        await page.screenshot({ path: resolve(output, 'device-filtered-inspected-1366.png') });
+        await panel.getByRole('checkbox', { name: 'Show all USB drives' }).check();
+        const allListbox = await openSelect(device);
+        assert.equal(await allListbox.getByRole('option', { name: /Samsung Flash Drive FIT/ }).count(), 1);
+        assert.equal(await allListbox.getByRole('option', { name: /Samsung SSD 970 EVO 2TB/ }).count(), 1);
+        await page.screenshot({ path: resolve(output, 'device-filtered-show-all-1366.png') });
+        await allListbox.getByRole('option', { name: /Samsung Flash Drive FIT/ }).click();
+        await panel.getByText(/currently mounted by the operating system/).waitFor();
+        await panel.getByRole('button', { name: 'Read only', exact: true }).click();
+        await panel.getByRole('button', { name: 'Open', exact: true }).click();
+        await panel.locator('.open-source-error').filter({ hasText: 'detected exFAT filesystem' }).waitFor();
+        await page.screenshot({ path: resolve(output, 'device-filtered-exfat-error-1366.png') });
+        assert.deepEqual(errors, []);
+        results.push({ width: 1366, mode: 'device-filtered', passed: true });
+        await page.close();
+    }
+
+    // Exercise Create single-scroll usability on compact 800x600 and 1280x720 screens
+    for (const [width, height] of [[800, 600], [1280, 720]]) {
+        for (const mode of ['create-device', 'create-mounted']) {
+            const page = await browser.newPage({ viewport: { width, height } });
+            page.setDefaultTimeout(10000);
+            const errors = [];
+            page.on('pageerror', (error) => errors.push(error.message));
+            await page.goto(`http://127.0.0.1:${port}/tools/layout-fixtures/device-dialog.html?mode=${mode}`);
+            await exerciseCreate(page, mode, width, output);
+            assert.deepEqual(errors, []);
+            results.push({ width, height, mode, passed: true });
+            await page.close();
+        }
+    }
 } finally {
     clearTimeout(deadline);
     process.removeListener('SIGTERM', signal);

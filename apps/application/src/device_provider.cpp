@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <format>
 #include <map>
@@ -65,8 +66,21 @@ class NativeTransport final : public DeviceTransport {
         device_.reset();
         auto opened = rawdisk::open_device(info_, rawdisk::Access::ReadWrite, authorization_);
         if (!opened) {
+            const auto err = opened.error();
+            if (err == rawdisk::make_error_code(rawdisk::Errc::elevation_cancelled) ||
+                err == rawdisk::make_error_code(rawdisk::Errc::authorization_denied)) {
+                // If the user cancelled or declined the OS elevation prompt, try to restore
+                // the read-only handle so browsing can continue; otherwise fail closed.
+                auto reopened = rawdisk::open_device(info_, rawdisk::Access::ReadOnly, authorization_);
+                if (reopened) {
+                    device_ = std::move(*reopened);
+                    if (verify_locked())
+                        return std::unexpected(native_error(err));
+                    device_.reset();
+                }
+            }
             invalidated_ = true;
-            return std::unexpected(native_error(opened.error()));
+            return std::unexpected(native_error(err));
         }
         device_ = std::move(*opened);
         return verify_locked();
@@ -75,18 +89,23 @@ class NativeTransport final : public DeviceTransport {
         const std::scoped_lock lock{mutex_};
         return device_ && device_->writable();
     }
+    bool invalidated() const noexcept override {
+        const std::scoped_lock lock{mutex_};
+        return invalidated_ || !device_;
+    }
     Result<DeviceWriteSafety> inspect_write_safety() const override {
         const std::scoped_lock lock{mutex_};
         if (auto checked = verify_locked(); !checked)
             return std::unexpected(checked.error());
-        return device_detail::native_write_safety(info_, initialization_claim_ ? device_.get() : nullptr);
+        return device_detail::native_write_safety(info_, initialization_claim_ ? device_.get() : nullptr,
+                                                  authorization_.get());
     }
     Result<void> authorize_initialization(const DeviceWriteSafety &expected) override {
         const std::scoped_lock lock{mutex_};
         if (!device_ || device_->writable() || initialization_claim_)
             return std::unexpected(
                 Error{"device_format_claim_required", "Formatting requires a fresh read-only connection"});
-        auto inspected = device_detail::native_write_safety(info_);
+        auto inspected = device_detail::native_write_safety(info_, nullptr, authorization_.get());
         if (!inspected || !inspected->complete || !inspected->non_dismounting_claim_supported ||
             !inspected->mounted.empty() || inspected->membership != expected.membership)
             return std::unexpected(Error{"device_busy", "Device safety state changed or prevents formatting"});
@@ -108,7 +127,6 @@ class NativeTransport final : public DeviceTransport {
         return verify_locked();
     }
     Result<void> verify_read_bound() const override {
-#if defined(_WIN32)
         std::unique_lock lock{mutex_, std::defer_lock};
         {
             const ReadDiagnosticTimer wait{ReadMetric::transport_wait};
@@ -125,9 +143,6 @@ class NativeTransport final : public DeviceTransport {
             return std::unexpected(native_error(checked.error()));
         }
         return verify_layout_locked();
-#else
-        return verify_bound();
-#endif
     }
     axk::Result<void> read_exact_at(std::uint64_t offset, std::span<std::byte> bytes) const override {
         std::unique_lock lock{mutex_, std::defer_lock};
@@ -191,20 +206,16 @@ class NativeTransport final : public DeviceTransport {
     Result<void> verify_locked() const {
         if (invalidated_ || !device_)
             return std::unexpected(Error{"device_disconnected", "device session is disconnected; select it again"});
-        auto devices = [] {
-            const ReadDiagnosticTimer enumeration{ReadMetric::enumeration_time};
-            return rawdisk::list_usb_devices();
+        auto checked = [&] {
+            const ReadDiagnosticTimer identity{ReadMetric::identity_time};
+            return device_->verify_binding();
         }();
-        if (!devices) {
+        if (!checked) {
             invalidated_ = true;
-            return std::unexpected(native_error(devices.error()));
-        }
-        if (std::ranges::find(*devices, info_) == devices->end()) {
-            invalidated_ = true;
-            return std::unexpected(Error{"device_changed", "device connection identity changed; select it again"});
+            return std::unexpected(native_error(checked.error()));
         }
         if (initialization_claim_) {
-            auto safety = device_detail::native_write_safety(info_, device_.get());
+            auto safety = device_detail::native_write_safety(info_, device_.get(), authorization_.get());
             if (!safety || !safety->complete || !safety->non_dismounting_claim_supported || !safety->mounted.empty() ||
                 safety->membership != *initialization_claim_) {
                 invalidated_ = true;
@@ -241,19 +252,50 @@ class NativeTransport final : public DeviceTransport {
 
 class NativeProvider final : public DeviceProvider {
   public:
-    explicit NativeProvider(const std::filesystem::path &helper) : helper_(helper) {}
+    explicit NativeProvider(const std::filesystem::path &helper, std::uint64_t parent_window = 0U)
+        : helper_(helper), parent_window_(parent_window) {}
+    bool formatting_supported() const noexcept override {
+#if defined(_WIN32)
+        return false;
+#else
+        return true;
+#endif
+    }
+    std::optional<std::string> formatting_unavailable_reason() const override {
+#if defined(_WIN32)
+        return "Windows formatting is unavailable: complete non-dismounting mount inspection and "
+               "automatic-remount inhibition are not qualified.";
+#else
+        return std::nullopt;
+#endif
+    }
+    std::optional<std::string> carrier_identity_for_candidate(std::string_view candidate_id) const override {
+        const std::scoped_lock lock{mutex_};
+        const auto found = candidates_.find(candidate_id);
+        if (found == candidates_.end() || found->second.carrier_id.empty())
+            return std::nullopt;
+        return found->second.carrier_id;
+    }
     Result<std::vector<DeviceCandidate>> list() override {
         auto devices = rawdisk::list_usb_devices();
         if (!devices)
             return std::unexpected(native_error(devices.error()));
-        const std::scoped_lock lock{mutex_};
-        auto result = device_detail::refresh_candidates(candidates_, *devices, [] { return secure_random_hex(16U); });
-        if (!result)
-            return result;
-        for (auto &candidate : *result) {
-            const auto &info = candidates_.at(candidate.id);
+        Result<std::vector<DeviceCandidate>> result;
+        std::vector<rawdisk::DeviceInfo> snapshot;
+        {
+            // Keep mutex_ as a leaf lock: never hold it across OS/USB descriptor I/O.
+            const std::scoped_lock lock{mutex_};
+            result = device_detail::refresh_candidates(candidates_, *devices, [] { return secure_random_hex(16U); });
+            if (!result)
+                return result;
+            snapshot.reserve(result->size());
+            for (const auto &candidate : *result)
+                snapshot.push_back(candidates_.at(candidate.id));
+        }
+        for (std::size_t idx = 0U; idx < result->size(); ++idx) {
+            const auto &info = snapshot[idx];
             const auto presentation = rawdisk::describe_usb_device(info);
-            candidate.identity =
+            (*result)[idx].identity =
                 device_detail::identity_details(info, presentation ? *presentation : rawdisk::DevicePresentation{});
         }
         return result;
@@ -269,24 +311,34 @@ class NativeProvider final : public DeviceProvider {
         } else if (layout != "raw" && layout != "scsi2sd-v6") {
             return std::unexpected(Error{"device_layout_invalid", "unsupported device layout"});
         }
-        const std::scoped_lock lock{mutex_};
-        const auto found = candidates_.find(std::string{candidate_id});
-        if (found == candidates_.end())
-            return std::unexpected(Error{"device_selection_stale", "refresh the device list and select again"});
-        const auto info = found->second;
+        rawdisk::DeviceInfo info;
+        std::shared_ptr<rawdisk::AuthorizationSession> authorization;
+        {
+            // Keep mutex_ strictly as a leaf lock so UAC/polkit prompts and USB I/O never block list().
+            const std::scoped_lock lock{mutex_};
+            const auto found = candidates_.find(std::string{candidate_id});
+            if (found == candidates_.end())
+                return std::unexpected(Error{"device_selection_stale", "refresh the device list and select again"});
+            info = found->second;
+            if (!authorization_) {
+                rawdisk::ElevationOptions options{};
+                options.helper_path = helper_;
+                if (parent_window_ != 0U)
+                    options.parent_window = reinterpret_cast<void *>(static_cast<std::uintptr_t>(parent_window_));
+                auto created = rawdisk::create_authorization_session(options);
+                if (!created)
+                    return std::unexpected(native_error(created.error()));
+                authorization_ = std::move(*created);
+            }
+            authorization = authorization_;
+        }
         auto directory = rawdisk::carrier_lease_directory();
         if (!directory)
             return std::unexpected(native_error(directory.error()));
         auto lease = rawdisk::claim_carrier(*directory, info.carrier_id);
         if (!lease)
             return std::unexpected(native_error(lease.error()));
-        if (!authorization_) {
-            auto created = rawdisk::create_authorization_session({.helper_path = helper_});
-            if (!created)
-                return std::unexpected(native_error(created.error()));
-            authorization_ = std::move(*created);
-        }
-        auto opened = rawdisk::open_device(info, rawdisk::Access::ReadOnly, authorization_);
+        auto opened = rawdisk::open_device(info, rawdisk::Access::ReadOnly, authorization);
         if (!opened)
             return std::unexpected(native_error(opened.error()));
         std::vector<DeviceTargetDescription> targets;
@@ -394,23 +446,29 @@ class NativeProvider final : public DeviceProvider {
             return std::unexpected(Error{"device_targets_unavailable", "no structurally eligible device targets"});
         const auto presentation = rawdisk::describe_usb_device(info);
         return ConnectedDevice{
-            std::make_shared<NativeTransport>(info, std::move(*lease), authorization_, std::move(*opened),
+            std::make_shared<NativeTransport>(info, std::move(*lease), std::move(authorization), std::move(*opened),
                                               std::move(protected_ranges), std::move(layout_guards)),
             {std::string{candidate_id}, info.model, info.serial, info.size_bytes, info.sector_size,
-             device_detail::identity_details(info, presentation ? *presentation : rawdisk::DevicePresentation{})},
+             device_detail::identity_details(info, presentation ? *presentation : rawdisk::DevicePresentation{}),
+             info.removable, device_detail::to_host_volumes(info.host_volumes)},
             std::move(targets)};
     }
 
   private:
     std::filesystem::path helper_;
+    std::uint64_t parent_window_{};
     std::shared_ptr<rawdisk::AuthorizationSession> authorization_;
     std::map<std::string, rawdisk::DeviceInfo, std::less<>> candidates_;
-    std::mutex mutex_;
+    mutable std::mutex mutex_;
 };
 #else
 class NativeProvider final : public DeviceProvider {
   public:
     bool available() const noexcept override { return false; }
+    bool formatting_supported() const noexcept override { return false; }
+    std::optional<std::string> formatting_unavailable_reason() const override {
+        return "this build does not include device access";
+    }
     Result<std::vector<DeviceCandidate>> list() override {
         return std::unexpected(Error{"devices_unavailable", "this build does not include device access"});
     }
@@ -421,11 +479,13 @@ class NativeProvider final : public DeviceProvider {
 #endif
 } // namespace
 
-std::shared_ptr<DeviceProvider> native_device_provider(const std::filesystem::path &helper) {
+std::shared_ptr<DeviceProvider> native_device_provider(const std::filesystem::path &helper,
+                                                       std::uint64_t parent_window) {
 #if defined(AXK_BUILD_DEVICES)
-    return std::make_shared<NativeProvider>(helper);
+    return std::make_shared<NativeProvider>(helper, parent_window);
 #else
     static_cast<void>(helper);
+    static_cast<void>(parent_window);
     return std::make_shared<NativeProvider>();
 #endif
 }

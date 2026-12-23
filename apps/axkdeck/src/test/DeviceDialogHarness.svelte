@@ -12,6 +12,10 @@
     import type { OpenedImage } from '../lib/transport';
     import { CreateWorkflow } from '../features/create/workflow.svelte';
     import CreateDialog from '../features/create/CreateDialog.svelte';
+    import WorkspaceShell from '../features/workspace/WorkspaceShell.svelte';
+    import ImageSelector from '../features/workspace/ImageSelector.svelte';
+    import ImageActions from '../lib/components/ImageActions.svelte';
+    import { AxklibApiError } from '../lib/httpErrors';
     import { deviceFormatInspection, deviceFormatSession } from './deviceFormatFixture';
     import { serverDirectoryLocation } from '../lib/storageLocations';
 
@@ -22,7 +26,78 @@
         serial: 'TEST-ONLY',
         sizeBytes: 4194304,
         sectorSize: 512,
+        removable: true,
+        hostVolumes: [],
     };
+    const filteredCandidates = [
+        {
+            id: 'cf-1',
+            model: 'Generic MassStorageClass',
+            serial: '000000001210',
+            sizeBytes: 256_901_120,
+            sectorSize: 512,
+            removable: true,
+            hostVolumes: [],
+            identity: {
+                devicePath: '\\\\.\\PhysicalDrive9',
+                usbManufacturer: 'Compatible USB storage device',
+                usbProduct: 'USB Storage',
+                usbSerial: '000000001210',
+                usbVendorId: '05e3',
+                usbProductId: '0748',
+            },
+        },
+        {
+            id: 'thumb-128',
+            model: 'Samsung Flash Drive FIT',
+            serial: 'AA00000000000489',
+            sizeBytes: 128_320_801_792,
+            sectorSize: 512,
+            removable: true,
+            hostVolumes: [
+                {
+                    device: '/dev/sdb1',
+                    mountPoint: '/media/usb/USB_BACKUP',
+                    filesystem: 'exFAT',
+                    label: 'USB_BACKUP',
+                    mounted: true,
+                },
+            ],
+            identity: {
+                devicePath: '\\\\.\\PhysicalDrive4',
+                usbManufacturer: 'Samsung',
+                usbProduct: 'Flash Drive FIT',
+                usbSerial: 'AA00000000000489',
+                usbVendorId: '090c',
+                usbProductId: '1000',
+            },
+        },
+        {
+            id: 'ssd-2tb',
+            model: 'Samsung SSD 970 EVO 2TB',
+            serial: '0000000000000000',
+            sizeBytes: 2_000_400_000_000,
+            sectorSize: 512,
+            removable: false,
+            hostVolumes: [
+                {
+                    device: '/dev/sdc1',
+                    mountPoint: '/media/usb/WORK_SSD',
+                    filesystem: 'NTFS',
+                    label: 'WORK_SSD',
+                    mounted: true,
+                },
+            ],
+            identity: {
+                devicePath: '\\\\.\\PhysicalDrive2',
+                usbManufacturer: 'Samsung',
+                usbProduct: 'PSSD Bridge',
+                usbSerial: '0000000000000000',
+                usbVendorId: '04e8',
+                usbProductId: '61f5',
+            },
+        },
+    ];
     const connection: DeviceSession = {
         sessionId: 'fixture-owned',
         candidate,
@@ -51,7 +126,20 @@
         invalidated: false,
     };
     let calls = $state('');
-    const createSession = deviceFormatSession();
+    const mountedVolume = {
+        device: '/dev/synthetic1',
+        mountPoint: '/media/Synthetic card',
+        filesystem: 'FAT32',
+        label: 'OLD DATA',
+        mounted: true,
+    };
+    const params = new URLSearchParams(location.search);
+    const mode = params.get('mode');
+    const baseCreateSession = deviceFormatSession();
+    const createSession: DeviceSession =
+        mode === 'create-mounted'
+            ? { ...baseCreateSession, candidate: { ...baseCreateSession.candidate, hostVolumes: [mountedVolume] } }
+            : baseCreateSession;
     let currentCreateSession = createSession;
     let formatOperation = '';
     const inspectCreate = () => {
@@ -62,20 +150,21 @@
         }));
         if (mode === 'create-mounted') {
             inspected.blockedReasons = ['Unmount all host volumes using the operating system, then inspect again.'];
-            inspected.mountedVolumes = [
-                {
-                    device: '/dev/synthetic1',
-                    mountPoint: '/media/Synthetic card',
-                    filesystem: 'FAT32',
-                    label: 'OLD DATA',
-                },
-            ];
+            inspected.mountedVolumes = [mountedVolume];
         }
         return inspected;
     };
     const service: DeviceService = {
         formatting: {
-            available: async () => true,
+            available: async () => mode !== 'create-windows-unavailable',
+            availability: async () =>
+                mode === 'create-windows-unavailable'
+                    ? {
+                          available: false,
+                          platformUnsupported: true,
+                          reason: 'Windows formatting is unavailable: complete non-dismounting mount inspection and automatic-remount inhibition are not qualified.',
+                      }
+                    : { available: true, platformUnsupported: false },
             inspect: async () => inspectCreate(),
             plan: async (_session, _token, count) => ({
                 planToken: 'synthetic-plan',
@@ -123,11 +212,17 @@
         list: async () => {
             calls += 'list ';
             return {
-                devices: mode?.startsWith('create-') ? [createSession.candidate] : mode === 'empty' ? [] : [candidate],
+                devices: mode?.startsWith('create-')
+                    ? [createSession.candidate]
+                    : mode === 'device-filtered'
+                      ? filteredCandidates
+                      : mode === 'empty'
+                        ? []
+                        : [candidate],
                 writesSupported: true,
             };
         },
-        connect: async (_id, layout) => {
+        connect: async (id, layout) => {
             if (mode?.startsWith('create-')) {
                 currentCreateSession =
                     layout === 'RAW'
@@ -156,9 +251,106 @@
                 return currentCreateSession;
             }
             if (mode === 'v6-invalid') throw new Error('No SCSI2SDv6 configuration found in the final two sectors.');
+            if (mode === 'device-filtered') {
+                const picked = filteredCandidates.find((entry) => entry.id === id) ?? filteredCandidates[0]!;
+                return {
+                    ...connection,
+                    sessionId: `session-${picked.id}`,
+                    candidate: picked,
+                    targets: [{ ...connection.targets[0]!, id: 'disk', sizeBytes: picked.sizeBytes }],
+                };
+            }
+            if (mode === 'v6-inspect-damaged') {
+                return {
+                    ...connection,
+                    sessionId: 'v6-inspect-session',
+                    targets: [
+                        {
+                            ...connection.targets[0]!,
+                            id: '0',
+                            label: 'SCSI ID 0',
+                            sizeBytes: 2_000_000_000,
+                            offsetBytes: 0,
+                        },
+                        {
+                            ...connection.targets[0]!,
+                            id: '2',
+                            label: 'SCSI ID 2',
+                            sizeBytes: 16_000_000_000,
+                            offsetBytes: 2_000_000_000,
+                            scsi: { ...connection.targets[0]!.scsi!, id: 2 },
+                        },
+                    ],
+                };
+            }
             return { ...connection, targets: [{ ...connection.targets[0]!, id: layout === 'RAW' ? 'disk' : '0' }] };
         },
-        status: async () => ({ ...connection, targets: [{ ...connection.targets[0]!, id: '0' }] }),
+        inspectContents: async (sessionId, targetId) => {
+            calls += 'inspect ';
+            if (sessionId === 'session-thumb-128') {
+                return {
+                    sessionId,
+                    targetId,
+                    openable: false,
+                    detectedFormat: 'exFAT',
+                    summary:
+                        'Cannot open this 128.3 GB device: detected exFAT filesystem (not a supported Yamaha sampler disk) and no validated SFS extent up to 8 GiB.',
+                    partitions: [],
+                };
+            }
+            if (mode === 'v6-inspect-damaged' && targetId === '2') {
+                return {
+                    sessionId,
+                    targetId,
+                    openable: false,
+                    detectedFormat: 'Damaged Yamaha SFS',
+                    summary:
+                        'Cannot open this 16.0 GB target: found a Yamaha SFS header, but its >8 GiB declaration or allocation metadata is damaged or inconsistent.',
+                    partitions: [],
+                };
+            }
+            return {
+                sessionId,
+                targetId,
+                openable: true,
+                detectedFormat: 'Yamaha SFS',
+                summary: 'Yamaha SFS · 2 partitions: PART A (3 volumes), PART B (1 volume)',
+                partitions: [
+                    { index: 0, name: 'PART A', volumeCount: 3, volumeNames: ['New Volume', 'VOL_PIANO', 'VOL_DRUMS'] },
+                    { index: 1, name: 'PART B', volumeCount: 1, volumeNames: ['VOL_BASS'] },
+                ],
+            };
+        },
+        status: async (sessionId) => {
+            if (mode === 'device-filtered') {
+                const picked =
+                    filteredCandidates.find((entry) => `session-${entry.id}` === sessionId) ?? filteredCandidates[0]!;
+                return {
+                    ...connection,
+                    sessionId,
+                    candidate: picked,
+                    targets: [{ ...connection.targets[0]!, id: 'disk', sizeBytes: picked.sizeBytes }],
+                };
+            }
+            if (mode === 'live-usb-workspace') {
+                return {
+                    ...connection,
+                    sessionId: 'live-usb-1',
+                    candidate: filteredCandidates[0]!,
+                    targets: [
+                        {
+                            ...connection.targets[0]!,
+                            id: 'disk',
+                            label: 'Whole disk',
+                            sizeBytes: filteredCandidates[0]!.sizeBytes,
+                        },
+                    ],
+                    writesSupported: true,
+                    writesAuthorized: liveWritesAuthorized,
+                };
+            }
+            return { ...connection, targets: [{ ...connection.targets[0]!, id: '0' }] };
+        },
         close: async () => {
             calls += 'close ';
             if (new URLSearchParams(location.search).has('delayed-close'))
@@ -167,22 +359,78 @@
         authorize: async () => {
             calls += 'authorize ';
             if (mode === 'denied') throw new Error('Permission declined');
+            if (mode === 'live-usb-workspace') liveWritesAuthorized = true;
         },
-        recover: async () => {
+        abandon: async (operationId) => {
+            calls += 'abandon ';
+            abandonedOps.add(operationId);
+            return {
+                operationId,
+                kind: 'EDIT',
+                state: 'ABANDONED',
+                model: candidate.model,
+                serial: candidate.serial,
+                targetLabel: connection.targets[0]!.label,
+                targetSize: candidate.sizeBytes,
+            };
+        },
+        recover: async (_operationId, _sessionId, _targetId, consent) => {
             calls += 'recover ';
+            if (mode === 'recovery-torn-abandon' && !consent?.allowTornPatchedSectors) {
+                throw new AxklibApiError(
+                    'device_recovery_torn_sectors',
+                    'Torn patched sectors detected while untouched guard sectors match.',
+                    409,
+                );
+            }
         },
-        operations: async () => ({ operations: [], uncertain: [] }),
+        operations: async () => ({
+            operations:
+                mode === 'recovery-torn-abandon'
+                    ? [
+                          {
+                              kind: 'EDIT' as const,
+                              operationId: 'torn-op-01',
+                              state: 'RECOVERY_REQUIRED' as const,
+                              model: candidate.model,
+                              serial: candidate.serial,
+                              targetLabel: connection.targets[0]!.label,
+                              targetSize: candidate.sizeBytes,
+                          },
+                      ].filter((op) => !abandonedOps.has(op.operationId))
+                    : [],
+            uncertain: [],
+        }),
+    };
+    let liveWritesAuthorized = $state(false);
+    const abandonedOps = new Set<string>();
+    const liveLocation: ImageLocation = {
+        kind: 'device',
+        reference: { sessionId: 'live-usb-1', targetId: 'disk' },
+        displayName: 'Generic MassStorageClass (000000001210) · Whole disk',
     };
     const images = {
         confirmEditorLeave: async () => true,
-        location: null as ImageLocation | null,
+        location: (mode === 'live-usb-workspace' ? liveLocation : null) as ImageLocation | null,
+        imageFormat: 'sfs',
+        openProgressCancellable: false,
+        openProgressLabel: '',
+        openProgressCompleted: 0,
+        openProgressTotal: undefined as number | undefined,
         open: async ([location]: ImageLocation[], _preferred: unknown, prepare?: ImageSessionPreparation) => {
+            if (location.kind === 'device' && location.reference.sessionId === 'session-thumb-128') {
+                images.status =
+                    'Cannot open this 128.3 GB device: detected exFAT filesystem (not a supported Yamaha sampler disk) and no validated SFS extent up to 8 GiB.';
+                return;
+            }
             await prepare?.({ sessionId: 1, format: 'sfs' } as OpenedImage);
             images.location = location;
             calls += 'open ';
         },
         cleanupOpen: async () => {},
-        refresh: async () => {},
+        refresh: async () => {
+            calls += 'refresh ';
+        },
         setStatus: () => {},
     } as unknown as ImageSessionWorkflow;
     const workflow = provideDevices(service, images)!;
@@ -197,14 +445,13 @@
     ];
     const creation = new CreateWorkflow(service, images);
     let opening = $state(true);
-    const params = new URLSearchParams(location.search);
-    const mode = params.get('mode');
     onMount(() => {
         if (mode?.startsWith('create-')) void creation.show();
+        if (mode === 'live-usb-workspace') void workflow.live.sync(liveLocation);
     });
-    workflow.mode = mode === 'recovery' ? mode : null;
+    workflow.mode = mode === 'recovery' || mode === 'recovery-torn-abandon' ? 'recovery' : null;
     workflow.candidates = mode === 'empty' ? [] : [candidate];
-    if (workflow.mode === 'recovery')
+    if (mode === 'recovery')
         workflow.operations = Array.from({ length: 40 }, (_, index) => ({
             kind: 'EDIT' as const,
             operationId: `synthetic-operation-${index}`,
@@ -214,32 +461,108 @@
             targetLabel: connection.targets[0]!.label,
             targetSize: candidate.sizeBytes,
         }));
+    if (mode === 'recovery-torn-abandon')
+        workflow.operations = [
+            {
+                kind: 'EDIT' as const,
+                operationId: 'torn-op-01',
+                state: 'RECOVERY_REQUIRED',
+                model: candidate.model,
+                serial: candidate.serial,
+                targetLabel: connection.targets[0]!.label,
+                targetSize: candidate.sizeBytes,
+            },
+        ];
 </script>
 
-<output aria-label="Fixture calls">{calls}</output>
-{#if workflow.mode}<DeviceDialog {workflow} />{/if}
-{#if !workflow.mode && opening && mode !== 'recovery' && !mode?.startsWith('create-')}
-    <OpenSourceDialog
-        {transport}
-        mode="media-source"
-        extensions={['hds', 'iso']}
-        onselect={() => {}}
-        onselectsources={() => {
-            opening = false;
-            calls += 'image ';
-        }}
-        oncancel={() => {
-            opening = false;
-        }}
+{#snippet emptySlot()}{/snippet}
+{#snippet liveWorkspaceSidebar()}
+    <div style="padding: 8px 10px; color: var(--color-text-muted); font-size: 11px;">PART A · 3 volumes</div>
+{/snippet}
+{#snippet liveWorkspaceMain()}
+    <div style="padding: 16px; color: var(--color-text-muted); font-size: 12px;">Programs · Sample Banks · Samples</div>
+{/snippet}
+{#snippet liveWorkspaceInspector()}
+    <div style="padding: 12px; color: var(--color-text-muted); font-size: 11px;">Inspector details</div>
+{/snippet}
+{#snippet liveImageActions()}
+    <ImageActions
+        image={liveLocation}
+        opening={false}
+        storageLocationsAvailable={true}
+        onopen={() => {}}
+        oncreate={() => {}}
+        onclose={() => {}}
+        onmanagelocations={() => {}}
     />
+{/snippet}
+
+{#snippet liveDocumentSelector()}
+    <ImageSelector
+        sources={[
+            {
+                id: 'source-1',
+                source: { kind: 'DEVICE', device: { sessionId: 'live-usb-1', targetId: 'disk' } },
+                format: 'sfs',
+                filesystemRootIds: [],
+                diagnostics: [],
+            },
+        ]}
+        selected="source-1"
+        disabled={false}
+        deviceLabel="Generic MassStorageClass (000000001210) · Whole disk"
+        onselect={async () => {}}
+        onerror={() => {}}
+    />
+{/snippet}
+
+<output aria-label="Fixture calls" style="position:fixed;top:0;left:0;opacity:0;pointer-events:none;font-size:1px;"
+    >{calls}</output
+>
+{#if mode === 'live-usb-workspace'}
+    <WorkspaceShell
+        mode="device"
+        presentation={{
+            navigation: liveWorkspaceSidebar,
+            content: liveWorkspaceMain,
+            inspector: liveWorkspaceInspector,
+            lower: emptySlot,
+        }}
+        imageActions={liveImageActions}
+        documentSelector={liveDocumentSelector}
+        imageName="Generic MassStorageClass (000000001210)"
+        deviceBadge={workflow.live.access}
+        status={workflow.live.access === 'read-write'
+            ? 'Live USB write access enabled. Eject device before unplugging.'
+            : 'Ready'}
+        count="401 objects"
+        onmodechange={() => {}}
+    />
+{:else}
+    {#if workflow.mode}<DeviceDialog {workflow} />{/if}
+    {#if !workflow.mode && opening && mode !== 'recovery' && mode !== 'recovery-torn-abandon' && !mode?.startsWith('create-')}
+        <OpenSourceDialog
+            {transport}
+            mode="media-source"
+            extensions={['hds', 'iso']}
+            onselect={() => {}}
+            onselectsources={() => {
+                opening = false;
+                calls += 'image ';
+            }}
+            oncancel={() => {
+                opening = false;
+            }}
+        />
+    {/if}
+    {#if creation.visible}<CreateDialog
+            workflow={creation}
+            {transport}
+            directory={params.has('missing-location')
+                ? null
+                : serverDirectoryLocation({ rootId: 'workspace', relativePath: 'images' }, 'Synthetic images')}
+            onbrowse={() => {}}
+            onsuccess={() => {}}
+            onrecovery={() => {}}
+        />{/if}
 {/if}
-{#if creation.visible}<CreateDialog
-        workflow={creation}
-        {transport}
-        directory={params.has('missing-location')
-            ? null
-            : serverDirectoryLocation({ rootId: 'workspace', relativePath: 'images' }, 'Synthetic images')}
-        onbrowse={() => {}}
-        onsuccess={() => {}}
-        onrecovery={() => {}}
-    />{/if}

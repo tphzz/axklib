@@ -1,6 +1,8 @@
 <script lang="ts">
     import type { DeviceCandidate } from '../../lib/httpDevices';
+    import { formatDeviceCapacity, formatHostVolume } from './devicePresentation';
     let { candidate }: { candidate: DeviceCandidate } = $props();
+    const volumes = $derived(candidate.hostVolumes ?? []);
 </script>
 
 <dl class="identity" aria-label="Device identity">
@@ -20,8 +22,18 @@
     <dd>{candidate.identity.devicePath || 'Not reported'}</dd>
     <dt>Carrier capacity</dt>
     <dd>
-        {candidate.sizeBytes.toLocaleString()} bytes / {(candidate.sizeBytes / 1e9).toFixed(2)} GB / {candidate.sectorSize}
+        {formatDeviceCapacity(candidate.sizeBytes)} ({candidate.sizeBytes.toLocaleString()} bytes) / {candidate.sectorSize}
         B sectors
+    </dd>
+    <dt>OS volumes</dt>
+    <dd>
+        {#if volumes.length === 0}
+            None detected (unmounted)
+        {:else}
+            {#each volumes as volume, index (index)}
+                <span class="volume-line" class:mounted={volume.mounted}>{formatHostVolume(volume)}</span>
+            {/each}
+        {/if}
     </dd>
 </dl>
 
@@ -41,6 +53,12 @@
         min-width: 0;
         overflow-wrap: anywhere;
         font-size: var(--dialog-body-font-size);
+    }
+    .volume-line {
+        display: block;
+    }
+    .volume-line.mounted {
+        color: var(--color-warning);
     }
     @media (max-width: 450px) {
         .identity {
