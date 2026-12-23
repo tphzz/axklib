@@ -17,6 +17,7 @@
     import { sampleConversionTitle } from '../../lib/sampleFormatLabels';
     import { userFacingMessage } from '../../lib/userFacingMessage';
     import SampleNavigation from '../devices/a-series/sample/SampleNavigation.svelte';
+    import { useLowerZone } from '../lower-zone/context';
     let {
         sessionId,
         selection,
@@ -36,6 +37,7 @@
     } = $props();
     const editors = objectEditors();
     const devices = useDevices();
+    const lowerZone = useLowerZone();
     const panelId = $props.id();
     let width = $state(0);
     provideEditorWidth(() => Math.max(0, width - 16));
@@ -46,6 +48,8 @@
     let resolved = $state.raw<ObjectEditorDocument | null>(null);
     const editing = $derived(document?.detail && objectEditorAdapter(document.detail) ? document.detail.editing : null);
     const navigation = $derived(editing && editors?.navigation(editing.profile));
+    const activeSessionId = $derived(sessionId);
+    const selectionKind = $derived(selection?.kind ?? null);
     const sampleId = $derived(
         selection?.kind === 'sample' || selection?.kind === 'sample-bank'
             ? selection.item.objectId
@@ -70,7 +74,7 @@
     });
     $effect(() => {
         const id = sampleId;
-        const session = sessionId;
+        const session = activeSessionId;
         void devices?.live.capabilityVersion;
         let current = true;
         resolved = null;
@@ -82,7 +86,7 @@
             return;
         }
         pending = true;
-        message = `Loading ${selection?.kind === 'program' ? 'Program' : 'Sample'} parameters`;
+        message = `Loading ${selectionKind === 'program' ? 'Program' : 'Sample'} parameters`;
         if (editors && session !== null && id)
             void untrack(() => editors.load(session, id))
                 .then((value) => {
@@ -223,6 +227,16 @@
                                 ><Icon name="save" size={14} /><span class="action-label">Save</span></button
                             >
                         {/if}
+                        {#if lowerZone?.canDetach}
+                            <span class="actions-divider" aria-hidden="true"></span>
+                            <button
+                                class="icon-button detach-button"
+                                type="button"
+                                title="Detach editor to window"
+                                aria-label="Detach editor to window"
+                                onclick={() => lowerZone.detach()}><Icon name="window-detach" size={14} /></button
+                            >
+                        {/if}
                     </div>
                 {/snippet}
             </TabBar>
@@ -244,7 +258,22 @@
         </div>
         {#if inactive}<div class="transition-status" role="status">{message}</div>{/if}
     {:else if !pending && fallback}{@render fallback()}
-    {:else}<p role="status">{message}</p>{/if}
+    {:else}
+        {#if lowerZone?.canDetach}
+            <TabBar>
+                {#snippet tools()}
+                    <button
+                        class="icon-button detach-button"
+                        type="button"
+                        title="Detach editor to window"
+                        aria-label="Detach editor to window"
+                        onclick={() => lowerZone.detach()}><Icon name="window-detach" size={14} /></button
+                    >
+                {/snippet}
+            </TabBar>
+        {/if}
+        <p role="status">{message}</p>
+    {/if}
 </section>
 
 <style>
@@ -309,6 +338,20 @@
     }
     .save {
         border-color: var(--color-accent);
+    }
+    .actions-divider {
+        width: 1px;
+        height: 16px;
+        margin: 0 2px;
+        background: var(--color-border);
+        flex: none;
+    }
+    .detach-button {
+        width: 26px;
+        min-width: 26px;
+        height: var(--density-control);
+        padding: 0;
+        flex: none;
     }
     .compact-icon {
         display: none;

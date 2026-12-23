@@ -103,6 +103,8 @@ export function floppyDialogFixture(count = 250, directSource = false, folder?: 
         {
             id: 1,
             name: 'Sampler floppy.img',
+            sourceIdentity: 'sampler-floppy-1',
+            origin: 'SELECTED',
             source: {
                 name: 'Sampler floppy.img',
                 size: 1474560,

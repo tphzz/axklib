@@ -122,6 +122,8 @@ export class FilesController {
     select(entry: FilesystemEntry, mode: ObjectSelectionMode = 'replace'): void {
         const state = this.states[this.rootId];
         if (!state || entry.rootId !== this.rootId) return;
+        this.revealId = '';
+        this.revealSequence = 0;
         state.selection = updateFilesSelection(
             state.selection,
             this.rows.map((row) => row.entry),
@@ -129,6 +131,11 @@ export class FilesController {
             mode,
         );
         this.focus(entry);
+    }
+    consumeReveal(sequence: number): void {
+        if (this.revealSequence !== sequence) return;
+        this.revealId = '';
+        this.revealSequence = 0;
     }
     selectForContext(entry: FilesystemEntry): void {
         if (this.selection.some((item) => item.id === entry.id)) this.focus(entry);
@@ -273,6 +280,8 @@ export class FilesController {
     async chooseRoot(id: string): Promise<void> {
         if (!this.roots.some((root) => root.id === id) || this.disposed) return;
         this.searchGeneration += 1;
+        this.revealId = '';
+        this.revealSequence = 0;
         this.viewReady = false;
         this.busy = false;
         this.rootId = id;

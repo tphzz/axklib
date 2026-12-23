@@ -22,9 +22,9 @@ struct OpenedFloppySource {
 Result<OpenedFloppySource> open_floppy_source(const ImageSourceMember &primary,
                                               const std::vector<std::shared_ptr<ImageSourceMember>> &companions,
                                               const CancellationToken &cancellation);
-Result<std::vector<ImageSourceRef>> immediate_sibling_floppy_sources(const Sandbox &sandbox,
-                                                                     const ImageSourceRef &source,
-                                                                     std::string_view set_label,
-                                                                     const CancellationToken &cancellation);
+Result<std::vector<ImageSourceRef>>
+immediate_sibling_floppy_sources(const Sandbox &sandbox, const ImageSourceRef &source,
+                                 const std::vector<ImageSourceRef> &already_attached,
+                                 std::vector<axk::FatImage> selected, const CancellationToken &cancellation);
 
 } // namespace axk::app::formats::a_series

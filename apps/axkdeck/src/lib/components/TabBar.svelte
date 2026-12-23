@@ -7,7 +7,7 @@
         tools,
         context = 'editor',
     }: {
-        children: Snippet;
+        children?: Snippet;
         status?: Snippet;
         tools?: Snippet;
         context?: 'editor' | 'dialog';
@@ -16,7 +16,7 @@
 </script>
 
 <svelte:element this={context === 'dialog' ? 'div' : 'header'} class="tab-bar" class:single data-context={context}>
-    {@render children()}
+    {@render children?.()}
     {#if !single}<div class="header-status">{@render status?.()}</div>{/if}
     {#if tools}<div class="header-tools">{@render tools()}</div>{/if}
 </svelte:element>
@@ -42,12 +42,14 @@
         gap: 0;
     }
     .header-status {
+        grid-column: 2;
         min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
     }
     .header-tools {
+        grid-column: 3;
         display: flex;
         align-items: center;
         justify-self: end;

@@ -343,7 +343,7 @@
                                 type="button"
                                 class="primary-button"
                                 disabled={!workflow.canReview}
-                                onclick={() => void workflow.review()}>Review</button
+                                onclick={() => void workflow.review()}>Proceed to review</button
                             >{/if}
                     </div>
                 </footer>

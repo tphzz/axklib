@@ -273,7 +273,8 @@ axk_set_project_warnings(axk_native)
 axk_enable_sanitizers(axk_native)
 axk_enable_coverage(axk_native)
 
-add_library(axk_format_a_series STATIC src/formats/a_series/document.cpp src/formats/a_series/native_document.cpp)
+add_library(axk_format_a_series STATIC src/formats/a_series/document.cpp src/formats/a_series/floppy_companions.cpp
+                                       src/formats/a_series/native_document.cpp)
 add_library(axklib::format_a_series ALIAS axk_format_a_series)
 target_compile_features(axk_format_a_series PUBLIC cxx_std_23)
 target_include_directories(axk_format_a_series PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/internal")
@@ -764,6 +765,7 @@ if(BUILD_TESTING)
     tests/media_semantics_test.cpp
     tests/media_conversion_test.cpp
     tests/media_floppy_catalog_test.cpp
+    tests/floppy_companions_test.cpp
     tests/media_yamaha_test.cpp
     tests/object_test.cpp
     tests/prog_codec_test.cpp
@@ -842,7 +844,7 @@ if(BUILD_TESTING)
   )
   target_link_libraries(
     axk_core_tests
-    PRIVATE axklib::audio axk_test_support GTest::gtest_main SndFile::sndfile
+    PRIVATE axklib::audio axklib::format_a_series axk_test_support GTest::gtest_main SndFile::sndfile
   )
   if(WIN32)
     target_compile_definitions(axk_core_tests PRIVATE NOMINMAX _WIN32_WINNT=0x0A00)

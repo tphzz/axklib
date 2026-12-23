@@ -5,6 +5,7 @@
     import LayoutControls from '../../lib/components/LayoutControls.svelte';
     import type { WorkspaceMode, WorkspacePresentation } from './contracts';
     import { objectEditors } from '../object-editor/context';
+    import { useLowerZone } from '../lower-zone/context';
     import { editorPaneHeight } from './paneLayout';
     import Splitter from '../../lib/components/Splitter.svelte';
     import OpenLogsButton from '../diagnostics/OpenLogsButton.svelte';
@@ -60,8 +61,20 @@
         isDesktop ? (/Mac|iPhone|iPad/.test(navigator.platform) ? 'Settings (⌘,)' : 'Settings (Ctrl+,)') : 'Settings',
     );
     const editors = objectEditors();
+    const lowerZone = useLowerZone();
+    const editorDetached = $derived(Boolean(lowerZone?.detached));
+    const dockedLowerVisible = $derived(lowerOpen && Boolean(presentation.lower) && !editorDetached);
+    let wasDetached = false;
+    $effect(() => {
+        const detached = editorDetached;
+        if (wasDetached && !detached && presentation.lower && !lowerOpen) {
+            lowerOpen = true;
+            onlowerchange?.(true);
+        }
+        wasDetached = detached;
+    });
     const playback = $derived(editors?.visible ? undefined : presentation.playback);
-    const availableHeight = $derived(Math.max(0, stageHeight - 8 - (playback ? 30 : 0)));
+    const availableHeight = $derived(Math.max(0, stageHeight - 1 - (playback ? 30 : 0)));
     const lowerHeight = $derived(editorPaneHeight(availableHeight, splitRatio, presentation.lowerPreferredHeight));
     const upperHeight = $derived(availableHeight - lowerHeight);
     onMount(() => {
@@ -131,12 +144,15 @@
                 libraryOpen={sidebarOpen}
                 editorOpen={lowerOpen && Boolean(presentation.lower)}
                 editorAvailable={Boolean(presentation.lower)}
+                {editorDetached}
                 {inspectorOpen}
                 ontogglelibrary={() => (sidebarOpen = !sidebarOpen)}
                 ontoggleeditor={() => {
                     lowerOpen = !lowerOpen;
                     onlowerchange?.(lowerOpen);
                 }}
+                onfocuseditor={() => lowerZone?.focus()}
+                onreattacheditor={() => lowerZone?.reattach()}
                 ontoggleinspector={() => (inspectorOpen = !inspectorOpen)}
             />
         </div>
@@ -176,15 +192,16 @@
             bind:this={mainStage}
             class="main-stage"
             data-workspace-background
-            class:lower-panel-closed={!lowerOpen || !presentation.lower}
+            class:lower-panel-closed={!dockedLowerVisible}
             class:has-audition-bar={Boolean(playback)}
             style:--split-position={`${upperHeight}px`}
         >
             {@render presentation.content()}
             {#if playback}{@render playback()}{/if}
-            {#if lowerOpen && presentation.lower}
+            {#if dockedLowerVisible && presentation.lower}
                 <Splitter
                     orientation="horizontal"
+                    flush
                     label="Resize editor panel"
                     value={(upperHeight / Math.max(1, availableHeight)) * 100}
                     onresize={(event) => resize(event.clientY)}

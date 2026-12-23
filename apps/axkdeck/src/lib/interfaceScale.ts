@@ -91,7 +91,10 @@ export async function createInterfaceScaleController(
     initialMode: InterfaceScaleMode,
     persistMode: PersistScaleMode = async () => undefined,
     report: ScaleReporter = () => undefined,
+    options?: { minimumSize?: { width: number; height: number } },
 ): Promise<InterfaceScaleController> {
+    const baseMinWidth = options?.minimumSize?.width ?? minimumWindowWidth;
+    const baseMinHeight = options?.minimumSize?.height ?? minimumWindowHeight;
     let current: InterfaceScaleState = {
         mode: initialMode,
         appliedZoom: 1,
@@ -131,8 +134,8 @@ export async function createInterfaceScaleController(
             try {
                 const [maximized, fullscreen] = await Promise.all([adapter.isMaximized(), adapter.isFullscreen()]);
                 if (!maximized && !fullscreen) {
-                    const minimumWidth = Math.round(minimumWindowWidth * requestedZoom);
-                    const minimumHeight = Math.round(minimumWindowHeight * requestedZoom);
+                    const minimumWidth = Math.round(baseMinWidth * requestedZoom);
+                    const minimumHeight = Math.round(baseMinHeight * requestedZoom);
                     await adapter.setMinSize(minimumWidth, minimumHeight);
                     const physicalSize = await adapter.innerSize();
                     const factor = finitePositive(scaleFactor) ? scaleFactor : 1;

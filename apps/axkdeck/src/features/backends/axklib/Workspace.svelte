@@ -23,10 +23,12 @@
     import { ViewMemory, shellViewState } from '../../workspace/viewMemory';
     import { useDevices } from '../../physical-devices/workflow.svelte';
     import { objectEditors } from '../../object-editor/context';
+    import { useLowerZone } from '../../lower-zone/context';
 
     let { mode = $bindable('files'), inspectorOpen = $bindable(true), ...workspace }: WorkspaceProps = $props();
     const devices = useDevices();
     const editors = objectEditors();
+    const lowerZone = useLowerZone();
     const document = $derived(workspace.documents.find((item) => item.id === workspace.documentId));
     const source = $derived(workspace.sources.find((item) => item.id === workspace.activeSourceMemberId));
     const documentsForImage = $derived(
@@ -75,6 +77,7 @@
     let viewSource: string | null = null;
     let viewSession: number | null = null;
     const modes = new Map<string, WorkspaceMode>();
+    const visitedFilesMembers = new Set<string>();
     const memory = new ViewMemory();
     const remember = $derived(memory.forDocument(workspace.sessionId, workspace.documentId));
     const rememberFiles = $derived(memory.forSource(workspace.sessionId, workspace.activeSourceMemberId));
@@ -90,6 +93,24 @@
     );
     const exportFiles = (entries: FilesystemEntry[]) => fileExporter?.open(files?.revision ?? 0, entries);
     const fileDiagnostics = $derived(source?.diagnostics ?? []);
+
+    $effect(() => {
+        if (!lowerZone?.setWorkspaceMeta) return;
+        const imageName =
+            workspace.imageLocation?.kind === 'device'
+                ? workspace.imageLocation.displayName
+                : (workspace.imageLocation?.displayName.split(/[\\/]/).at(-1) ?? '');
+        const liveUsbAccess = workspace.imageLocation?.kind === 'device' ? (devices?.live.access ?? 'read-only') : null;
+        lowerZone.setWorkspaceMeta({
+            mode,
+            documentFormatId: document?.formatId ?? null,
+            workspaceView: workspace.workspaceView,
+            imageName,
+            volumeName: workspace.selectedSource?.name ?? '',
+            liveUsbAccess,
+            selection: workspace.editorSelection,
+        });
+    });
 
     $effect(() => {
         const location = workspace.imageLocation;
@@ -144,6 +165,7 @@
         untrack(() => {
             if (sessionId !== viewSession) {
                 modes.clear();
+                visitedFilesMembers.clear();
                 viewSource = null;
                 viewSession = sessionId;
             }
@@ -204,21 +226,23 @@
         const controller = files;
         const token = ++modeGeneration;
         const documentId = workspace.documentId;
+        const memberId = workspace.activeSourceMemberId;
         if (next === 'files') {
+            const firstFilesVisit = Boolean(memberId && !visitedFilesMembers.has(memberId));
             const scope = activePresentation?.contentScopeId?.();
-            if (synchronizeRoot && scope && documentId && controller?.initialized) {
-                const entry = await controller.lookup({ contentScopeId: scope, documentId }).catch(() => null);
-                if (token !== modeGeneration || controller !== files) return;
-                if (entry) await controller.chooseRoot(entry.rootId);
+            if (synchronizeRoot && firstFilesVisit && scope && documentId && controller) {
+                if (!controller.initialized) await filesReady;
+                if (token !== modeGeneration || controller !== files || documentId !== workspace.documentId) return;
+                if (controller.initialized) {
+                    const entry = await controller.lookup({ contentScopeId: scope, documentId }).catch(() => null);
+                    if (token !== modeGeneration || controller !== files) return;
+                    if (entry) await controller.chooseRoot(entry.rootId);
+                }
             }
             await workspace.audition.stop();
             if (token !== modeGeneration || documentId !== workspace.documentId) return;
+            if (memberId) visitedFilesMembers.add(memberId);
             workspace.clearSelection();
-        } else if (synchronizeRoot) {
-            const binding = controller?.root?.bindings.find(
-                (item) => item.documentId === documentId && item.contentScopeId,
-            );
-            if (binding?.contentScopeId) activePresentation?.showScope?.(binding.contentScopeId);
         }
         mode = next;
     }
@@ -257,12 +281,33 @@
     async function showInDevice(binding: FilesystemBinding): Promise<void> {
         if (workspace.documentSwitchBlocked || fileView?.isBusy() || fileExporter?.isOpen()) return;
         const session = workspace.sessionId;
+        const token = ++modeGeneration;
         try {
             await workspace.selectDocument(binding.documentId);
-            if (workspace.sessionId !== session || workspace.documentId !== binding.documentId) return;
+            if (
+                token !== modeGeneration ||
+                workspace.sessionId !== session ||
+                workspace.documentId !== binding.documentId
+            )
+                return;
             mode = 'device';
             await tick();
-            if (workspace.sessionId !== session || workspace.documentId !== binding.documentId) return;
+            if (
+                token !== modeGeneration ||
+                workspace.sessionId !== session ||
+                workspace.documentId !== binding.documentId
+            )
+                return;
+            if (binding.contentScopeId && binding.contentScopeId !== activePresentation?.contentScopeId?.()) {
+                activePresentation?.showScope?.(binding.contentScopeId);
+                await tick();
+                if (
+                    token !== modeGeneration ||
+                    workspace.sessionId !== session ||
+                    workspace.documentId !== binding.documentId
+                )
+                    return;
+            }
             if (binding.objectId) await activePresentation?.showObject(binding.objectId);
             else if (binding.contentScopeId) activePresentation?.showScope?.(binding.contentScopeId);
         } catch (reason) {

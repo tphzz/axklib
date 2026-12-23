@@ -195,9 +195,10 @@
     }
 </script>
 
-<div class="dialog-backdrop dialog-backdrop-raised" role="presentation">
+<div class="dialog-backdrop dialog-backdrop-raised" class:settings-backdrop-tabbed={showTabs} role="presentation">
     <div
         class="dialog-shell settings-dialog"
+        class:tabbed={showTabs}
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-dialog-title"
@@ -319,9 +320,20 @@
 </div>
 
 <style>
+    .settings-backdrop-tabbed {
+        container-type: size;
+        place-items: start center;
+        padding: 0;
+    }
     .settings-dialog {
         width: min(460px, calc(100% - 32px));
         max-height: calc(100% - 32px);
+    }
+    .settings-dialog.tabbed {
+        --settings-top: clamp(16px, calc((100cqh - 320px) / 2), 32cqh);
+        margin-top: var(--settings-top);
+        min-height: min(312px, calc(100cqh - var(--settings-top) - 16px));
+        max-height: calc(100cqh - var(--settings-top) - 16px);
     }
     .settings-tabpanel,
     .settings-form {

@@ -13,6 +13,7 @@ mod file_publication;
 mod local_directory_exports;
 mod local_packages;
 mod local_workspaces;
+mod lower_zone;
 mod native_companions;
 mod native_directory;
 mod native_drag;
@@ -28,12 +29,13 @@ mod server_sidecar;
 mod settings_paths;
 mod startup_diagnostics;
 mod webview_runtime;
+mod window_policy;
 
 use std::sync::Mutex;
 
 use serde::Serialize;
 use tauri::webview::PageLoadEvent;
-use tauri::{Manager, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind};
 
 use allocation_inspector::{open_allocation_inspector, save_allocation_map_json};
@@ -92,13 +94,16 @@ fn desktop_interface_scale_mode(
 
 #[tauri::command]
 fn set_desktop_interface_scale_mode(
+    app: AppHandle,
     mode: InterfaceScaleMode,
     preferences: State<'_, Mutex<DesktopPreferencesStore>>,
 ) -> Result<(), String> {
     preferences
         .lock()
         .map_err(|_| "axkdeck settings state is unavailable".to_owned())?
-        .set_interface_scale_mode(mode)
+        .set_interface_scale_mode(mode)?;
+    let _ = app.emit("interface-scale-changed", mode);
+    Ok(())
 }
 
 fn parse_log_level(value: Option<&str>) -> log::LevelFilter {
@@ -478,6 +483,7 @@ pub fn run() {
         .manage(native_drag::state())
         .manage(native_companions::CompanionScan::default())
         .manage(editor_exit::EditorExitGuard::default())
+        .manage(lower_zone::LowerZoneState::default())
         .manage(startup.clone())
         .manage(diagnostic_capture::CaptureRuntime::default())
         .setup(move |app| {
@@ -534,7 +540,10 @@ pub fn run() {
             setup_startup.record(StartupMilestone::TauriSetupCompleted);
             Ok(())
         })
-        .on_window_event(diagnostic_logs::window_event)
+        .on_window_event(|window, event| {
+            diagnostic_logs::window_event(window, event);
+            lower_zone::window_event(window, event);
+        })
         .on_page_load(move |webview, payload| {
             if webview.label() != "main" {
                 return;
@@ -548,7 +557,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(program_mapping::restricted_handler(tauri::generate_handler![
+        .invoke_handler(window_policy::restricted_handler(tauri::generate_handler![
             diagnostic_logs::open_diagnostic_logs,
             diagnostic_logs::read_diagnostic_logs,
             diagnostic_logs::clear_diagnostic_log_view,
@@ -595,6 +604,14 @@ pub fn run() {
             program_mapping::open_mapping_editor,
             program_mapping::command_mapping_editor,
             program_mapping::publish_mapping_editor,
+            lower_zone::open_lower_zone,
+            lower_zone::close_lower_zone,
+            lower_zone::focus_lower_zone,
+            lower_zone::focus_main_window,
+            lower_zone::publish_lower_zone,
+            lower_zone::command_lower_zone,
+            lower_zone::authorize_lower_zone_audition,
+            lower_zone::read_lower_zone_audition_bytes,
             save_allocation_map_json
         ]));
     startup.record(StartupMilestone::TauriBuilderConfigured);

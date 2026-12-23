@@ -47,7 +47,9 @@
         | 'zoom-in'
         | 'zoom-out'
         | 'fit-width'
-        | 'waveform';
+        | 'waveform'
+        | 'window-detach'
+        | 'window-reattach';
 
     interface Props {
         name: IconName;
@@ -195,6 +197,14 @@
     {:else if name === 'server'}
         <rect x="3" y="4" width="18" height="6" rx="2" /><rect x="3" y="14" width="18" height="6" rx="2" /><path
             d="M7 7h.01M7 17h.01M11 7h6M11 17h6"
+        />
+    {:else if name === 'window-detach'}
+        <path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5" /><path d="M15 4h5v5" /><path
+            d="M10 14 20 4"
+        />
+    {:else if name === 'window-reattach'}
+        <path d="M18 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5" /><path d="M10 9v5h5" /><path
+            d="M20 4 10 14"
         />
     {/if}
 </svg>

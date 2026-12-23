@@ -11,11 +11,12 @@ export type ConversionResult = components['schemas']['ConversionResult'];
 export type ConversionSourceObject = NonNullable<ConversionReport['sourceObjects']>[number];
 export type ConversionFidelity = ConversionReport['fidelity'];
 export type CompanionSourceResolution = components['schemas']['CompanionSourceResolution'];
+export type CompanionSourceLocation = InputFileLocation | DirectoryLocation;
 export interface CompanionSourceInput {
     formatId?: components['schemas']['CompanionSourceResolutionRequest']['formatId'];
-    sources: InputFileLocation[];
-    candidates?: InputFileLocation[];
-    exclusions?: InputFileLocation[];
+    sources: CompanionSourceLocation[];
+    candidates?: CompanionSourceLocation[];
+    exclusions?: CompanionSourceLocation[];
     searchNearby?: boolean;
 }
 export type ConversionSource =

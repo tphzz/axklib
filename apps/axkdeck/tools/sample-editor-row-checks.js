@@ -21,10 +21,17 @@ window.runSampleEditorRegression = async function () {
     await click('[aria-label="Inspect Sample A"]');
     assert(toggle.getAttribute('aria-pressed') === 'true', 'sample selection opens editor');
     const splitter = document.querySelector('[aria-label="Resize editor panel"]');
+    const editorTabBar = document.querySelector('.device-editor .tab-bar');
+    if (splitter && editorTabBar) {
+        const sRect = splitter.getBoundingClientRect();
+        const tRect = editorTabBar.getBoundingClientRect();
+        const seamCenterY = sRect.top + sRect.height / 2;
+        assert(Math.abs(seamCenterY - tRect.top) <= 1.5, 'flush horizontal splitter seam must touch lower-zone tab bar');
+    }
     const initialSplit = splitter.getAttribute('aria-valuenow');
     splitter.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); await settle();
     const resizedSplit = splitter.getAttribute('aria-valuenow');
-    const availableHeight = document.querySelector('.main-stage').clientHeight - 8;
+    const availableHeight = document.querySelector('.main-stage').clientHeight - 1;
     assert(availableHeight > 360 ? resizedSplit !== initialSplit : resizedSplit === '50', 'splitter resizes within pane minimums after automatic opening');
     await click('[aria-label="Editor panel"]');
     assert(!document.querySelector('.device-editor'), 'manual close hides editor');

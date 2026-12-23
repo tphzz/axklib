@@ -37,7 +37,7 @@ def disk(files):
         entry = 19 * 512 + 32 * index
         base, extension = name.split(".")
         raw[entry : entry + 12] = base.encode().ljust(8) + extension.encode() + b"\x20"
-        struct.pack_into("<HI", raw, entry + 26, cluster, len(data))
+        struct.pack_into("<HI", raw, entry + 26, cluster if data else 0, len(data))
         for start in range(0, len(data), 512):
             part = data[start : start + 512]
             pos = (33 + cluster - 2) * 512
@@ -100,6 +100,97 @@ def check_private_inspector(server, seed, companion):
         input=header + blobs[0], timeout=15, capture_output=True,
     )
     assert bad.returncode != 0 and not bad.stdout
+
+
+def make_a_series_continued_pair():
+    def smpl_segment(index):
+        raw = bytearray(0xAE)
+        raw[0:12] = b"FSFSDEV3SPLX"
+        raw[0x0C:0x10] = b"SMPL"
+        struct.pack_into(">IIIII", raw, 0x10, 0xAC, 3, 0x7C, 4, 2)
+        struct.pack_into(">I", raw, 0x24, (index - 1) * 2)
+        struct.pack_into(">HH", raw, 0x28, 32000, 2)
+        raw[0x32:0x42] = b"TEST".ljust(16)
+        raw[0x84] = 0x30
+        struct.pack_into(">H", raw, 0x8C, 32000)
+        struct.pack_into(">I", raw, 0x96, 2)
+        struct.pack_into(">I", raw, 0x9E, 2)
+        raw[0xAC:0xAE] = bytes((0x10 + index, 0x20 + index))
+        return bytes(raw)
+
+    def yamaha_catalog(index, final_disk):
+        # 257 * 38-byte fixed records: 0=disk_name, 1..224=slots (slot+1), 225..=categories.
+        raw = bytearray(257 * 38)
+        for rec in range(1, 257):
+            raw[rec * 38] = 0xFF
+        title = f"INSPECT SET   {index:02d}".encode()
+        raw[1 : 1 + len(title)] = title
+        marker = rb"\A3000E.SYM" if final_disk else rb"\A3000F.SYM"
+        raw[2 * 38] = 0x00
+        raw[2 * 38 + 1 : 2 * 38 + 1 + len(marker)] = marker
+        wave_path = rf"\SMPL\{'TEST'.ljust(16)}{index:02d}".encode()
+        raw[3 * 38] = 0x00
+        raw[3 * 38 + 1 : 3 * 38 + 1 + len(wave_path)] = wave_path
+        for idx, cat in enumerate((rb"\OTHERS", rb"\SMPL")):
+            off = (225 + idx) * 38
+            raw[off] = 0x00
+            raw[off + 1 : off + 1 + len(cat)] = cat
+        return bytes(raw)
+
+    def a_series_disk(index, final_disk):
+        marker_file = "A3000E_S.001" if final_disk else "A3000F_S.001"
+        return bytes(
+            disk(
+                [
+                    ("YAMAHA.SYM", yamaha_catalog(index, final_disk)),
+                    (marker_file, b""),
+                    ("TEST____.002", smpl_segment(index)),
+                ]
+            )
+        )
+
+    return a_series_disk(1, False), a_series_disk(2, True)
+
+
+def check_a_series_private_inspector(server):
+    d1, d2 = make_a_series_continued_pair()
+    unrelated = bytes(disk([("OTHER.W01", native_bytes(35))]))
+    blobs = [d1, unrelated, d2]
+    manifest = {
+        "selected": 1,
+        "files": [
+            {"name": name, "size": len(blob)}
+            for name, blob in zip(["disk1.ima", "other.img", "disk2.ima"], blobs, strict=True)
+        ],
+    }
+    header = json.dumps(manifest).encode() + b"\n"
+    result = subprocess.run(
+        [server, "--inspect-native-companions"],
+        input=header + b"".join(blobs),
+        timeout=15,
+        capture_output=True,
+        check=True,
+    )
+    assert json.loads(result.stdout) == {"adopted": [2], "ambiguous": []}, result.stdout
+
+    # Duplicate Disk 2 triggers ambiguity without adopting either.
+    dup_blobs = [d1, d2, d2]
+    dup_manifest = {
+        "selected": 1,
+        "files": [
+            {"name": name, "size": len(blob)}
+            for name, blob in zip(["disk1.ima", "disk2a.ima", "disk2b.ima"], dup_blobs, strict=True)
+        ],
+    }
+    dup_header = json.dumps(dup_manifest).encode() + b"\n"
+    dup_result = subprocess.run(
+        [server, "--inspect-native-companions"],
+        input=dup_header + b"".join(dup_blobs),
+        timeout=15,
+        capture_output=True,
+        check=True,
+    )
+    assert json.loads(dup_result.stdout) == {"adopted": [], "ambiguous": ["Disk 2"]}, dup_result.stdout
 
 
 def assert_inventory(doc, objects, edges, complete):
@@ -367,6 +458,7 @@ def main():
             workspace.mkdir()
             a, b = make_pair(workspace)
             check_private_inspector(server, a, b)
+            check_a_series_private_inspector(server)
         hashes = [hashlib.sha256(p.read_bytes()).hexdigest() for p in (a, b)]
         assert run([cli, "info", "--format", "summary", a, b]).count("objects=0") == 2
         write_workspace_store(root / "workspaces.json", workspace, writable=False)

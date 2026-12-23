@@ -10,7 +10,7 @@ use tauri_plugin_dialog::DialogExt;
 
 use crate::desktop_preferences::DesktopPreferencesStore;
 
-const WINDOW_LABEL: &str = "allocation-inspector";
+pub(crate) const WINDOW_LABEL: &str = "allocation-inspector";
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -14,19 +14,28 @@ import {
 } from './packageDestinations';
 import { ImportCompletion } from './importCompletion.svelte';
 import { floppySelection, floppyVolumeName } from './floppySelection';
+import {
+    FloppyCompanionDiscovery,
+    floppySourceKey,
+    idleFloppyCompanionSearch,
+    type FloppyCompanionSearch,
+} from './floppyCompanions';
 
 export type FloppySource = ClientUploadSource | FileLocation | DirectoryLocation;
-interface Member {
+export interface FloppyMember {
     id: number;
     source: FloppySource;
+    sourceIdentity: string | object;
     name: string;
     input: FloppyInputLocation | null;
     upload: ClientUploadLocation | null;
+    origin: 'SELECTED' | 'AUTO_ADDED';
 }
 export interface FloppyRequest {
     target: DiskTreeItem | null;
-    members: Member[];
+    members: FloppyMember[];
     inspection: FloppyInspection | null;
+    discovery: FloppyCompanionSearch;
     selected: string[];
     acknowledgeSourceIssues: boolean;
     mode: ImportDestinationMode;
@@ -34,7 +43,7 @@ export interface FloppyRequest {
     volumeName: string;
     newVolumeName: string;
     newVolumeNameEdited: boolean;
-    status: 'choosing' | 'loading' | 'planning' | 'ready' | 'applying';
+    status: 'choosing' | 'loading' | 'discovering' | 'planning' | 'ready' | 'applying';
     error: string;
     plan: ImageSessionPackageImportPlan | null;
     dirty: boolean;
@@ -59,12 +68,29 @@ export class FloppyImportWorkflow {
     private controller: AbortController | null = null;
     private inspectionJob: number | null = null;
     private lastDirectory: DirectoryRef | null = null;
-    private readonly releasingMembers = new WeakMap<Member, Promise<void>>();
+    private readonly releasingMembers = new WeakMap<FloppyMember, Promise<void>>();
+    private readonly companions: FloppyCompanionDiscovery;
     constructor(private readonly dependencies: Dependencies) {
         this.completion = new ImportCompletion(dependencies.transport, dependencies.jobs);
+        this.companions = new FloppyCompanionDiscovery(
+            dependencies.transport,
+            (source, origin) => this.createMember(source, origin),
+            (message) => dependencies.setStatus(message),
+        );
+    }
+    private createMember(source: FloppySource, origin: 'SELECTED' | 'AUTO_ADDED'): FloppyMember {
+        return {
+            id: ++this.nextId,
+            source,
+            sourceIdentity: floppySourceKey(source),
+            name: sourceName(source),
+            input: isLocation(source) ? source : null,
+            upload: null,
+            origin,
+        };
     }
     get busy() {
-        return !!this.request && ['loading', 'planning', 'applying'].includes(this.request.status);
+        return !!this.request && ['loading', 'discovering', 'planning', 'applying'].includes(this.request.status);
     }
     get available() {
         return this.dependencies.mutationsAvailable?.() ?? false;
@@ -84,11 +110,13 @@ export class FloppyImportWorkflow {
     open(target: DiskTreeItem | null = null): void {
         if (this.request || !this.available) return;
         this.completion.reset();
+        this.companions.reset();
         const initial = initialImportDestination(target ?? this.dependencies.selectedSource?.() ?? null);
         this.request = {
             target,
             members: [],
             inspection: null,
+            discovery: idleFloppyCompanionSearch(),
             selected: [],
             acknowledgeSourceIssues: false,
             mode: initial?.mode ?? 'create',
@@ -153,15 +181,22 @@ export class FloppyImportWorkflow {
             r.error = 'Choose either disk images or unpacked disk folders.';
             return;
         }
-        r.members.push(
-            ...files.map((source) => ({
-                id: ++this.nextId,
-                source,
-                name: sourceName(source),
-                input: isLocation(source) ? source : null,
-                upload: null,
-            })),
-        );
+        const seen = new Set(r.members.map((member) => member.sourceIdentity));
+        const added: FloppyMember[] = [];
+        for (const source of files) {
+            this.companions.include(source);
+            const key = floppySourceKey(source);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            added.push(this.createMember(source, 'SELECTED'));
+        }
+        if (!added.length) return;
+        r.members.push(...added);
+        await this.inspect();
+    }
+    async retryDiscovery(): Promise<void> {
+        const r = this.request;
+        if (!r || this.busy || this.completion.locked || !r.members.length) return;
         await this.inspect();
     }
     async remove(id: number): Promise<void> {
@@ -169,6 +204,7 @@ export class FloppyImportWorkflow {
         if (!r || this.busy || this.completion.locked) return;
         const member = r.members.find((entry) => entry.id === id);
         if (!member) return;
+        this.companions.exclude(member);
         const generation = this.generation;
         this.invalidate(true);
         r.status = 'loading';
@@ -176,6 +212,7 @@ export class FloppyImportWorkflow {
             await this.releaseMemberUpload(member);
             if (this.request !== r || generation !== this.generation) return;
             r.members = r.members.filter((entry) => entry.id !== id);
+            if (!r.members.length) this.companions.reset();
             await this.inspect();
         } catch (error) {
             if (this.request !== r || generation !== this.generation) return;
@@ -443,8 +480,10 @@ export class FloppyImportWorkflow {
             r.inspection = null;
         }
         for (const member of r.members) await this.releaseMemberUpload(member).catch(() => undefined);
+        await this.companions.releaseDebt().catch(() => undefined);
+        this.companions.reset();
     }
-    private async releaseMemberUpload(member: Member): Promise<void> {
+    private async releaseMemberUpload(member: FloppyMember): Promise<void> {
         const pending = this.releasingMembers.get(member);
         if (pending) return pending;
         if (!member.upload) return;
@@ -469,6 +508,7 @@ export class FloppyImportWorkflow {
                 .catch(() => undefined);
         if (this.request !== r) return;
         r.inspection = null;
+        r.discovery = idleFloppyCompanionSearch();
         r.acknowledgeSourceIssues = false;
         this.suggestVolumeName(r);
         r.selected = [];
@@ -482,6 +522,26 @@ export class FloppyImportWorkflow {
         const controller = new AbortController();
         this.controller = controller;
         const current = () => this.request === r && generation === this.generation;
+        const runInspection = async (): Promise<FloppyInspection | null> => {
+            const job = await this.dependencies.jobs.run(async () => {
+                const started = await this.dependencies.transport.startFloppyInspection(r.members.map((m) => m.input!));
+                this.inspectionJob = started.jobId;
+                if (!current()) await this.dependencies.transport.cancelJob(started.jobId).catch(() => undefined);
+                return started;
+            });
+            const result = job.result as FloppyInspection | undefined;
+            if (!current()) {
+                if (result?.inspectionToken)
+                    await this.dependencies.transport
+                        .releaseFloppyInspection(result.inspectionToken)
+                        .catch(() => undefined);
+                return null;
+            }
+            if (job.status !== 'completed' || !result)
+                throw new Error(job.error ?? 'Floppy inspection did not complete.');
+            return result;
+        };
+        let unattachedToken: string | null = null;
         try {
             for (const member of r.members) {
                 if (member.input) continue;
@@ -498,23 +558,14 @@ export class FloppyImportWorkflow {
                 member.upload = upload;
                 member.input = upload;
             }
-            const job = await this.dependencies.jobs.run(async () => {
-                const started = await this.dependencies.transport.startFloppyInspection(r.members.map((m) => m.input!));
-                this.inspectionJob = started.jobId;
-                if (!current()) await this.dependencies.transport.cancelJob(started.jobId).catch(() => undefined);
-                return started;
-            });
-            const inspection = job.result as FloppyInspection | undefined;
-            if (!current()) {
-                if (inspection?.inspectionToken)
-                    await this.dependencies.transport
-                        .releaseFloppyInspection(inspection.inspectionToken)
-                        .catch(() => undefined);
-                return;
-            }
-            if (job.status !== 'completed' || !inspection)
-                throw new Error(job.error ?? 'Floppy inspection did not complete.');
+            let inspection = await runInspection();
+            if (!inspection) return;
+            unattachedToken = inspection.inspectionToken ?? null;
             if (inspection.format !== 'A_SERIES') {
+                if (unattachedToken) {
+                    await this.dependencies.transport.releaseFloppyInspection(unattachedToken).catch(() => undefined);
+                    unattachedToken = null;
+                }
                 if (r.members.some((member) => isDirectory(member.source)))
                     throw new Error('Folder import supports unpacked A-series floppy disks.');
                 if (inspection.format !== 'TX16W' && inspection.format !== 'TYPHOON')
@@ -546,7 +597,25 @@ export class FloppyImportWorkflow {
                 }
                 return;
             }
+            if (!inspection.complete && inspection.nextRequiredIndex !== null) {
+                const discovered = await this.companions.resolve(r, controller.signal);
+                if (!current()) return;
+                if (discovered.adoptedCount > 0) {
+                    if (unattachedToken) {
+                        await this.dependencies.transport
+                            .releaseFloppyInspection(unattachedToken)
+                            .catch(() => undefined);
+                        unattachedToken = null;
+                    }
+                    r.status = 'loading';
+                    const reinspected = await runInspection();
+                    if (!reinspected) return;
+                    inspection = reinspected;
+                    unattachedToken = inspection.inspectionToken ?? null;
+                }
+            }
             r.inspection = inspection;
+            unattachedToken = null;
             r.selected = inspection.objects.filter((o) => !o.exclusionReason).map((o) => o.objectKey);
             this.suggestVolumeName(r);
             r.status = 'ready';
@@ -556,6 +625,9 @@ export class FloppyImportWorkflow {
                 r.error = userFacingMessage(error);
             }
         } finally {
+            if (unattachedToken) {
+                await this.dependencies.transport.releaseFloppyInspection(unattachedToken).catch(() => undefined);
+            }
             if (current()) {
                 this.inspectionJob = null;
                 this.controller = null;

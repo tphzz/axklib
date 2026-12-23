@@ -86,7 +86,7 @@ export function locationKey(location: ImageLocation | DirectoryLocation): string
     return JSON.stringify([location.reference.rootId, location.reference.relativePath]);
 }
 
-export function inputLocationKey(location: InputFileLocation): string {
+export function inputLocationKey(location: InputFileLocation | DirectoryLocation): string {
     return location.kind === 'client-upload'
         ? JSON.stringify(['upload', location.reference.uploadId])
         : locationKey(location);

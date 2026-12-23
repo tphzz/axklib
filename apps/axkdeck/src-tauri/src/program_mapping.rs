@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-const WINDOWS: [&str; 4] = [
+pub(crate) const WINDOWS: [&str; 4] = [
     "mapping-program",
     "mapping-sample",
     "mapping-bank",
@@ -35,35 +35,9 @@ impl MappingRole {
     }
 }
 
+#[cfg(test)]
 fn allows_command(window: &str, command: &str) -> bool {
-    !WINDOWS.contains(&window)
-        || matches!(
-            command,
-            "command_mapping_editor"
-                | "desktop_interface_scale_mode"
-                | "diagnostic_log_level"
-                | "open_developer_tools"
-        )
-}
-
-// Local custom commands are not scoped by plugin capabilities. Keep this
-// auxiliary webview away from server credentials and direct write commands.
-pub(crate) fn restricted_handler<R: tauri::Runtime>(
-    handler: impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static,
-) -> impl Fn(tauri::ipc::Invoke<R>) -> bool + Send + Sync + 'static {
-    move |invoke| {
-        if allows_command(
-            invoke.message.webview_ref().label(),
-            invoke.message.command(),
-        ) {
-            handler(invoke)
-        } else {
-            invoke
-                .resolver
-                .reject("Command is not available in the Mapping Editor");
-            true
-        }
-    }
+    crate::window_policy::allows_command(window, command)
 }
 
 fn require_window(actual: &str, expected: &str) -> Result<(), String> {

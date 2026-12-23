@@ -1272,7 +1272,7 @@ describe('App panel layout', () => {
         const { container } = renderAcknowledgedApp();
         expect(
             parseFloat(container.querySelector<HTMLElement>('.main-stage')!.style.getPropertyValue('--split-position')),
-        ).toBeCloseTo(((900 - 8) * 2) / 3);
+        ).toBeCloseTo(((900 - 1) * 2) / 3);
         size.mockRestore();
     });
 

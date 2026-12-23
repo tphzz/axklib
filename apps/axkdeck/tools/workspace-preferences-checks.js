@@ -43,10 +43,40 @@ window.runWorkspacePreferencesChecks = async () => {
         bounds.top >= 0 && bounds.bottom <= innerHeight && bounds.left >= 0 && bounds.right <= innerWidth,
         'Dialog must fit entirely in the viewport',
     );
-    check(
-        Math.abs(bounds.top + bounds.height / 2 - innerHeight / 2) < 2,
-        'Dialog must be vertically centered in the viewport',
-    );
+    const hasTabs = Boolean(shell.querySelector('[role="tablist"]'));
+    if (hasTabs) {
+        const headerBounds = shell.querySelector('.dialog-header').getBoundingClientRect();
+        const activeTabBounds = shell.querySelector('[role="tab"][aria-selected="true"]').getBoundingClientRect();
+        check(
+            Math.abs(activeTabBounds.top - headerBounds.bottom) < 1,
+            'Dialog tab bar must sit flush directly below the header bottom border',
+        );
+        check(
+            bounds.top >= 15 && bounds.top <= innerHeight * 0.35 + 2,
+            'Tabbed Settings dialog must sit at its smart sticky-top anchor inside the viewport',
+        );
+        const serverTab = shell.querySelector('[role="tab"][data-tab="server"]');
+        if (serverTab) {
+            serverTab.click();
+            await wait(() => Boolean(shell.querySelector('input[aria-label="Server URL"]')));
+            const serverBounds = shell.getBoundingClientRect();
+            check(
+                Math.abs(serverBounds.top - bounds.top) < 1,
+                'Settings top edge must stay sticky across General <-> Server switches',
+            );
+            check(
+                Math.abs(serverBounds.height - bounds.height) < 1,
+                'Settings baseline height must remain steady across clean General <-> Server switches',
+            );
+            shell.querySelector('[role="tab"][data-tab="general"]').click();
+            await wait(() => Boolean(button('Save')));
+        }
+    } else {
+        check(
+            Math.abs(bounds.top + bounds.height / 2 - innerHeight / 2) < 2,
+            'Dialog must be vertically centered in the viewport',
+        );
+    }
     check(
         Math.abs(bounds.left + bounds.width / 2 - innerWidth / 2) < 2,
         'Dialog must be horizontally centered in the viewport',

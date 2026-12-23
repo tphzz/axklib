@@ -4,6 +4,7 @@ import type { HttpImageSessions } from './httpImageSessions';
 import type { HttpJobController } from './httpJobController';
 import type {
     CompanionSourceInput,
+    CompanionSourceLocation,
     CompanionSourceResolution,
     ConversionInput,
     ConversionInspectionInput,
@@ -13,7 +14,6 @@ import type {
     ConversionProfile,
     ConversionTransport,
 } from './conversions';
-import type { InputFileLocation } from './storageLocations';
 import { documentTarget } from './httpNativeDocuments';
 import { readDirectoryArchive } from './httpDownloads';
 import type { RetainedDownload } from './transport';
@@ -30,10 +30,12 @@ export class HttpConversions implements ConversionTransport {
         signal?: AbortSignal,
     ): Promise<CompanionSourceResolution> {
         signal?.throwIfAborted();
-        const wire = (source: InputFileLocation) =>
+        const wire = (source: CompanionSourceLocation) =>
             source.kind === 'client-upload'
                 ? { kind: 'UPLOAD', upload: source.reference }
-                : { kind: 'FILE', file: source.reference };
+                : source.kind === 'server-directory'
+                  ? { kind: 'DIRECTORY', directory: source.reference }
+                  : { kind: 'FILE', file: source.reference };
         const submitted = await this.client.invoke<never>('images.companionSources.resolve', {
             ...(input.formatId ? { formatId: input.formatId } : {}),
             sources: input.sources.map(wire),

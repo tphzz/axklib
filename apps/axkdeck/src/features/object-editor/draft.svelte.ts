@@ -1,6 +1,6 @@
 export type EditorValue = number | boolean;
 export type EditorValues = Record<string, EditorValue>;
-export type EditorDraftState = Pick<EditorDraft, keyof EditorDraft>;
+export type EditorDraftState = Omit<EditorDraft, 'restoreSnapshot' | 'baselineValues'>;
 
 export class EditorDraft {
     revision = $state(0);
@@ -34,6 +34,17 @@ export class EditorDraft {
     }
     baselineValue(key: string): EditorValue | undefined {
         return this.baseline[key];
+    }
+    get baselineValues(): EditorValues {
+        return { ...this.baseline };
+    }
+    restoreSnapshot(baseline: EditorValues, storedValues: EditorValues): void {
+        this.baseline = { ...baseline };
+        this.storedValues = { ...storedValues };
+        this.past = [];
+        this.future = [];
+        this.gesture = null;
+        this.revision++;
     }
     patch(values: EditorValues): void {
         if (!Object.entries(values).some(([key, value]) => this.storedValues[key] !== value)) return;

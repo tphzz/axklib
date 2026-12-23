@@ -21,6 +21,7 @@
     import type { DiskTreeItem, PackageExportObject, Program } from '../../../lib/types';
     import { revealCollectionObject } from '../../../lib/collectionNavigation';
     import { copySessionObjectMetadata } from '../../../lib/objectDetailClipboard';
+    import { useLowerZone } from '../../lower-zone/context';
 
     import type { WorkspacePresentation, DevicePresentationState } from '../../workspace/contracts';
 
@@ -109,6 +110,7 @@
     let mainStage: HTMLElement;
     const capacity = provideVolumeCapacity(() => ({ transport, sessionId, revision, enabled, selectedSource }));
     const capacitySelect = capacitySelection(capacity, () => audition);
+    const lowerZone = useLowerZone();
     const retained = untrack(() =>
         remember('a-series', () => ({
             lowerOpen: false,
@@ -139,6 +141,7 @@
         retained.programPresentation = programPresentation;
         retained.partNumber = selectedMultiPart?.partNumber ?? null;
         retained.volumeId = observedVolumeId;
+        lowerZone?.setASeriesMeta?.(null);
     });
     const lowerPanelAvailable = $derived(workspaceView !== 'wave-data' && workspaceView !== 'sequences');
     const auditionAvailable = $derived(workspaceView !== 'programs' && workspaceView !== 'sequences');
@@ -150,6 +153,16 @@
               }
             : null,
     );
+
+    $effect(() => {
+        if (!lowerZone?.setASeriesMeta) return;
+        lowerZone.setASeriesMeta({
+            multiPartContext: multiPartEditorContext,
+            assignmentQuery: audition.laneQueries.programs.secondary,
+            onassignmentquerychange: (value) => (audition.laneQueries.programs.secondary = value),
+            onassignmentselect: (row) => audition.selectAssignment(row),
+        });
+    });
 
     $effect(() => {
         if (sessionId === observedSessionId) return;

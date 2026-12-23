@@ -2763,6 +2763,11 @@ export interface components {
                   /** @constant */
                   kind: 'UPLOAD';
                   upload: components['schemas']['UploadRef'];
+              }
+            | {
+                  directory: components['schemas']['DirectoryRef'];
+                  /** @constant */
+                  kind: 'DIRECTORY';
               };
         CompanionSourceResolution: {
             members: {

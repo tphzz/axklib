@@ -49,21 +49,26 @@
     const status = $derived(
         workflow.completion.message ||
             r?.error ||
-            (r?.status === 'loading'
-                ? 'Inspecting floppy source'
-                : r?.status === 'planning'
-                  ? 'Reviewing import'
-                  : !r?.members.length
-                    ? 'Choose floppy source'
-                    : r.inspection && !r.inspection.canImport
-                      ? r.inspection.nextRequiredIndex
-                          ? `No complete objects; add companion disk ${r.inspection.nextRequiredIndex}`
-                          : 'No complete objects available'
-                      : r?.inspection?.requiresAcknowledgement && !r.acknowledgeSourceIssues
-                        ? 'Review and acknowledge source issues'
-                        : ready
-                          ? 'Ready to import'
-                          : 'Review selection and destination'),
+            (r?.status === 'discovering'
+                ? 'Looking for companion disks...'
+                : r?.status === 'loading'
+                  ? 'Inspecting floppy source'
+                  : r?.status === 'planning'
+                    ? 'Reviewing import'
+                    : !r?.members.length
+                      ? 'Choose floppy source'
+                      : r?.discovery.error
+                        ? r.discovery.message
+                        : r.inspection && !r.inspection.canImport
+                          ? r.discovery.message ||
+                            (r.inspection.nextRequiredIndex
+                                ? `No complete objects; add companion disk ${r.inspection.nextRequiredIndex}`
+                                : 'No complete objects available')
+                          : r?.inspection?.requiresAcknowledgement && !r.acknowledgeSourceIssues
+                            ? 'Review and acknowledge source issues'
+                            : ready
+                              ? 'Ready to import'
+                              : r?.discovery.message || 'Review selection and destination'),
     );
     const bytes = $derived(
         r?.inspection?.objects
@@ -82,7 +87,11 @@
     let results = $state<HTMLDivElement>();
     $effect(() => {
         void workflow.completion.warnings.join('\n');
-        if (['warnings', 'refresh-failed', 'unconfirmed'].includes(workflow.completion.phase) || r?.error) {
+        if (
+            ['warnings', 'refresh-failed', 'unconfirmed'].includes(workflow.completion.phase) ||
+            r?.error ||
+            r?.discovery.error
+        ) {
             active = 'review';
             void tick().then(() => {
                 const scroller = results?.closest('.import-pane-scroll');
@@ -94,7 +103,8 @@
         (r?.plan?.conflicts.length ?? 0) +
             (r?.inspection?.issues.length ?? 0) +
             workflow.completion.warnings.length +
-            (r?.error ? 1 : 0),
+            (r?.error ? 1 : 0) +
+            (r?.discovery.error ? 1 : 0),
     );
     async function review() {
         await workflow.review();
@@ -160,9 +170,13 @@
                     {#if r.error}<p class="dialog-error" role="alert">{r.error}</p>{/if}
                 {:else}
                     <ImportSourceHeader
-                        label={r.inspection?.label || r.members[0]?.name || 'Floppy source'}
+                        label={r.inspection?.label?.trim() || r.members[0]?.name || 'Floppy source'}
                         summary={`${selection.included.size} selected · ${supported.length} available · ${excludedCount} excluded · ${r.inspection?.members.length || r.members.length} ${(r.inspection?.members.length || r.members.length) === 1 ? 'disk' : 'disks'} · ${formatStoredSize(bytes)}`}
-                        members={r.members}
+                        members={r.members.map((member) => ({
+                            id: member.id,
+                            name: member.name,
+                            autoAdded: member.origin === 'AUTO_ADDED',
+                        }))}
                         disabled={controlsDisabled}
                         onremove={(id) => workflow.remove(id)}
                     >
@@ -244,6 +258,13 @@
                         {/snippet}
                         {#snippet contents()}
                             <div class="floppy-rows">
+                                {#if !r.inspection && (r.status === 'discovering' || r.status === 'loading')}
+                                    <p class="floppy-progress-copy" role="status">
+                                        {r.status === 'discovering'
+                                            ? 'Looking for companion disks...'
+                                            : 'Inspecting floppy source...'}
+                                    </p>
+                                {/if}
                                 {#each groups as [type, label]}
                                     {@const objects = r.inspection?.objects.filter((o) => o.objectType === type) ?? []}
                                     {#if objects.length}<h3>{label}<span>{objects.length}</span></h3>{/if}
@@ -291,7 +312,25 @@
                             </div>
                         {/snippet}
                         {#snippet review()}
-                            <div class="floppy-results" bind:this={results}>
+                            <div class="floppy-results" tabindex="-1" bind:this={results}>
+                                {#if r.discovery.error}
+                                    <div class="discovery-recovery">
+                                        <p class="dialog-error" role="alert">
+                                            {r.discovery.message}
+                                            {r.discovery.error}
+                                        </p>
+                                        <button
+                                            class="secondary-button"
+                                            disabled={controlsDisabled}
+                                            onclick={() => {
+                                                results?.focus();
+                                                void workflow.retryDiscovery();
+                                            }}>Retry</button
+                                        >
+                                    </div>
+                                {:else if r.discovery.message && r.discovery.state !== 'searching' && r.discovery.state !== 'complete'}
+                                    <p class="package-warning" role="status">{r.discovery.message}</p>
+                                {/if}
                                 {#each workflow.completion.warnings as warning}<p class="package-warning">
                                         {warning}
                                     </p>{/each}
@@ -437,8 +476,27 @@
     .excluded strong {
         color: var(--color-text-muted);
     }
+    .floppy-progress-copy {
+        margin: 0;
+        padding: 14px 10px;
+        color: var(--color-text-muted);
+        font-size: var(--dialog-metadata-font-size);
+    }
     .floppy-results {
         min-width: 0;
+    }
+    .discovery-recovery {
+        display: flex;
+        align-items: start;
+        gap: 8px;
+        padding-block: 6px;
+    }
+    .discovery-recovery p {
+        flex: 1;
+        margin: 0;
+    }
+    .discovery-recovery button {
+        flex: none;
     }
     @container disk-import (max-width: 600px) {
         .floppy-content {

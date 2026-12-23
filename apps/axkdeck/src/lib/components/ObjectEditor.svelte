@@ -7,8 +7,10 @@
     } from '../collectionNavigation';
     import type { InspectorSelection, ProgramSampleSelectRow } from '../types';
     import CollectionToolbar from './CollectionToolbar.svelte';
+    import Icon from './Icon.svelte';
     import TabBar from './TabBar.svelte';
     import TabStrip from './TabStrip.svelte';
+    import { useLowerZone } from '../../features/lower-zone/context';
 
     type ProgramEditorTab = 'sample-select' | 'easy-edit' | 'effect-setup' | 'setup' | 'control';
     type SampleEditorTab = 'trim-loop' | 'map-out' | 'filter-eg' | 'lfo' | 'midi-ctrl';
@@ -38,6 +40,7 @@
     let programTab = $state<ProgramEditorTab>('sample-select');
     let sampleTab = $state<SampleEditorTab>('trim-loop');
     let showOnlyAssigned = $state(true);
+    const lowerZone = useLowerZone();
 
     const programTabs: Tab<ProgramEditorTab>[] = [
         { id: 'sample-select', label: 'Sample Select' },
@@ -97,6 +100,20 @@
     }
 </script>
 
+{#snippet detachTool()}
+    {#if lowerZone?.canDetach}
+        <button
+            class="icon-button editor-detach-button"
+            type="button"
+            title="Detach editor to window"
+            aria-label="Detach editor to window"
+            onclick={() => lowerZone.detach()}
+        >
+            <Icon name="window-detach" size={14} />
+        </button>
+    {/if}
+{/snippet}
+
 <section class="object-editor" aria-label="Object editor" data-navigation-workspace>
     {#if multiPartContext}
         <div class="multi-part-editor-context">
@@ -116,6 +133,7 @@
                     idPrefix="program-tab"
                     panelId={`program-panel-${programTab}`}
                 />
+                {#snippet tools()}{@render detachTool()}{/snippet}
             </TabBar>
         {/if}
         <div
@@ -184,6 +202,7 @@
                 idPrefix="sample-tab"
                 panelId={`sample-panel-${sampleTab}`}
             />
+            {#snippet tools()}{@render detachTool()}{/snippet}
         </TabBar>
         <div
             id={`sample-panel-${sampleTab}`}
@@ -192,16 +211,48 @@
             aria-labelledby={`sample-tab-${sampleTab}`}
         ></div>
     {:else if selection?.kind === 'sample-bank'}
+        {#if lowerZone?.canDetach}<TabBar
+                >{#snippet status()}<span class="empty-header-status">Sample Bank editor unavailable</span
+                    >{/snippet}{#snippet tools()}{@render detachTool()}{/snippet}</TabBar
+            >{/if}
         <div class="editor-placeholder"><p class="empty-copy">Sample Bank editor unavailable</p></div>
     {:else if selection?.kind === 'wave-data'}
+        {#if lowerZone?.canDetach}<TabBar
+                >{#snippet status()}<span class="empty-header-status">Wave Data editor unavailable</span
+                    >{/snippet}{#snippet tools()}{@render detachTool()}{/snippet}</TabBar
+            >{/if}
         <div class="editor-placeholder"><p class="empty-copy">Wave Data editor unavailable</p></div>
     {:else if multiPartContext}
+        {#if lowerZone?.canDetach}<TabBar
+                >{#snippet status()}<span class="empty-header-status">No editable object selected</span
+                    >{/snippet}{#snippet tools()}{@render detachTool()}{/snippet}</TabBar
+            >{/if}
         <div class="editor-placeholder">
             <p class="empty-copy">
                 Program {String(multiPartContext.programNumber).padStart(3, '0')} is not present in the selected Volume.
             </p>
         </div>
     {:else}
+        {#if lowerZone?.canDetach}<TabBar
+                >{#snippet status()}<span class="empty-header-status">No editable object selected</span
+                    >{/snippet}{#snippet tools()}{@render detachTool()}{/snippet}</TabBar
+            >{/if}
         <div class="editor-placeholder"><p class="empty-copy">No object selected</p></div>
     {/if}
 </section>
+
+<style>
+    .empty-header-status {
+        display: block;
+        padding-left: 10px;
+        font-size: 11px;
+        color: var(--color-text-muted);
+    }
+    .editor-detach-button {
+        width: 26px;
+        min-width: 26px;
+        height: var(--density-control);
+        padding: 0;
+        flex: none;
+    }
+</style>

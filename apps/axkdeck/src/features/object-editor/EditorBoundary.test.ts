@@ -28,11 +28,14 @@ vi.mock('@tauri-apps/api/window', () => ({
     }),
 }));
 vi.mock('@tauri-apps/api/event', () => ({
-    listen: async (_: string, callback: typeof native.quit) => {
-        native.quit = callback;
-        return () => {
-            native.quit = null;
-        };
+    listen: async (event: string, callback: typeof native.quit) => {
+        if (event === 'editor-exit-requested') {
+            native.quit = callback;
+            return () => {
+                native.quit = null;
+            };
+        }
+        return () => {};
     },
 }));
 

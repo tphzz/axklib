@@ -1,18 +1,23 @@
 #include "formats/a_series/directory.hpp"
+#include "axklib/formats/a_series/floppy_companions.hpp"
 #include "formats/a_series/support.hpp"
 #include "image_sessions_internal.hpp"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <format>
 #include <functional>
 #include <memory>
 #include <set>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 #include <vector>
+
+#include "axklib/floppy_catalog_internal.hpp"
 
 namespace axk::app::formats::a_series {
 namespace {
@@ -96,6 +101,7 @@ Result<OpenedDirectorySource> open_directory_source(const ImageSourceMember &pri
     if (!primary)
         return std::unexpected(primary.error());
     auto directory = std::move(primary->directory);
+    std::vector<axk::AxkObjectDirectory> leaf_members;
     std::vector<ImageSourceRef> matched;
     if (directory.disk_identity().trusted_for_disk_set) {
         const bool assemble = !companions.empty() || directory.disk_identity().index == 1U;
@@ -132,6 +138,7 @@ Result<OpenedDirectorySource> open_directory_source(const ImageSourceMember &pri
                 members.push_back(std::move(member->directory));
                 matched.push_back(source_member->reference);
             }
+            leaf_members = members;
             // A later disk remains independently browseable until disk one is admitted.
             if (members.size() == 1U && members.front().disk_identity().index != 1U) {
                 directory = std::move(members.front());
@@ -142,6 +149,8 @@ Result<OpenedDirectorySource> open_directory_source(const ImageSourceMember &pri
                     return std::unexpected(core_error(assembled.error(), source));
                 directory = std::move(*assembled);
             }
+        } else {
+            leaf_members.push_back(directory);
         }
     } else {
         auto recovered = append_required_companion_wave_data(directory, companions, primary->entries, cancellation);
@@ -167,43 +176,127 @@ Result<OpenedDirectorySource> open_directory_source(const ImageSourceMember &pri
     }
     auto summary = directory_summary(directory, source, matched);
     return OpenedDirectorySource{{MediaContainer{std::move(directory)}, std::move(matched), std::move(summary)},
-                                 std::make_shared<MemoryReader>(std::move(snapshot))};
+                                 std::make_shared<MemoryReader>(std::move(snapshot)),
+                                 std::move(leaf_members)};
 }
 
 Result<std::vector<ImageSourceRef>> sibling_directory_sources(const Sandbox &sandbox, const ImageSourceRef &source,
-                                                              std::string_view set_label, bool cataloged,
-                                                              const CancellationToken &cancellation) {
+                                                              const std::vector<ImageSourceRef> &already_attached,
+                                                              std::vector<axk::AxkObjectDirectory> selected,
+                                                              bool cataloged, const CancellationToken &cancellation) {
+    constexpr std::uint64_t maximum_total_bytes = 64U * 1024U * 1024U;
     auto siblings = immediate_sibling_directories(sandbox, source);
     if (!siblings)
         return std::unexpected(siblings.error());
-    std::vector<ImageSourceRef> result;
-    std::set<std::uint16_t> indices;
-    if (cataloged && siblings->size() >= FloppyDiskSet::maximum_members)
-        return std::unexpected(
-            session_error("companion_scan_limit", "Too many nearby folders; select companion folders explicitly"));
-    for (const auto &sibling : *siblings) {
-        ImageSourceRef candidate{sibling.root_id, sibling.relative_path, ImageSourceKind::directory};
-        if (cataloged) {
-            auto admitted =
-                admit_image_sources(sandbox, nullptr, nullptr, std::vector{candidate}, "companion-scan", cancellation);
-            if (!admitted)
-                return std::unexpected(admitted.error());
-            auto loaded = load_directory(*admitted->members.front(), cancellation);
-            if (!loaded) {
-                if (loaded.error().code != "native_format_unrecognized")
-                    return std::unexpected(loaded.error());
-                continue;
-            }
-            const auto &identity = loaded->directory.disk_identity();
-            if (!identity.trusted_for_disk_set || identity.set_name != set_label)
-                continue;
-            if (!indices.insert(identity.index).second)
-                return std::unexpected(
-                    session_error("companion_ambiguous",
-                                  "Multiple nearby folders have the same disk index; select companions explicitly"));
-        }
-        result.push_back(std::move(candidate));
+    if (!cataloged) {
+        std::vector<ImageSourceRef> result;
+        for (const auto &sibling : *siblings)
+            result.push_back({sibling.root_id, sibling.relative_path, ImageSourceKind::directory});
+        return result;
     }
+    if (selected.empty())
+        return std::vector<ImageSourceRef>{};
+
+    std::vector<std::filesystem::path> visited_paths;
+    for (const auto &ref : already_attached) {
+        if (ref.kind != ImageSourceKind::directory)
+            continue;
+        if (const auto resolved_path = sandbox.resolve_directory({ref.root_id, ref.relative_path}))
+            visited_paths.push_back(*resolved_path);
+    }
+    auto already_visited = [&](const std::filesystem::path &path) {
+        return std::ranges::any_of(visited_paths, [&](const auto &seen) {
+            std::error_code ec;
+            return seen == path || std::filesystem::equivalent(seen, path, ec);
+        });
+    };
+
+    std::vector<axk::AxkObjectDirectory> candidate_dirs;
+    std::vector<ImageSourceRef> candidate_refs;
+    std::uint64_t total_bytes{};
+    constexpr SandboxTreeLimits leaf_limits{AxkObjectDirectory::maximum_entries,
+                                            AxkObjectDirectory::maximum_payload_bytes, 2U, 64U * 1024U};
+    for (const auto &sibling : *siblings) {
+        if (const auto active = cancellation.check(); !active)
+            return std::unexpected(core_error(active.error(), source));
+        ImageSourceRef candidate{sibling.root_id, sibling.relative_path, ImageSourceKind::directory};
+        auto resolved_candidate = sandbox.resolve_directory({candidate.root_id, candidate.relative_path});
+        if (!resolved_candidate || already_visited(*resolved_candidate))
+            continue;
+        visited_paths.push_back(std::move(*resolved_candidate));
+        auto tree = sandbox.open_tree({candidate.root_id, candidate.relative_path}, leaf_limits, cancellation);
+        if (!tree) {
+            if (tree.error().code == "operation_cancelled")
+                return std::unexpected(tree.error());
+            continue;
+        }
+        std::uint64_t leaf_bytes{};
+        bool is_leaf = true;
+        bool has_catalog = false;
+        for (const auto &entry : tree->entries()) {
+            if (entry.kind == SandboxTreeEntryKind::directory || entry.relative_path.find('/') != std::string::npos ||
+                entry.size > AxkObjectDirectory::maximum_payload_bytes - leaf_bytes) {
+                is_leaf = false;
+                break;
+            }
+            leaf_bytes += entry.size;
+            if (axk::detail::is_yamaha_floppy_catalog_path(entry.relative_path))
+                has_catalog = true;
+        }
+        if (!is_leaf || !has_catalog)
+            continue;
+        if (leaf_bytes > maximum_total_bytes - total_bytes)
+            return std::unexpected(
+                session_error("companion_discovery_limit", "Nearby folder scan exceeds 64 MiB; select explicitly"));
+        total_bytes += leaf_bytes;
+        std::vector<AxkObjectDirectoryEntry> entries;
+        entries.reserve(tree->entries().size());
+        bool open_failed = false;
+        for (std::size_t i = 0U; i < tree->entries().size(); ++i) {
+            if (const auto active = cancellation.check(); !active)
+                return std::unexpected(core_error(active.error(), candidate));
+            auto opened = tree->open_file(i);
+            if (!opened) {
+                open_failed = true;
+                break;
+            }
+            entries.push_back({tree->entries()[i].relative_path, std::move(opened->reader)});
+        }
+        if (open_failed)
+            continue;
+        auto dir = AxkObjectDirectory::open(std::move(entries), candidate.relative_path, cancellation);
+        if (!dir) {
+            if (dir.error().code == ErrorCode::operation_cancelled)
+                return std::unexpected(core_error(dir.error(), candidate));
+            continue;
+        }
+        if (!dir->disk_identity().trusted_for_disk_set)
+            continue;
+        candidate_dirs.push_back(std::move(*dir));
+        candidate_refs.push_back(std::move(candidate));
+    }
+    auto resolved = axk::formats::a_series::resolve_floppy_directory_companions(selected, candidate_dirs, cancellation);
+    if (!resolved)
+        return std::unexpected(core_error(resolved.error(), source));
+    if (resolved->adopted_candidates.empty() && !resolved->ambiguous_requirements.empty()) {
+        return std::unexpected(session_error(
+            "companion_ambiguous", "Multiple nearby folders have the same disk index; select companions explicitly"));
+    }
+    std::vector<std::uint16_t> indices;
+    indices.reserve(selected.size() + resolved->adopted_candidates.size());
+    for (const auto &member : selected)
+        indices.push_back(member.disk_identity().index);
+    for (const auto index : resolved->adopted_candidates)
+        indices.push_back(candidate_dirs.at(index).disk_identity().index);
+    std::ranges::sort(indices);
+    if (!resolved->adopted_candidates.empty() && (indices.empty() || indices.front() != 1U)) {
+        return std::unexpected(session_error("companion_segment_not_found",
+                                             "Disk 1 is missing nearby; select companion folders explicitly"));
+    }
+    std::vector<ImageSourceRef> result;
+    result.reserve(resolved->adopted_candidates.size());
+    for (const auto index : resolved->adopted_candidates)
+        result.push_back(std::move(candidate_refs.at(index)));
     return result;
 }
 } // namespace axk::app::formats::a_series

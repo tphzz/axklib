@@ -6,7 +6,12 @@ import type { DiskTreeItem, WorkspaceView } from '../../lib/types';
 import type { JobController } from '../jobs/actions';
 import { Tx16wImportWorkflow } from './tx16wWorkflow.svelte';
 import { FloppyImportWorkflow } from './floppyWorkflow.svelte';
-import type { ConversionPlan, CompanionSourceInput, CompanionSourceResolution } from '../../lib/conversions';
+import type {
+    ConversionPlan,
+    CompanionSourceInput,
+    CompanionSourceLocation,
+    CompanionSourceResolution,
+} from '../../lib/conversions';
 import type { InputFileLocation } from '../../lib/storageLocations';
 import { PickerController } from '../dialogs/picker';
 import { fitsCapacity, inspectFitsCapacity } from '../../test/samplerCapacityFixture';
@@ -26,12 +31,14 @@ const diskSource: ClientUploadSource = {
     readChunk: vi.fn(),
 };
 
-function selectedMembers(sources: InputFileLocation[]): CompanionSourceResolution['members'] {
+function selectedMembers(sources: CompanionSourceLocation[]): CompanionSourceResolution['members'] {
     return sources.map((source) => ({
         source:
             source.kind === 'server-file'
                 ? { kind: 'FILE', file: source.reference }
-                : { kind: 'UPLOAD', upload: source.reference },
+                : source.kind === 'server-directory'
+                  ? { kind: 'DIRECTORY', directory: source.reference }
+                  : { kind: 'UPLOAD', upload: source.reference },
         name: source.displayName.split('/').at(-1) ?? source.displayName,
         origin: 'SELECTED',
     }));

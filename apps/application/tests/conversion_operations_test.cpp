@@ -1,6 +1,9 @@
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <memory>
 #include <optional>
@@ -16,7 +19,9 @@
 #include "axklib/application/download_archives.hpp"
 #include "axklib/application/image_sessions.hpp"
 #include "axklib/application/uploads.hpp"
+#include "axklib/media.hpp"
 #include "axklib/writer.hpp"
+#include "axklib/writer_internal.hpp"
 
 namespace {
 using Json = nlohmann::json;
@@ -375,4 +380,146 @@ TEST_F(ConversionOperations, CompanionResolutionRejectsCancellationForeignUpload
         registry.invoke("images.companionSources.resolve", {{"sources", Json::array({source("SET.S01")})}}, context);
     ASSERT_FALSE(limited);
     EXPECT_EQ(limited.error().code, "companion_discovery_limit");
+}
+
+namespace {
+
+void write_be16_at(std::vector<std::byte> &bytes, std::size_t offset, std::uint16_t value) {
+    bytes[offset] = static_cast<std::byte>(value >> 8U);
+    bytes[offset + 1U] = static_cast<std::byte>(value & 0xffU);
+}
+
+void write_be32_at(std::vector<std::byte> &bytes, std::size_t offset, std::uint32_t value) {
+    write_be16_at(bytes, offset, static_cast<std::uint16_t>(value >> 16U));
+    write_be16_at(bytes, offset + 2U, static_cast<std::uint16_t>(value));
+}
+
+void write_ascii_at(std::vector<std::byte> &bytes, std::size_t offset, std::string_view value) {
+    for (std::size_t i = 0U; i < value.size(); ++i)
+        bytes[offset + i] = static_cast<std::byte>(value[i]);
+}
+
+std::vector<std::byte> make_a_series_continued_fat(std::uint16_t index, bool final_disk, std::string set_name,
+                                                   std::string_view wave_name, std::uint8_t seed = 0x10U) {
+    std::vector<std::byte> segment(0xaeU);
+    write_ascii_at(segment, 0U, "FSFSDEV3SPLX");
+    write_ascii_at(segment, 0x0cU, "SMPL");
+    write_be32_at(segment, 0x10U, 0xacU);
+    write_be32_at(segment, 0x14U, 3U);
+    write_be32_at(segment, 0x18U, 0x7cU);
+    write_be32_at(segment, 0x1cU, 4U);
+    write_be32_at(segment, 0x20U, 2U);
+    write_be32_at(segment, 0x24U, static_cast<std::uint32_t>((index - 1U) * 2U));
+    write_be16_at(segment, 0x28U, 32000U);
+    write_be16_at(segment, 0x2aU, 2U);
+    std::fill(segment.begin() + 0x32, segment.begin() + 0x42, std::byte{' '});
+    write_ascii_at(segment, 0x32U, wave_name);
+    segment[0x84U] = std::byte{0x30};
+    write_be16_at(segment, 0x8cU, 32000U);
+    write_be32_at(segment, 0x96U, 2U);
+    write_be32_at(segment, 0x9eU, 2U);
+    segment[0xacU] = static_cast<std::byte>(seed + index);
+    segment[0xadU] = static_cast<std::byte>(seed + index + 1U);
+
+    axk::detail::PreparedMediaImage image;
+    image.objects.emplace_back(axk::ObjectType::smpl, std::string{wave_name}, std::move(segment));
+    image.objects.back().fat_filename = std::format("{:_<8}.004", wave_name.substr(0U, 8U));
+    const std::string marker = final_disk ? "A3000E.SYM" : "A3000F.SYM";
+    image.retained_files.push_back({final_disk ? "A3000E_S.005" : "A3000F_S.005", {}});
+    image.floppy_catalog = axk::YamahaFloppyCatalog{
+        set_name + std::format("{:02}", index),
+        {{5U, "\\" + marker}, {4U, std::format(R"(\SMPL\{:<16}{:02})", wave_name.substr(0U, 16U), index)}},
+        {"\\OTHERS", "\\SMPL"}};
+    auto built = axk::detail::build_fat12_image(image, {});
+    EXPECT_TRUE(built) << built.error().message;
+    return built ? std::move(*built) : std::vector<std::byte>{};
+}
+
+void write_bytes_file(const std::filesystem::path &path, const std::vector<std::byte> &bytes) {
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream out{path, std::ios::binary};
+    ASSERT_TRUE(out);
+    out.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    ASSERT_TRUE(out);
+}
+
+void unpack_fat_to_directory(const std::vector<std::byte> &fat_bytes, const std::filesystem::path &dir) {
+    std::filesystem::create_directories(dir);
+    auto fat = axk::FatImage::open(std::make_shared<axk::MemoryReader>(fat_bytes), "member.ima");
+    ASSERT_TRUE(fat) << fat.error().message;
+    for (const auto &file : fat->files()) {
+        auto data = fat->read_file(file);
+        ASSERT_TRUE(data) << data.error().message;
+        write_bytes_file(dir / file.path, *data);
+    }
+}
+
+} // namespace
+
+TEST_F(ConversionOperations, ResolvesASeriesContinuedFloppyFilesAndDisambiguatesBlankLabels) {
+    const std::string blank(14U, ' ');
+    write_bytes_file(root / "a-series/setA_1.ima", make_a_series_continued_fat(1U, false, blank, "KIT_A", 0x10U));
+    write_bytes_file(root / "a-series/setA_2.ima", make_a_series_continued_fat(2U, true, blank, "KIT_A", 0x10U));
+    write_bytes_file(root / "a-series/setB_1.ima", make_a_series_continued_fat(1U, false, blank, "PAD_B", 0x50U));
+    write_bytes_file(root / "a-series/setB_2.ima", make_a_series_continued_fat(2U, true, blank, "PAD_B", 0x50U));
+
+    const auto resolved = registry.invoke(
+        "images.companionSources.resolve",
+        {{"formatId", "yamaha.a-series"}, {"sources", Json::array({source("a-series/setA_1.ima")})}}, context);
+    ASSERT_TRUE(resolved) << resolved.error().message;
+    ASSERT_EQ(resolved->at("members").size(), 2U);
+    EXPECT_EQ(resolved->at("members").at(0).at("origin"), "SELECTED");
+    EXPECT_EQ(resolved->at("members").at(1).at("origin"), "AUTO_ADDED");
+    EXPECT_EQ(resolved->at("members").at(1).at("source"), source("a-series/setA_2.ima"));
+    EXPECT_TRUE(resolved->at("requirements").empty());
+
+    // Respect exclusions when user removed the auto-added companion.
+    const auto excluded = registry.invoke("images.companionSources.resolve",
+                                          {{"formatId", "yamaha.a-series"},
+                                           {"sources", Json::array({source("a-series/setA_1.ima")})},
+                                           {"exclusions", Json::array({source("a-series/setA_2.ima")})}},
+                                          context);
+    ASSERT_TRUE(excluded) << excluded.error().message;
+    ASSERT_EQ(excluded->at("members").size(), 1U);
+    ASSERT_EQ(excluded->at("requirements").size(), 1U);
+    EXPECT_EQ(excluded->at("requirements").at(0).at("state"), "MISSING");
+}
+
+TEST_F(ConversionOperations, ResolvesASeriesLeafDirectoriesAndShortCircuitsCompleteParentFolders) {
+    const auto d1 = make_a_series_continued_fat(1U, false, "DIR FLOPPY    ", "LEAD", 0x20U);
+    const auto d2 = make_a_series_continued_fat(2U, true, "DIR FLOPPY    ", "LEAD", 0x20U);
+    unpack_fat_to_directory(d1, root / "a-dirs/DISK_1");
+    unpack_fat_to_directory(d2, root / "a-dirs/DISK_2");
+
+    auto dir_ref = [](std::string_view rel) {
+        return Json{{"kind", "DIRECTORY"}, {"directory", {{"rootId", "root"}, {"relativePath", rel}}}};
+    };
+
+    // Selecting incomplete leaf DISK_2 auto-adds sibling leaf DISK_1.
+    const auto resolved = registry.invoke(
+        "images.companionSources.resolve",
+        {{"formatId", "yamaha.a-series"}, {"sources", Json::array({dir_ref("a-dirs/DISK_2")})}}, context);
+    ASSERT_TRUE(resolved) << resolved.error().message;
+    ASSERT_EQ(resolved->at("members").size(), 2U);
+    EXPECT_EQ(resolved->at("members").at(0).at("origin"), "SELECTED");
+    EXPECT_EQ(resolved->at("members").at(1).at("origin"), "AUTO_ADDED");
+    EXPECT_EQ(resolved->at("members").at(1).at("source"), dir_ref("a-dirs/DISK_1"));
+    EXPECT_TRUE(resolved->at("requirements").empty());
+
+    // Selecting the complete parent folder short-circuits cleanly without sibling discovery.
+    const auto parent =
+        registry.invoke("images.companionSources.resolve",
+                        {{"formatId", "yamaha.a-series"}, {"sources", Json::array({dir_ref("a-dirs")})}}, context);
+    ASSERT_TRUE(parent) << parent.error().message;
+    ASSERT_EQ(parent->at("members").size(), 1U);
+    EXPECT_EQ(parent->at("members").at(0).at("origin"), "SELECTED");
+    EXPECT_TRUE(parent->at("requirements").empty());
+
+    // Reject mixed DIRECTORY and FILE sources.
+    const auto mixed = registry.invoke(
+        "images.companionSources.resolve",
+        {{"formatId", "yamaha.a-series"}, {"sources", Json::array({dir_ref("a-dirs/DISK_1"), source("TONE.W01")})}},
+        context);
+    ASSERT_FALSE(mixed);
+    EXPECT_EQ(mixed.error().code, "invalid_request");
 }

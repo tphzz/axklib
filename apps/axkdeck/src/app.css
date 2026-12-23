@@ -2854,12 +2854,12 @@ textarea::placeholder {
 
 /* Object workspace */
 .main-stage {
-  grid-template-rows: minmax(0, var(--split-position)) 8px minmax(0, 1fr);
+  grid-template-rows: minmax(0, var(--split-position)) 1px minmax(0, 1fr);
   background: var(--color-bg);
 }
 
 .main-stage.has-audition-bar {
-  grid-template-rows: minmax(0, var(--split-position)) 30px 8px minmax(0, 1fr);
+  grid-template-rows: minmax(0, var(--split-position)) 30px 1px minmax(0, 1fr);
 }
 
 .main-stage.lower-panel-closed {

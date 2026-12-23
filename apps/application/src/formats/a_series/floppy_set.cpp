@@ -9,6 +9,7 @@
 #include <ranges>
 #include <utility>
 
+#include "axklib/formats/a_series/floppy_companions.hpp"
 #include "axklib/utf8.hpp"
 
 namespace axk::app::formats::a_series {
@@ -44,8 +45,8 @@ ImageFloppySetSummary single_summary(const axk::FatImage &image) {
         result.status = ImageFloppySetStatus::single;
     } else if (identity.marker == axk::FloppySetMarker::continuation || identity.index != 1U) {
         result.status = ImageFloppySetStatus::incomplete;
-        if (identity.marker == axk::FloppySetMarker::continuation)
-            result.next_required_index = static_cast<std::uint16_t>(identity.index + 1U);
+        result.next_required_index =
+            identity.index != 1U ? std::uint16_t{1U} : static_cast<std::uint16_t>(identity.index + 1U);
     } else {
         result.status = ImageFloppySetStatus::complete;
     }
@@ -123,35 +124,95 @@ Result<OpenedFloppySource> open_floppy_source(const ImageSourceMember &primary,
                               .summary = std::move(summary)};
 }
 
-Result<std::vector<ImageSourceRef>> immediate_sibling_floppy_sources(const Sandbox &sandbox,
-                                                                     const ImageSourceRef &source,
-                                                                     std::string_view set_label,
-                                                                     const CancellationToken &cancellation) {
+Result<std::vector<ImageSourceRef>>
+immediate_sibling_floppy_sources(const Sandbox &sandbox, const ImageSourceRef &source,
+                                 const std::vector<ImageSourceRef> &already_attached,
+                                 std::vector<axk::FatImage> selected, const CancellationToken &cancellation) {
+    constexpr std::uint64_t maximum_file_bytes = 4U * 1024U * 1024U;
+    constexpr std::uint64_t maximum_total_bytes = 64U * 1024U * 1024U;
     const auto source_path = axk::text::path_from_utf8(source.relative_path);
-    if (!source_path || source_path->filename().empty())
+    if (!source_path || source_path->filename().empty() || selected.empty())
         return std::vector<ImageSourceRef>{};
     const auto parent = axk::text::path_to_utf8(source_path->parent_path());
     auto listing = image_sessions_internal::list_bounded_directory(sandbox, {source.root_id, parent}, 1024U);
     if (!listing)
         return std::unexpected(listing.error());
 
-    std::vector<ImageSourceRef> result;
+    std::vector<std::filesystem::path> visited_paths;
+    for (const auto &ref : already_attached) {
+        if (ref.kind != ImageSourceKind::file)
+            continue;
+        if (const auto resolved_path = sandbox.resolve_file({ref.root_id, ref.relative_path}))
+            visited_paths.push_back(*resolved_path);
+    }
+    auto already_visited = [&](const std::filesystem::path &path) {
+        return std::ranges::any_of(visited_paths, [&](const auto &seen) {
+            std::error_code ec;
+            return seen == path || std::filesystem::equivalent(seen, path, ec);
+        });
+    };
+
+    std::vector<axk::FatImage> candidate_images;
+    std::vector<ImageSourceRef> candidate_refs;
+    std::uint64_t total_bytes{};
     for (const auto &entry : *listing) {
+        if (const auto active = cancellation.check(); !active)
+            return std::unexpected(core_error(active.error(), source));
         if (entry.kind != DirectoryEntryKind::file || entry.relative_path == source.relative_path ||
             !has_floppy_extension(entry.name)) {
             continue;
         }
+        if (entry.size && *entry.size > maximum_file_bytes)
+            continue;
         ImageSourceRef candidate{source.root_id, entry.relative_path, ImageSourceKind::file};
+        auto resolved_candidate = sandbox.resolve_file({candidate.root_id, candidate.relative_path});
+        if (!resolved_candidate || already_visited(*resolved_candidate))
+            continue;
+        visited_paths.push_back(std::move(*resolved_candidate));
         auto opened = sandbox.open_file({candidate.root_id, candidate.relative_path});
         if (!opened)
-            return std::unexpected(opened.error());
-        auto image = axk::FatImage::open(opened->reader, opened->filename, cancellation);
-        if (!image)
             continue;
-        const auto &identity = image->disk_identity();
-        if (identity.trusted_for_disk_set && identity.set_name == set_label)
-            result.push_back(std::move(candidate));
+        if (opened->size > maximum_file_bytes)
+            continue;
+        if (opened->size > maximum_total_bytes - total_bytes)
+            return std::unexpected(
+                session_error("companion_discovery_limit", "Nearby floppy scan exceeds 64 MiB; select explicitly"));
+        total_bytes += opened->size;
+        auto image = axk::FatImage::open(opened->reader, opened->filename, cancellation);
+        if (!image) {
+            if (image.error().code == ErrorCode::operation_cancelled)
+                return std::unexpected(core_error(image.error(), candidate));
+            continue;
+        }
+        if (!image->disk_identity().trusted_for_disk_set)
+            continue;
+        candidate_images.push_back(std::move(*image));
+        candidate_refs.push_back(std::move(candidate));
     }
+    auto resolved = axk::formats::a_series::resolve_floppy_companions(selected, candidate_images, cancellation);
+    if (!resolved)
+        return std::unexpected(core_error(resolved.error(), source));
+    if (resolved->adopted_candidates.empty() && !resolved->ambiguous_requirements.empty()) {
+        return std::unexpected(
+            session_error("companion_ambiguous",
+                          "Multiple nearby floppy images match the same disk index; select companions explicitly"));
+    }
+    // Open sessions require a contiguous disk set starting at Disk 1; avoid returning an unopenable partial chain.
+    std::vector<std::uint16_t> indices;
+    indices.reserve(selected.size() + resolved->adopted_candidates.size());
+    for (const auto &member : selected)
+        indices.push_back(member.disk_identity().index);
+    for (const auto index : resolved->adopted_candidates)
+        indices.push_back(candidate_images.at(index).disk_identity().index);
+    std::ranges::sort(indices);
+    if (!resolved->adopted_candidates.empty() && (indices.empty() || indices.front() != 1U)) {
+        return std::unexpected(session_error("companion_segment_not_found",
+                                             "Disk 1 is missing nearby; select companion disks explicitly"));
+    }
+    std::vector<ImageSourceRef> result;
+    result.reserve(resolved->adopted_candidates.size());
+    for (const auto index : resolved->adopted_candidates)
+        result.push_back(std::move(candidate_refs.at(index)));
     return result;
 }
 

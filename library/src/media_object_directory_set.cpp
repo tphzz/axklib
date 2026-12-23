@@ -16,6 +16,7 @@
 namespace axk {
 const FloppyDiskIdentity &AxkObjectDirectory::disk_identity() const noexcept { return disk_identity_; }
 std::span<const FloppyDiskIdentity> AxkObjectDirectory::disk_members() const noexcept { return disk_members_; }
+const std::optional<YamahaFloppyCatalog> &AxkObjectDirectory::yamaha_catalog() const noexcept { return catalog_; }
 std::span<const MediaValidationIssue> AxkObjectDirectory::validation_issues() const noexcept {
     return validation_issues_;
 }

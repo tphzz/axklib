@@ -22,7 +22,7 @@ export async function exerciseCreate(page, mode, width, output) {
     await selectValue(dialog.getByRole('combobox', { name: 'Device', exact: true }), 'card');
     if (tab !== 'Device') await selectValue(dialog.getByRole('combobox', { name: 'SCSI target' }), '0');
     await dialog.getByLabel('Formatting scope').waitFor();
-    const review = dialog.getByRole('button', { name: 'Review', exact: true });
+    const review = dialog.getByRole('button', { name: 'Proceed to review', exact: true });
     if (mode === 'create-mounted') {
         assert(await review.isDisabled());
         assert((await dialog.textContent()).includes('/media/Synthetic card'));
@@ -89,7 +89,7 @@ export async function exerciseCreate(page, mode, width, output) {
         const check = dialog.getByRole('button', { name: 'Check status', exact: true });
         await check.waitFor();
         assert(await dialog.getByRole('button', { name: 'Close Create' }).isDisabled());
-        assert.equal(await dialog.getByRole('button', { name: 'Review', exact: true }).count(), 0);
+        assert.equal(await dialog.getByRole('button', { name: 'Proceed to review', exact: true }).count(), 0);
         await check.click();
         await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
     } else {

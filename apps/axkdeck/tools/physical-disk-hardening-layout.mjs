@@ -171,7 +171,7 @@ try {
         await dialog.getByRole('tab', { name: 'Device', exact: true }).click();
         await dialog.getByText('Physical device formatting is not available on Windows', { exact: true }).waitFor();
         assert.equal(await page.getByLabel('Fixture calls').textContent(), '');
-        assert(await dialog.getByRole('button', { name: 'Review', exact: true }).isDisabled());
+        assert(await dialog.getByRole('button', { name: 'Proceed to review', exact: true }).isDisabled());
         await page.screenshot({ path: resolve(output, 'board4a-create-windows-unavailable-1366.png'), animations: 'disabled' });
         assert.deepEqual(errors, []);
         await page.close();
@@ -185,7 +185,7 @@ try {
         await dialog.waitFor();
         await dialog.getByRole('tab', { name: 'Device', exact: true }).click();
         await selectValue(dialog.getByRole('combobox', { name: 'Device', exact: true }), 'card');
-        await dialog.getByRole('button', { name: 'Review', exact: true }).click();
+        await dialog.getByRole('button', { name: 'Proceed to review', exact: true }).click();
         const confirm = page.getByRole('dialog', { name: 'Erase device and format Yamaha SFS', exact: true });
         await confirm.waitFor();
         await confirm.getByRole('checkbox', { name: /No sampler/ }).check();

@@ -174,4 +174,34 @@ describe('Floppy import dialog', () => {
         expect(view.getByRole('button', { name: 'Review' }).hasAttribute('disabled')).toBe(true);
         expect(view.queryByRole('button', { name: 'Existing' })).toBeNull();
     });
+    it('renders Auto-added chips, trims blank 14-space labels, and offers Retry on companion discovery errors', async () => {
+        const workflow = floppyDialogFixture(5);
+        const r = workflow.request!;
+        r.inspection!.label = '              ';
+        r.members = [
+            r.members[0]!,
+            {
+                ...r.members[0]!,
+                id: 2,
+                name: 'disk2.ima',
+                sourceIdentity: 'disk-2',
+                origin: 'AUTO_ADDED',
+            },
+        ];
+        r.discovery = {
+            state: 'error',
+            message: 'Companion search incomplete. Retry or add disks explicitly.',
+            error: 'Companion discovery timed out',
+            requirements: [{ name: 'Disk 3', state: 'MISSING' }],
+        };
+        const retry = vi.spyOn(workflow, 'retryDiscovery').mockResolvedValue();
+        const view = render(FloppyImportDialog, { workflow });
+        expect(view.getByText('Auto-added')).toBeTruthy();
+        expect(view.container.querySelector('.import-source-header strong')?.textContent?.trim()).toBe(
+            'Sampler floppy.img',
+        );
+        const retryButton = view.getByRole('button', { name: 'Retry' });
+        await fireEvent.click(retryButton);
+        expect(retry).toHaveBeenCalledTimes(1);
+    });
 });

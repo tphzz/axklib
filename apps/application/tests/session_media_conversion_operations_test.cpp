@@ -248,7 +248,7 @@ TEST_F(SessionMediaConversionOperationsTest, ExportsAnOversizedVolumeAsATypedMul
     ASSERT_TRUE(final_member_opened) << final_member_opened.error().message;
     ASSERT_TRUE(final_member_opened->documents.at(0).floppy_set);
     EXPECT_EQ(final_member_opened->documents.at(0).floppy_set->status, axk::app::ImageFloppySetStatus::incomplete);
-    EXPECT_FALSE(final_member_opened->documents.at(0).floppy_set->next_required_index);
+    EXPECT_EQ(final_member_opened->documents.at(0).floppy_set->next_required_index, 1U);
     ASSERT_TRUE(images_->close(final_member_opened->image_id, "owner"));
 
     const auto first_opened =

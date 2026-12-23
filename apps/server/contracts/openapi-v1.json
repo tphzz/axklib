@@ -1881,6 +1881,22 @@
               "upload"
             ],
             "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "directory": {
+                "$ref": "#/components/schemas/DirectoryRef"
+              },
+              "kind": {
+                "const": "DIRECTORY"
+              }
+            },
+            "required": [
+              "kind",
+              "directory"
+            ],
+            "type": "object"
           }
         ]
       },

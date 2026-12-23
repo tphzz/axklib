@@ -23,6 +23,7 @@
 #include "axklib/floppy_catalog_internal.hpp"
 #include "axklib/media.hpp"
 #include "axklib/writer.hpp"
+#include "axklib/writer_internal.hpp"
 
 #include "a3k_test_fixture.hpp"
 #include "formats/a_series/sample_editor.hpp"
@@ -660,6 +661,107 @@ TEST_F(ImageSessionTest, OpensCatalogedFoldersAsAnOrderedSetAndAttachesAllLaterO
                                    {axk::app::CompanionSelectionKind::immediate_siblings, {}});
     ASSERT_FALSE(rejected);
     EXPECT_EQ(rejected.error().code, "companion_ambiguous");
+}
+
+TEST_F(ImageSessionTest, RawFloppySetOpenParityHandlesFinalDiskNearbySearchAmbiguityAndSingleGates) {
+    const auto source = axk::open_media(root_ / "fixture.hds");
+    ASSERT_TRUE(source);
+    const auto objects = source->objects(axk::MediaObjectReadMode::complete);
+    ASSERT_TRUE(objects);
+    const auto wave = std::ranges::find_if(
+        *objects, [](const auto &object) { return object.decoded.header.type == axk::ObjectType::smpl; });
+    ASSERT_NE(wave, objects->end());
+    const auto header_size = wave->decoded.header.header_size;
+    const auto total = wave->decoded.header.payload_bytes_0x1c;
+    ASSERT_GT(total, 4U);
+    const auto first_size = total / 2U;
+    const auto second_size = total - first_size;
+
+    auto write_raw_disk = [&](const std::filesystem::path &path, std::uint16_t index, bool final_disk,
+                              std::string set_name, std::string_view wave_name, bool ordinary = false) {
+        axk::detail::PreparedMediaImage image;
+        if (ordinary) {
+            auto payload = wave->raw_payload;
+            write_ascii_field(payload, 0x32U, 16U, wave_name);
+            const auto physical = axk::detail::yamaha_floppy_physical_filename(wave_name, 2U);
+            ASSERT_TRUE(physical) << physical.error().message;
+            image.objects.emplace_back(axk::ObjectType::smpl, std::string{wave_name}, std::move(payload));
+            image.objects.back().fat_filename = *physical;
+            image.retained_files.push_back({"A3000_SY.001", {}});
+            image.floppy_catalog = axk::YamahaFloppyCatalog{
+                set_name + "01",
+                {{1U, R"(\A3000.SYM)"}, {2U, std::format(R"(\SMPL\{:<16})", wave_name.substr(0U, 16U))}},
+                {"\\OTHERS", "\\SMPL"}};
+        } else {
+            const auto start = index == 1U ? 0U : first_size;
+            const auto count = index == 1U ? first_size : second_size;
+            std::vector<std::byte> segment(wave->raw_payload.begin(), wave->raw_payload.begin() + header_size);
+            segment.insert(segment.end(), wave->raw_payload.begin() + header_size + start,
+                           wave->raw_payload.begin() + header_size + start + count);
+            write_ascii_field(segment, 0x32U, 16U, wave_name);
+            write_be32(segment, 0x20U, count);
+            write_be32(segment, 0x24U, start);
+            const auto physical = axk::detail::yamaha_floppy_physical_filename(wave_name, 2U);
+            ASSERT_TRUE(physical) << physical.error().message;
+            image.objects.emplace_back(axk::ObjectType::smpl, std::string{wave_name}, std::move(segment));
+            image.objects.back().fat_filename = *physical;
+            image.retained_files.push_back({final_disk ? "A3000E_S.001" : "A3000F_S.001", {}});
+            image.floppy_catalog =
+                axk::YamahaFloppyCatalog{set_name + std::format("{:02}", index),
+                                         {{1U, final_disk ? R"(\A3000E.SYM)" : R"(\A3000F.SYM)"},
+                                          {2U, std::format(R"(\SMPL\{:<16}{:02})", wave_name.substr(0U, 16U), index)}},
+                                         {"\\OTHERS", "\\SMPL"}};
+        }
+        const auto built = axk::detail::build_fat12_image(image, {});
+        ASSERT_TRUE(built) << built.error().message;
+        std::filesystem::create_directories(path.parent_path());
+        write_object_file(path, *built);
+    };
+
+    const std::string blank(14U, ' ');
+    write_raw_disk(root_ / "raw-set/setA_1.ima", 1U, false, blank, "SET_A_WAVE");
+    write_raw_disk(root_ / "raw-set/setA_2.ima", 2U, true, blank, "SET_A_WAVE");
+    write_raw_disk(root_ / "raw-set/setB_1.ima", 1U, false, blank, "SET_B_WAVE");
+    write_raw_disk(root_ / "raw-set/setB_2.ima", 2U, true, blank, "SET_B_WAVE");
+    write_raw_disk(root_ / "raw-set/solo.ima", 1U, true, "SOLO DISK     ", "SOLO_WAVE", true);
+
+    axk::app::ImageSessionManager sessions{*sandbox_};
+
+    // 1. Opening raw Disk 2 (FINAL) reports next_required_index == 1 and IMMEDIATE_SIBLINGS attaches only Set A Disk 1.
+    const auto opened = sessions.open({{{"workspace", "raw-set/setA_2.ima"}}, {}}, "owner-a");
+    ASSERT_TRUE(opened) << opened.error().message;
+    ASSERT_TRUE(opened->documents.at(0).floppy_set);
+    EXPECT_EQ(opened->documents.at(0).floppy_set->status, axk::app::ImageFloppySetStatus::incomplete);
+    EXPECT_EQ(opened->documents.at(0).floppy_set->next_required_index, 1U);
+    EXPECT_TRUE(opened->documents.at(0).companions.can_attach);
+    EXPECT_TRUE(opened->documents.at(0).companions.can_search_nearby);
+    const auto nearby =
+        sessions.attach_companions({opened->image_id, "document-a-series-source-1"}, "owner-a", opened->revision,
+                                   {axk::app::CompanionSelectionKind::immediate_siblings, {}});
+    ASSERT_TRUE(nearby) << nearby.error().message;
+    EXPECT_EQ(nearby->documents.at(0).floppy_set->status, axk::app::ImageFloppySetStatus::complete);
+    EXPECT_FALSE(nearby->documents.at(0).companions.can_attach);
+    EXPECT_FALSE(nearby->documents.at(0).companions.can_search_nearby);
+    ASSERT_EQ(nearby->documents.at(0).companion_sources.size(), 1U);
+    EXPECT_EQ(nearby->documents.at(0).companion_sources.at(0).relative_path, "raw-set/setA_1.ima");
+
+    // 2. Standalone ordinary floppy reports can_attach == false and can_search_nearby == false.
+    const auto solo = sessions.open({{{"workspace", "raw-set/solo.ima"}}, {}}, "owner-a");
+    ASSERT_TRUE(solo) << solo.error().message;
+    ASSERT_TRUE(solo->documents.at(0).floppy_set);
+    EXPECT_EQ(solo->documents.at(0).floppy_set->status, axk::app::ImageFloppySetStatus::single);
+    EXPECT_FALSE(solo->documents.at(0).companions.can_attach);
+    EXPECT_FALSE(solo->documents.at(0).companions.can_search_nearby);
+
+    // 3. Duplicate Disk 1 in same folder triggers companion_ambiguous without mutating session.
+    std::filesystem::copy_file(root_ / "raw-set/setA_1.ima", root_ / "raw-set/setA_1_copy.ima");
+    const auto ambig_open = sessions.open({{{"workspace", "raw-set/setA_2.ima"}}, {}}, "owner-a");
+    ASSERT_TRUE(ambig_open) << ambig_open.error().message;
+    const auto ambig_attach =
+        sessions.attach_companions({ambig_open->image_id, "document-a-series-source-1"}, "owner-a",
+                                   ambig_open->revision, {axk::app::CompanionSelectionKind::immediate_siblings, {}});
+    ASSERT_FALSE(ambig_attach);
+    EXPECT_EQ(ambig_attach.error().code, "companion_ambiguous");
 }
 
 TEST_F(ImageSessionTest, AttachesSelectedOrNearbyCompanionSegmentsOnlyOnRequest) {

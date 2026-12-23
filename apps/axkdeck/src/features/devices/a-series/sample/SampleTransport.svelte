@@ -36,6 +36,7 @@
         outputRate: number;
         sourceRate: number;
     }>();
+    let detachedRunValues = $state.raw<EditorValues | undefined>(undefined);
     const playing = $derived(
         !!audio?.audition.state?.draft &&
             audio.audition.state.objectId === document.detail!.object.id &&
@@ -69,6 +70,7 @@
         playbackRequest += 1;
         view.cursor = playbackOrigin();
         run = undefined;
+        detachedRunValues = undefined;
     }
     const idleOrigin = $derived(playbackOrigin());
     $effect(() => {
@@ -78,6 +80,15 @@
         });
     });
     $effect(() => {
+        if (audio?.playheadSourceFrame) {
+            if (playing) {
+                const frame = audio.playheadSourceFrame();
+                if (frame !== null) view.cursor = frame;
+            } else if (detachedRunValues && !busy) {
+                resetCursor();
+            }
+            return;
+        }
         if (playing && run)
             view.cursor = sourceFrame(
                 audio!.audition.state.playheadFrame,
@@ -92,9 +103,20 @@
     });
     $effect(() => {
         if (view.gain) view.gain.gain.value = view.volume / 100;
+        if (audio?.setDraftVolume && (playing || busy)) audio.setDraftVolume(view.volume);
     });
+    function sameDraftValues(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+        if (a === b) return true;
+        const aKeys = Object.keys(a);
+        if (aKeys.length !== Object.keys(b).length) return false;
+        return aKeys.every((key) => a[key] === b[key]);
+    }
     $effect(() => {
         if (run && (disabled || document.draft.values !== run.values)) {
+            resetCursor();
+            if (playing || busy) void audio?.audition.stop();
+        }
+        if (detachedRunValues && (disabled || !sameDraftValues(document.draft.values, detachedRunValues))) {
             resetCursor();
             if (playing || busy) void audio?.audition.stop();
         }
@@ -134,6 +156,26 @@
             values.loop_mode = 1;
         }
         const cursor = view.cursor;
+        if (audio.playDraft) {
+            detachedRunValues = original;
+            try {
+                await audio.playDraft({
+                    objectId: identity.object.id,
+                    sourceObjectId: sourceIdentity.object.id,
+                    values: original,
+                    note: view.note,
+                    cursor,
+                    volume: view.volume,
+                    monitor,
+                    monitorMs: view.monitorMs,
+                    rate,
+                });
+            } catch (error) {
+                if (request === playbackRequest && document.detail === identity)
+                    document.status = userFacingMessage(error);
+            }
+            return;
+        }
         try {
             await audio.audition.playPrepared(document.sessionId, identity.object.id, async (context, signal) => {
                 const source =
@@ -199,6 +241,10 @@
         }
     }
     export function seek(frame: number) {
+        if (audio?.seekDraft && playing) {
+            audio.seekDraft(frame);
+            return;
+        }
         if (playing && run)
             audio?.audition.seekPrepared(
                 Math.round(((frame - run.start) * run.outputRate) / run.sourceRate / run.speed),

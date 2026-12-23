@@ -53,6 +53,25 @@ try {
             await waitButtonSettled(page, 'Restart local server');
             await page.screenshot({ path: resolve(output, `workspace-settings-server-${width}-${zoom}.png`) });
             await page.getByRole('tab', { name: 'General', exact: true }).click();
+            // Exercise keyboard :focus-visible on Settings tab (Item 5 flush 0px inset focus ring).
+            await page.getByRole('button', { name: 'Close', exact: true }).focus();
+            await page.keyboard.press('Tab');
+            const tabFocus = await page.evaluate(() => {
+                const tab = document.activeElement;
+                const header = document.querySelector('[role="dialog"] .dialog-header');
+                if (!tab || tab.getAttribute('role') !== 'tab' || !header) return null;
+                const style = getComputedStyle(tab);
+                return {
+                    focused: tab.textContent?.trim(),
+                    topDelta: Math.abs(tab.getBoundingClientRect().top - header.getBoundingClientRect().bottom),
+                    boxShadow: style.boxShadow,
+                    outlineOffset: style.outlineOffset,
+                };
+            });
+            assert(tabFocus && tabFocus.focused === 'General', `Expected keyboard Tab to focus General tab, got ${JSON.stringify(tabFocus)}`);
+            assert(tabFocus.topDelta < 1, `Focused tab must sit flush below header divider (delta=${tabFocus.topDelta}px)`);
+            assert(tabFocus.boxShadow.includes('inset'), `Focused tab must use flush 0px inset focus ring, got ${tabFocus.boxShadow}`);
+            await page.screenshot({ path: resolve(output, `workspace-settings-tab-focus-${width}-${zoom}.png`) });
             console.log(`PASS ${width}x${height} zoom=${zoom}`);
         } catch (error) {
             result = { ...result, failures: [...(result?.failures ?? []), error.message] };
@@ -153,6 +172,7 @@ try {
         try {
             await page.goto(`${base}/tools/layout-fixtures/workspace-preferences.html?tab=server&serverMode=submit-error`);
             await waitButtonSettled(page, 'Restart local server');
+            const topBeforeError = await page.evaluate(() => document.querySelector('[role="dialog"]').getBoundingClientRect().top);
             await page.getByLabel('Server URL').fill('https://sampler.example.net');
             await page.getByLabel('Access token').fill('0123456789abcdef0123456789abcdef');
             await page.getByRole('button', { name: 'Connect', exact: true }).click();
@@ -162,10 +182,15 @@ try {
                 alert: document.querySelector('[role="alert"]')?.textContent?.trim(),
                 hasRetry: Boolean(document.querySelector('.settings-retry')),
                 focusInsideDialog: Boolean(document.querySelector('[role="dialog"]')?.contains(document.activeElement)),
+                topAfterError: document.querySelector('[role="dialog"]').getBoundingClientRect().top,
             }));
             assert.match(submitState.alert, /connection refused/);
             assert.equal(submitState.hasRetry, false);
             assert.equal(submitState.focusInsideDialog, true);
+            assert.ok(
+                Math.abs(submitState.topAfterError - topBeforeError) < 1,
+                `Settings top edge jumped on error banner: before=${topBeforeError}, after=${submitState.topAfterError}`,
+            );
             await page.screenshot({ path: resolve(output, 'workspace-settings-server-submit-error-1280-1.png') });
             await page.keyboard.press('Escape');
             await page.getByRole('dialog').waitFor({ state: 'detached' });

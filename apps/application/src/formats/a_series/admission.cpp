@@ -64,6 +64,8 @@ Result<std::vector<NativeDocumentAdmission>> admit_documents(const AdmittedImage
         item.member_ids.push_back(source->id);
         item.snapshot = source->reader;
         std::optional<MediaContainer> media;
+        std::vector<AxkObjectDirectory> directory_leaf_members;
+        bool is_archive_floppy_set{};
         if (source->reference.kind == ImageSourceKind::directory) {
             std::vector<std::shared_ptr<ImageSourceMember>> companions;
             for (const auto &candidate : sources.members)
@@ -79,11 +81,13 @@ Result<std::vector<NativeDocumentAdmission>> admit_documents(const AdmittedImage
             item.snapshot = directory->snapshot;
             item.floppy_set = directory->opened.summary;
             item.companion_sources = directory->opened.companion_sources;
+            directory_leaf_members = std::move(directory->leaf_members);
             for (const auto &candidate : companions)
                 if (std::ranges::find(item.companion_sources, candidate->reference) != item.companion_sources.end())
                     item.member_ids.push_back(candidate->id);
             media.emplace(std::move(directory->opened.media));
         } else if (source->media) {
+            is_archive_floppy_set = std::holds_alternative<axk::FloppyDiskSet>(source->media->storage());
             media.emplace(*source->media);
             if (source->media->kind() == MediaKind::fat12_floppy ||
                 source->media->kind() == MediaKind::fat12_floppy_set) {
@@ -184,21 +188,38 @@ Result<std::vector<NativeDocumentAdmission>> admit_documents(const AdmittedImage
         (*projected)->native_document = std::move(*common);
         item.native = std::move(*projected);
         if (item.floppy_set) {
-            item.companions.can_attach = true;
-            item.companions.can_search_nearby = true;
-            if (item.floppy_set->status == ImageFloppySetStatus::incomplete)
+            const bool incomplete = item.floppy_set->status == ImageFloppySetStatus::incomplete;
+            const bool recovery = item.floppy_set->status == ImageFloppySetStatus::recovery;
+            item.companions.can_attach = !is_archive_floppy_set && (incomplete || recovery);
+            item.companions.can_search_nearby =
+                !is_archive_floppy_set &&
+                (incomplete || (recovery && source->reference.kind == ImageSourceKind::directory));
+            if (incomplete)
                 item.companions.requirements.push_back(
                     {item.floppy_set->next_required_index
                          ? "Disk " + std::to_string(*item.floppy_set->next_required_index)
                          : "Companion disk",
                      "MISSING", std::nullopt});
-            item.find_companions = [reference = source->reference, summary = *item.floppy_set](
-                                       const Sandbox &sandbox, std::string_view, const CancellationToken &token) {
-                return reference.kind == ImageSourceKind::directory
-                           ? sibling_directory_sources(sandbox, reference, summary.set_label,
-                                                       summary.status != ImageFloppySetStatus::recovery, token)
-                           : immediate_sibling_floppy_sources(sandbox, reference, summary.set_label, token);
-            };
+            if (item.companions.can_search_nearby) {
+                std::vector<axk::FatImage> selected_fats;
+                if (source->reference.kind != ImageSourceKind::directory) {
+                    if (const auto *fat = std::get_if<axk::FatImage>(&item.media->storage()))
+                        selected_fats.push_back(*fat);
+                    else if (const auto *set = std::get_if<axk::FloppyDiskSet>(&item.media->storage()))
+                        selected_fats = set->members();
+                }
+                std::vector<ImageSourceRef> attached{source->reference};
+                attached.insert(attached.end(), item.companion_sources.begin(), item.companion_sources.end());
+                item.find_companions = [reference = source->reference, summary = *item.floppy_set,
+                                        known = std::move(attached), fats = std::move(selected_fats),
+                                        dirs = std::move(directory_leaf_members)](
+                                           const Sandbox &sandbox, std::string_view, const CancellationToken &token) {
+                    return reference.kind == ImageSourceKind::directory
+                               ? sibling_directory_sources(sandbox, reference, known, dirs,
+                                                           summary.status != ImageFloppySetStatus::recovery, token)
+                               : immediate_sibling_floppy_sources(sandbox, reference, known, fats, token);
+                };
+            }
         }
         consumed.insert(item.member_ids.begin(), item.member_ids.end());
         result.push_back(std::move(item));

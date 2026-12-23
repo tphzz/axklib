@@ -115,6 +115,7 @@ function setup(value = inspection, isDesktop = false, connectionMode: ImageTrans
             .fn()
             .mockResolvedValue(clientUploadLocation({ uploadId: 'upload' }, 'DISK_IMAGE', 'disk.img')),
         releaseClientUpload: vi.fn().mockResolvedValue(undefined),
+        resolveCompanionSources: vi.fn().mockResolvedValue({ members: [], requirements: [] }),
         cancelJob: vi.fn().mockResolvedValue(undefined),
         waitForJob: vi.fn(),
     };
@@ -492,5 +493,178 @@ describe('floppy import', () => {
         expect(floppySelection(objects, ['sample']).included.size).toBe(2);
         expect(floppyVolumeName('', 'long floppy filename.img', 'file')).toBe('long floppy file');
         expect(floppyVolumeName(' VALID ', 'fallback.img', 'file')).toBe('VALID');
+    });
+    it('auto-adds A-series companion floppy images and re-inspects the completed set', async () => {
+        const disk1 = serverFileLocation({ rootId: 'workspace', relativePath: 'set/disk1.ima' }, 'disk1.ima');
+        const disk2Ref = { rootId: 'workspace', relativePath: 'set/disk2.ima' };
+        const partial: FloppyInspection = {
+            ...inspection,
+            inspectionToken: 'partial-token',
+            complete: false,
+            canImport: false,
+            recoveryUsed: true,
+            nextRequiredIndex: 2,
+            label: '              01',
+            members: [{ index: 1, label: '              01' }],
+        };
+        const completed: FloppyInspection = {
+            ...inspection,
+            inspectionToken: 'complete-token',
+            complete: true,
+            canImport: true,
+            nextRequiredIndex: null,
+            members: [
+                { index: 1, label: '              01' },
+                { index: 2, label: '              02' },
+            ],
+        };
+        const { workflow, transport } = setup(partial, true, 'local');
+        transport.startFloppyInspection
+            .mockResolvedValueOnce({
+                jobId: 1,
+                kind: 'images.floppy_import.inspect',
+                status: 'completed',
+                result: partial,
+            })
+            .mockResolvedValueOnce({
+                jobId: 2,
+                kind: 'images.floppy_import.inspect',
+                status: 'completed',
+                result: completed,
+            });
+        transport.resolveCompanionSources.mockResolvedValueOnce({
+            members: [
+                { source: { kind: 'FILE', file: disk1.reference }, name: 'disk1.ima', origin: 'SELECTED' },
+                { source: { kind: 'FILE', file: disk2Ref }, name: 'disk2.ima', origin: 'AUTO_ADDED' },
+            ],
+            requirements: [],
+        });
+
+        await workflow.requestDroppedFiles([disk1], volume);
+
+        expect(transport.resolveCompanionSources).toHaveBeenCalledWith(
+            expect.objectContaining({
+                formatId: 'yamaha.a-series',
+                sources: [disk1],
+                searchNearby: true,
+            }),
+            expect.any(AbortSignal),
+        );
+        expect(transport.releaseFloppyInspection).toHaveBeenCalledWith('partial-token');
+        expect(transport.startFloppyInspection).toHaveBeenCalledTimes(2);
+        expect(workflow.request?.members.map((m) => ({ name: m.name, origin: m.origin }))).toEqual([
+            { name: 'disk1.ima', origin: 'SELECTED' },
+            { name: 'disk2.ima', origin: 'AUTO_ADDED' },
+        ]);
+        expect(workflow.request?.inspection?.complete).toBe(true);
+        expect(workflow.request?.discovery.state).toBe('complete');
+
+        // Removing the auto-added companion records an exclusion so it is not re-added on reinspection.
+        const autoAdded = workflow.request!.members[1]!;
+        transport.startFloppyInspection.mockResolvedValueOnce({
+            jobId: 3,
+            kind: 'images.floppy_import.inspect',
+            status: 'completed',
+            result: partial,
+        });
+        transport.resolveCompanionSources.mockResolvedValueOnce({
+            members: [{ source: { kind: 'FILE', file: disk1.reference }, name: 'disk1.ima', origin: 'SELECTED' }],
+            requirements: [{ name: 'Disk 2', state: 'MISSING' }],
+        });
+        await workflow.remove(autoAdded.id);
+        expect(transport.resolveCompanionSources).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                formatId: 'yamaha.a-series',
+                exclusions: [expect.objectContaining({ kind: 'server-file', reference: disk2Ref })],
+            }),
+            expect.any(AbortSignal),
+        );
+        expect(workflow.request?.discovery.state).toBe('missing');
+        expect(workflow.request?.discovery.message).toContain('Disk 2');
+
+        // Removing the remaining disk resets exclusions so re-adding Disk 1 can discover Disk 2 again.
+        await workflow.remove(workflow.request!.members[0]!.id);
+        expect(workflow.request?.members).toHaveLength(0);
+        transport.startFloppyInspection
+            .mockResolvedValueOnce({
+                jobId: 4,
+                kind: 'images.floppy_import.inspect',
+                status: 'completed',
+                result: partial,
+            })
+            .mockResolvedValueOnce({
+                jobId: 5,
+                kind: 'images.floppy_import.inspect',
+                status: 'completed',
+                result: completed,
+            });
+        transport.resolveCompanionSources.mockResolvedValueOnce({
+            members: [
+                { source: { kind: 'FILE', file: disk1.reference }, name: 'disk1.ima', origin: 'SELECTED' },
+                { source: { kind: 'FILE', file: disk2Ref }, name: 'disk2.ima', origin: 'AUTO_ADDED' },
+            ],
+            requirements: [],
+        });
+        await workflow.add([disk1]);
+        expect(transport.resolveCompanionSources).toHaveBeenLastCalledWith(
+            expect.objectContaining({ exclusions: [] }),
+            expect.any(AbortSignal),
+        );
+        expect(workflow.request?.members).toHaveLength(2);
+    });
+    it('auto-adds A-series companion leaf directories and surfaces manual guidance for remote uploads', async () => {
+        const dir1 = serverDirectoryLocation({ rootId: 'workspace', relativePath: 'set/DISK_1' }, 'DISK_1');
+        const dir2Ref = { rootId: 'workspace', relativePath: 'set/DISK_2' };
+        const partial: FloppyInspection = {
+            ...inspection,
+            inspectionToken: 'dir-partial',
+            complete: false,
+            canImport: false,
+            recoveryUsed: true,
+            nextRequiredIndex: 2,
+            members: [{ index: 1, label: 'SET 01' }],
+        };
+        const { workflow, transport } = setup(partial, true, 'local');
+        transport.startFloppyInspection
+            .mockResolvedValueOnce({
+                jobId: 1,
+                kind: 'images.floppy_import.inspect',
+                status: 'completed',
+                result: partial,
+            })
+            .mockResolvedValueOnce({
+                jobId: 2,
+                kind: 'images.floppy_import.inspect',
+                status: 'completed',
+                result: inspection,
+            });
+        transport.resolveCompanionSources.mockResolvedValueOnce({
+            members: [
+                { source: { kind: 'DIRECTORY', directory: dir1.reference }, name: 'DISK_1', origin: 'SELECTED' },
+                { source: { kind: 'DIRECTORY', directory: dir2Ref }, name: 'DISK_2', origin: 'AUTO_ADDED' },
+            ],
+            requirements: [],
+        });
+
+        await workflow.requestDroppedFiles([dir1], volume);
+        expect(workflow.request?.members.map((m) => ({ name: m.name, origin: m.origin }))).toEqual([
+            { name: 'DISK_1', origin: 'SELECTED' },
+            { name: 'DISK_2', origin: 'AUTO_ADDED' },
+        ]);
+
+        // Remote upload without local nearbySources sets manual guidance cleanly.
+        const remote = setup(partial, false, 'remote');
+        remote.transport.resolveCompanionSources.mockResolvedValueOnce({
+            members: [
+                { source: { kind: 'UPLOAD', upload: { uploadId: 'upload' } }, name: 'disk1.ima', origin: 'SELECTED' },
+            ],
+            requirements: [{ name: 'Disk 2', state: 'MISSING' }],
+        });
+        await remote.workflow.requestDroppedFiles(
+            [{ name: 'disk1.ima', size: 1474560, type: 'application/octet-stream', readChunk: vi.fn() }],
+            volume,
+        );
+        expect(remote.workflow.request?.discovery.state).toBe('manual');
+        expect(remote.workflow.request?.discovery.message).toContain('Uploaded files have no server folder');
     });
 });

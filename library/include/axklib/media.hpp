@@ -396,6 +396,7 @@ class AXK_API AxkObjectDirectory {
                                                                  const CancellationToken &cancellation = {});
     [[nodiscard]] const FloppyDiskIdentity &disk_identity() const noexcept;
     [[nodiscard]] std::span<const FloppyDiskIdentity> disk_members() const noexcept;
+    [[nodiscard]] const std::optional<YamahaFloppyCatalog> &yamaha_catalog() const noexcept;
     [[nodiscard]] std::span<const MediaValidationIssue> validation_issues() const noexcept;
 
     [[nodiscard]] const std::string &source_name() const noexcept;

@@ -18,6 +18,10 @@
     import DeviceDraftRetention from '../physical-devices/DeviceDraftRetention.svelte';
     import { mappingRoles } from '../program-mapping/protocol';
     import { MappingAudition } from '../program-mapping/audition';
+    import { LowerZoneController } from '../lower-zone/controller.svelte';
+    import { provideLowerZone } from '../lower-zone/context';
+    import LowerZoneHostSync from '../lower-zone/LowerZoneHostSync.svelte';
+    import type { LowerZoneHostAdapter } from '../lower-zone/protocol';
     let {
         transport,
         imageSession,
@@ -25,6 +29,7 @@
         children,
         selection = null,
         operationBlocked = () => false,
+        lowerZoneAdapter,
     }: {
         transport: ImageTransport;
         imageSession: ImageSessionWorkflow;
@@ -32,6 +37,7 @@
         children: Snippet;
         selection?: InspectorSelection;
         operationBlocked?: () => boolean;
+        lowerZoneAdapter?: LowerZoneHostAdapter;
     } = $props();
     const editors = new ObjectEditorWorkflow({
         transport: untrack(() => transport),
@@ -71,6 +77,16 @@
     );
     const mappings = mappingRoles.map((role) => new MappingController(editors, role, mappingAudio));
     mappings.forEach(provideMappingEditor);
+    const lowerZone = new LowerZoneController({
+        transport: untrack(() => transport),
+        editors,
+        audition: untrack(() => audition),
+        mappings,
+        mappingAudio,
+        sessionId: () => imageSession.sessionId,
+        onStatus: (text) => imageSession.setStatus(text),
+    });
+    provideLowerZone(lowerZone);
     provideEditorAudio({
         mapping: mappingAudio,
         get selectionReads() {
@@ -193,6 +209,13 @@
         sessionId={imageSession.sessionId}
         {selection}
     />{/each}
+<LowerZoneHostSync
+    controller={lowerZone}
+    {editors}
+    {audition}
+    sessionId={imageSession.sessionId}
+    adapter={lowerZoneAdapter}
+/>
 {@render children()}
 {#if transport.devices}<DeviceDraftRetention {editors} images={imageSession} />{/if}
 {#if editors.duplication.visible}<SampleDuplicateDialog workflow={editors.duplication} />{/if}

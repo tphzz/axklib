@@ -233,8 +233,9 @@
         opacity: 1;
     }
     button:focus-visible {
-        outline: 1px solid var(--state-focus);
-        outline-offset: -2px;
+        outline: 1px solid transparent;
+        outline-offset: -1px;
+        box-shadow: inset 0 0 0 1px var(--state-focus);
     }
     button:disabled {
         cursor: default;

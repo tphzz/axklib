@@ -97,7 +97,7 @@ describe('CreateDialog physical disk safety UX', () => {
         expect(within(banner).getByText('Physical device formatting is not available on Windows')).toBeTruthy();
         expect(service.list).not.toHaveBeenCalled();
         expect(service.connect).not.toHaveBeenCalled();
-        expect((view.getByRole('button', { name: 'Review' }) as HTMLButtonElement).disabled).toBe(true);
+        expect((view.getByRole('button', { name: 'Proceed to review' }) as HTMLButtonElement).disabled).toBe(true);
     });
 
     it('renders post-format completion summary with Done, Open Read-Only, and Open Read & Write', async () => {

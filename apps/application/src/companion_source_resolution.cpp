@@ -1,4 +1,5 @@
 #include "companion_source_resolution.hpp"
+#include "companion_source_resolution_a_series.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -72,13 +73,15 @@ Result<Json> resolve_companion_sources(const Json &input, const native::FormatRe
         }
         const auto &selected = input.at("sources");
         const auto format = input.value("formatId", std::string{"yamaha.tx16w"});
-        if (format != "yamaha.tx16w" && format != "nuedge.typhoon")
+        if (format != "yamaha.tx16w" && format != "nuedge.typhoon" && format != "yamaha.a-series")
             return std::unexpected(Error{"invalid_request", "Unknown companion resolution format"});
         const auto supplied = input.value("candidates", Json::array());
         const auto excluded = input.value("exclusions", Json::array());
         if (!selected.is_array() || selected.empty() || selected.size() > 32U || !supplied.is_array() ||
             supplied.size() > 1024U || !excluded.is_array() || excluded.size() > 1024U)
             return std::unexpected(Error{"invalid_request", "Source or discovery candidate count exceeds its limit"});
+        if (format == "yamaha.a-series")
+            return resolve_a_series_companion_sources(input, sandbox, uploads, context);
         std::vector<Identity> exclusions;
         for (const auto &reference : excluded) {
             auto resolved = identity(reference, sandbox);

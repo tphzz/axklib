@@ -43,7 +43,19 @@ async function connectServer(restartLocal: boolean): Promise<ServerConnection | 
 
 async function bootstrap(mountTarget: HTMLElement): Promise<void> {
     const isDesktop = '__TAURI_INTERNALS__' in window;
-    if (new URLSearchParams(window.location.search).get('view') === 'mapping-editor') {
+    const searchView = new URLSearchParams(window.location.search).get('view');
+    if (searchView === 'lower-zone') {
+        try {
+            const { startLowerZoneView } = await import('./features/lower-zone/bootstrap');
+            await startLowerZoneView(mountTarget, isDesktop);
+        } catch (error) {
+            mountTarget.textContent = `Detached Editor could not be loaded: ${String(error)}`;
+            document.documentElement.removeAttribute('data-interface-scale-pending');
+            if (isDesktop) await showCurrentTauriWindow();
+        }
+        return;
+    }
+    if (searchView === 'mapping-editor') {
         try {
             const { startMappingView } = await import('./features/program-mapping/bootstrap');
             await startMappingView(mountTarget, isDesktop);

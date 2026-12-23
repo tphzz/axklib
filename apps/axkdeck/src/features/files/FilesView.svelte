@@ -135,6 +135,7 @@
             );
             target?.focus({ preventScroll: true });
             target?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+            controller.consumeReveal(sequence);
         });
     });
     onDestroy(() => clearTimeout(timer));
