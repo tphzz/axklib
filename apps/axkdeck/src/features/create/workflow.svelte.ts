@@ -29,7 +29,7 @@ export class CreateWorkflow {
     statusIsError = $state(false);
     inspection = $state<DeviceInspection | null>(null);
     plan = $state<DeviceFormatPlan | null>(null);
-    partitionCount = $state(1);
+    partitionCount = $state<number | null>(null);
     confirmationText = $state('');
     dataLossAcknowledged = $state(false);
     exclusiveUseAcknowledged = $state(false);
@@ -63,6 +63,7 @@ export class CreateWorkflow {
             !this.busy &&
             !!this.inspection &&
             !this.inspection.blockedReasons.length &&
+            this.partitionCount !== null &&
             this.inspection.partitionOptions.some((option) => option.partitionCount === this.partitionCount)
         );
     }
@@ -91,6 +92,7 @@ export class CreateWorkflow {
     invalidate() {
         this.inspection = null;
         this.plan = null;
+        this.partitionCount = null;
         this.confirmationText = '';
         this.dataLossAcknowledged = false;
         this.exclusiveUseAcknowledged = false;
@@ -123,7 +125,9 @@ export class CreateWorkflow {
                 selection.connection.sessionId,
                 selection.targetId,
             );
-            this.partitionCount = this.inspection.partitionOptions[0]?.partitionCount ?? 1;
+            this.partitionCount = this.inspection.blockedReasons.length
+                ? null
+                : (this.inspection.partitionOptions[0]?.partitionCount ?? null);
             this.status = '';
         } catch (error) {
             this.statusIsError = true;
@@ -133,7 +137,7 @@ export class CreateWorkflow {
         }
     }
     setPartitions(value: number) {
-        if (this.busy || this.locked) return;
+        if (this.busy || this.locked || !this.inspection || this.inspection.blockedReasons.length > 0) return;
         this.partitionCount = value;
         this.plan = null;
         this.confirmationText = '';
@@ -155,7 +159,7 @@ export class CreateWorkflow {
             this.plan = await this.selection.service!.formatting!.plan(
                 this.selection.connection!.sessionId,
                 this.inspection!.inspectionToken,
-                this.partitionCount,
+                this.partitionCount!,
             );
             this.inspection = this.plan.inspection;
             this.confirmationText = '';

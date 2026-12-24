@@ -7,11 +7,11 @@
         onchange,
     }: {
         options: HardDiskCreationProfile['partitionOptions'];
-        value: number;
+        value: number | null;
         disabled?: boolean;
         onchange: (value: number) => void;
     } = $props();
-    const selected = $derived(options.find((option) => option.partitionCount === value));
+    const selected = $derived(value === null ? undefined : options.find((option) => option.partitionCount === value));
 </script>
 
 <fieldset {disabled}>
@@ -22,9 +22,11 @@
             <button
                 type="button"
                 aria-label={`${count} ${count === 1 ? 'partition' : 'partitions'}`}
-                aria-pressed={allowed && count === value}
+                aria-pressed={allowed && value !== null && count === value}
                 disabled={!allowed || disabled}
-                title={!allowed ? 'This partition count is not supported for the selected capacity.' : undefined}
+                title={!disabled && !allowed
+                    ? 'This partition count is not supported for the selected capacity.'
+                    : undefined}
                 onclick={() => onchange(count)}>{count}</button
             >
         {/each}

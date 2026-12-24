@@ -1,7 +1,7 @@
 <script lang="ts">
     import type { DeviceInspection } from '../../lib/httpDeviceFormatting';
     import DeviceIdentity from '../dialogs/DeviceIdentity.svelte';
-    let { inspection, partitions }: { inspection: DeviceInspection; partitions: number } = $props();
+    let { inspection, partitions }: { inspection: DeviceInspection; partitions: number | null } = $props();
 </script>
 
 <div class="scope-card">
@@ -17,11 +17,17 @@
         </dd>
         <dt>New filesystem</dt>
         <dd>
-            Yamaha SFS / {partitions}
-            {partitions === 1 ? 'partition' : 'partitions'} / {inspection.formattedSizeBytes.toLocaleString()} bytes
+            {#if partitions !== null}
+                Yamaha SFS / {partitions}
+                {partitions === 1 ? 'partition' : 'partitions'} / {inspection.formattedSizeBytes.toLocaleString()} bytes
+            {:else}
+                Formatting blocked
+            {/if}
         </dd>
-        <dt>Unused target suffix</dt>
-        <dd>{inspection.unusedSuffixBytes.toLocaleString()} bytes</dd>
+        {#if partitions !== null}
+            <dt>Unused target suffix</dt>
+            <dd>{inspection.unusedSuffixBytes.toLocaleString()} bytes</dd>
+        {/if}
     </dl>
 </div>
 <p class="dialog-warning">

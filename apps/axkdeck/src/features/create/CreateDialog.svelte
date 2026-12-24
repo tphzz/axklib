@@ -33,6 +33,7 @@
     const platformUnavailable = $derived(
         selection.tab !== 'Image' && !selection.formattingSupported && !!selection.formattingUnavailableReason,
     );
+    const inspectionBlocked = $derived(Boolean(workflow.inspection?.blockedReasons.length));
     const isCompleteView = $derived(workflow.phase === 'complete' || workflow.phase === 'opening');
     const completeDeviceName = $derived(
         workflow.inspection
@@ -43,7 +44,7 @@
               )
             : '',
     );
-    const completePartitionCount = $derived(workflow.result?.partitionCount ?? workflow.partitionCount);
+    const completePartitionCount = $derived(workflow.result?.partitionCount ?? workflow.partitionCount ?? 0);
     const completeSizeBytes = $derived(workflow.result?.sizeBytes ?? workflow.inspection?.formattedSizeBytes ?? 0);
     const footerStatus = $derived(
         platformUnavailable
@@ -281,7 +282,7 @@
                             <SfsPartitionControls
                                 options={workflow.inspection.partitionOptions}
                                 value={workflow.partitionCount}
-                                disabled={workflow.busy || workflow.locked}
+                                disabled={workflow.busy || workflow.locked || inspectionBlocked}
                                 onchange={(count) => workflow.setPartitions(count)}
                             />
                         {/if}

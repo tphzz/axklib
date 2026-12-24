@@ -128,4 +128,40 @@ describe('CreateDialog physical disk safety UX', () => {
         expect(service.authorize).toHaveBeenCalledOnce();
         expect(images.open).toHaveBeenCalledOnce();
     });
+
+    it('clears partition selection and disables partition buttons when inspection is blocked', async () => {
+        const { workflow, inspection } = makeWorkflow(false);
+        inspection.blockedReasons = [
+            'Windows volumes are present on this device.',
+            'An existing operating-system filesystem (exFAT) was detected on this device.',
+        ];
+        await workflow.show();
+        await workflow.activate('Device');
+        await workflow.select('card');
+
+        expect(workflow.partitionCount).toBeNull();
+        workflow.setPartitions(8);
+        expect(workflow.partitionCount).toBeNull();
+
+        const view = render(CreateDialog, {
+            workflow,
+            transport: storagePickerFixture(),
+            directory: null,
+            onbrowse: () => {},
+            onsuccess: () => {},
+            onrecovery: () => {},
+        });
+        const scope = view.getByLabelText('Formatting scope');
+        expect(within(scope).getByText('Formatting blocked')).toBeTruthy();
+        expect(within(scope).queryByText(/8 partitions/)).toBeNull();
+
+        for (let count = 1; count <= 8; count++) {
+            const button = view.getByRole('button', {
+                name: `${count} ${count === 1 ? 'partition' : 'partitions'}`,
+            }) as HTMLButtonElement;
+            expect(button.disabled).toBe(true);
+            expect(button.getAttribute('aria-pressed')).toBe('false');
+        }
+        expect(view.queryByText(/GiB each/)).toBeNull();
+    });
 });
