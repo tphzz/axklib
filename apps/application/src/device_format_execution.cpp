@@ -154,13 +154,29 @@ Result<Json> DeviceFormatService::execute(const Json &, const OperationContext &
         return std::unexpected(checked.error());
     if (context.progress)
         context.progress->report({ProgressPhase::opening, 0U, {}, "Requesting non-dismounting format access", {}});
-    if (auto claim = connection->device.transport->authorize_initialization(plan->inspection->safety); !claim)
+    if (auto claim = connection->device.transport->authorize_initialization(plan->inspection->safety); !claim) {
+        if (context.diagnostic)
+            context.diagnostic({{"event", "device_format_stage_failed"},
+                                {"source", "devices"},
+                                {"level", "debug"},
+                                {"stage", "authorize_initialization"},
+                                {"code", claim.error().code},
+                                {"error", claim.error().message}});
         return std::unexpected(claim.error());
+    }
     // A late authorization reply must not revive cancelled or expired consent.
     if (auto checked = consent(); !checked)
         return std::unexpected(checked.error());
-    if (auto checked = connection->device.transport->verify_initialization_claim(); !checked)
+    if (auto checked = connection->device.transport->verify_initialization_claim(); !checked) {
+        if (context.diagnostic)
+            context.diagnostic({{"event", "device_format_stage_failed"},
+                                {"source", "devices"},
+                                {"level", "debug"},
+                                {"stage", "verify_initialization_claim"},
+                                {"code", checked.error().code},
+                                {"error", checked.error().message}});
         return std::unexpected(checked.error());
+    }
     if (auto checked = verify_physical_guards(*connection, plan->guards, 0U, {}, context.cancellation); !checked)
         return std::unexpected(checked.error());
     auto initialization = plan_hds_initialization(plan->size, plan->partitions, context.cancellation);

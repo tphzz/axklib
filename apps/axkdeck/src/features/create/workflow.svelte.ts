@@ -116,6 +116,7 @@ export class CreateWorkflow {
         if (!selection.connection || !selection.target || this.locked || this.busy) return;
         this.invalidate();
         this.phase = 'reviewing';
+        this.statusIsError = false;
         this.status = 'Inspecting device contents read-only...';
         try {
             this.inspection = await selection.service!.formatting!.inspect(
@@ -125,6 +126,7 @@ export class CreateWorkflow {
             this.partitionCount = this.inspection.partitionOptions[0]?.partitionCount ?? 1;
             this.status = '';
         } catch (error) {
+            this.statusIsError = true;
             this.status = userFacingMessage(error);
         } finally {
             this.phase = 'editing';
@@ -142,6 +144,7 @@ export class CreateWorkflow {
     async review() {
         if (!this.canReview) return;
         this.phase = 'reviewing';
+        this.statusIsError = false;
         this.status = 'Reviewing current device bytes...';
         try {
             if (!(await this.images.confirmEditorLeave())) {
@@ -163,6 +166,7 @@ export class CreateWorkflow {
         } catch (error) {
             this.plan = null;
             this.phase = 'editing';
+            this.statusIsError = true;
             this.status = userFacingMessage(error);
         }
     }
@@ -179,6 +183,7 @@ export class CreateWorkflow {
         const plan = this.plan!;
         this.operationId = randomIdempotencyKey();
         this.phase = 'submitting';
+        this.statusIsError = false;
         this.status = 'Submitting format request...';
         try {
             this.job = await this.selection.service!.formatting!.start(
@@ -198,6 +203,7 @@ export class CreateWorkflow {
             if (!this.job && definiteDeviceRefusal(error)) {
                 this.phase = 'editing';
                 this.plan = null;
+                this.statusIsError = true;
                 this.status = userFacingMessage(error);
             } else this.unconfirmed(error);
         }
@@ -205,6 +211,7 @@ export class CreateWorkflow {
     async checkStatus() {
         if (!this.locked || this.busy) return;
         this.phase = 'checking';
+        this.statusIsError = false;
         this.status = 'Checking retained operation status...';
         try {
             if (this.job) {
@@ -218,11 +225,12 @@ export class CreateWorkflow {
             this.unconfirmed(error);
         }
     }
-    private async resolveOperation() {
+    private async resolveOperation(failureDetail = '') {
         this.phase = 'checking';
         const operation = await this.selection.service!.formatting!.resolve(this.operationId);
         if (operation.kind !== 'FORMAT' && operation.kind !== 'UNSTARTED')
             throw new Error('Operation kind does not match this format request.');
+        const prefix = failureDetail ? `${failureDetail}${/[.!?]$/.test(failureDetail) ? '' : '.'} ` : '';
         if (operation.state === 'COMMITTED') {
             if (this.plan)
                 this.result = {
@@ -239,18 +247,19 @@ export class CreateWorkflow {
             this.phase = 'editing';
             this.invalidate();
             await this.selection.release();
-            this.statusIsError = false;
-            this.status =
+            this.statusIsError = Boolean(failureDetail);
+            const outcome =
                 operation.state === 'NO_WRITE'
                     ? 'No device write was admitted. Select and inspect the device again.'
                     : operation.state === 'ABANDONED'
                       ? 'Interrupted operation was abandoned. Select and inspect the device again.'
                       : 'Original device bytes were restored. Select and inspect the device again.';
+            this.status = `${prefix}${outcome}`;
         } else {
             this.phase = 'recovery';
             await this.selection.release();
             this.statusIsError = true;
-            this.status = 'Recovery is required. Retain the journal and open Device operation status.';
+            this.status = `${prefix}Recovery is required. Retain the journal and open Device operation status.`;
         }
     }
     async cancel() {
@@ -371,12 +380,14 @@ export class CreateWorkflow {
             this.status = 'Format verified';
             this.statusIsError = false;
         } else {
+            const failureDetail = job.status === 'failed' ? (job.error?.trim() ?? '') : '';
             this.job = null;
-            await this.resolveOperation();
+            await this.resolveOperation(failureDetail);
         }
     }
     private unconfirmed(error: unknown) {
         this.phase = 'unconfirmed';
+        this.statusIsError = true;
         this.status = `${userFacingMessage(error)} Check status before continuing; do not submit another format.`;
     }
 }

@@ -267,6 +267,15 @@ VolumeFsInfo query_volume_info(const wchar_t *root_with_slash) {
     return VolumeFsInfo{true, 0U, wide_to_utf8(fs_buf.data()), wide_to_utf8(label_buf.data())};
 }
 
+VolumeFsInfo query_volume_info_by_handle(HANDLE volume_handle) {
+    std::array<wchar_t, MAX_PATH + 1> fs_buf{};
+    if (::GetVolumeInformationByHandleW(volume_handle, nullptr, 0, nullptr, nullptr, nullptr, fs_buf.data(),
+                                        static_cast<DWORD>(fs_buf.size())) == FALSE) {
+        return VolumeFsInfo{false, static_cast<std::uint32_t>(::GetLastError()), {}, {}};
+    }
+    return VolumeFsInfo{true, 0U, wide_to_utf8(fs_buf.data()), {}};
+}
+
 std::vector<std::uint32_t> filter_target_disks(const std::vector<std::uint32_t> &disks,
                                                const std::set<std::uint32_t> &target_disks) {
     std::vector<std::uint32_t> matched;
@@ -507,19 +516,34 @@ Win32StrictVolumeReport win32_inspect_strict_volumes(std::uint32_t target_disk, 
                 // MountMgr query does not open the VPB, avoiding collisions with our locked RAW handles.
                 std::array<wchar_t, MAX_PATH + 1> mapped_guid{};
                 std::string mapped_canonical;
+                std::string mapped_device_path;
                 if (::GetVolumeNameForVolumeMountPointW(root_str.c_str(), mapped_guid.data(),
                                                         static_cast<DWORD>(mapped_guid.size())) != FALSE) {
-                    mapped_canonical = canonicalize_win32_volume_guid(wide_to_utf8(mapped_guid.data()));
-                    if (!mapped_canonical.empty() &&
-                        (seen_guids.contains(mapped_canonical) || owned_locked_raw_guids.contains(mapped_canonical))) {
-                        continue;
+                    std::wstring mapped_no_slash{mapped_guid.data()};
+                    while (!mapped_no_slash.empty() && mapped_no_slash.back() == L'\\')
+                        mapped_no_slash.pop_back();
+                    mapped_device_path = wide_to_utf8(mapped_no_slash);
+                    mapped_canonical = canonicalize_win32_volume_guid(mapped_device_path);
+                    if (!mapped_canonical.empty()) {
+                        if (seen_guids.contains(mapped_canonical))
+                            continue;
+                        if (owned_locked_raw_guids.contains(mapped_canonical)) {
+                            Win32VolumeRecord owned_record;
+                            owned_record.canonical_guid = mapped_canonical;
+                            owned_record.device_path = mapped_device_path;
+                            owned_record.is_harddisk_device = true;
+                            owned_record.disks.push_back(target_disk);
+                            records.push_back(std::move(owned_record));
+                            seen_guids.insert(mapped_canonical);
+                            continue;
+                        }
                     }
                 }
 
                 const std::wstring device_path = std::wstring{LR"(\\.\)"} + drive_name;
                 Win32VolumeRecord record;
                 record.canonical_guid = mapped_canonical;
-                record.device_path = wide_to_utf8(device_path);
+                record.device_path = !mapped_device_path.empty() ? mapped_device_path : wide_to_utf8(device_path);
                 record.mount_points.push_back(mount_utf8);
                 Handle h{::CreateFileW(device_path.c_str(), 0, kShareAllMetadata, nullptr, OPEN_EXISTING, 0, nullptr)};
                 if (!h.valid()) {
@@ -557,23 +581,31 @@ win32_lock_raw_volumes_without_dismount(std::uint32_t target_disk,
             no_slash.pop_back();
         if (no_slash.empty())
             return fail(Errc::device_busy);
-        const std::wstring with_slash = no_slash + L"\\";
 
         Handle v{::CreateFileW(no_slash.c_str(), GENERIC_READ | GENERIC_WRITE, kShareAll, nullptr, OPEN_EXISTING, 0,
                                nullptr)};
         if (!v.valid()) {
             const DWORD err = ::GetLastError();
-            if (err == ERROR_ACCESS_DENIED && !detail::is_elevated())
-                return fail(win_error(err));
-            return fail(Errc::device_busy);
+            if (err == 0 || err == ERROR_SHARING_VIOLATION || err == ERROR_LOCK_VIOLATION)
+                return fail(Errc::device_busy);
+            return fail(win_error(err));
         }
 
         if (!win32_volume_handle_belongs_to_disk(v.h, target_disk))
             return fail(Errc::device_changed);
 
-        const auto info = query_volume_info(with_slash.c_str());
-        if (!is_win32_raw_volume_info(info.ok, info.last_error, info.filesystem))
-            return fail(Errc::device_busy);
+        // Query the filesystem directly on the open DASD handle rather than reopening
+        // `\\?\Volume{...}\` by path: opening `v` mounts \FileSystem\RAW on the VPB, and a
+        // concurrent path-based GetVolumeInformationW(L"\\?\Volume{...}\") sends
+        // FILE_DIRECTORY_FILE with FileName="\" into RawCreate, which fails with
+        // ERROR_INVALID_PARAMETER / ERROR_SHARING_VIOLATION instead of ERROR_UNRECOGNIZED_VOLUME.
+        const auto info = query_volume_info_by_handle(v.h);
+        if (!is_win32_raw_volume_info(info.ok, info.last_error, info.filesystem)) {
+            constexpr std::uint32_t kFveELockedVolume = 0x80310000U;
+            if (info.ok || info.last_error == 0U || info.last_error == kFveELockedVolume)
+                return fail(Errc::device_busy);
+            return fail(win_error(static_cast<DWORD>(info.last_error)));
+        }
 
         DWORD returned = 0;
         bool is_locked = false;
@@ -582,6 +614,8 @@ win32_lock_raw_volumes_without_dismount(std::uint32_t target_disk,
             if (!is_locked) {
                 const DWORD lock_err = ::GetLastError();
                 if (lock_err == ERROR_ACCESS_DENIED && !detail::is_elevated())
+                    return fail(win_error(lock_err));
+                if (lock_err != 0 && !is_win32_transient_lock_error(static_cast<std::uint32_t>(lock_err)))
                     return fail(win_error(lock_err));
                 if (attempt + 1 < 20)
                     ::Sleep(100);

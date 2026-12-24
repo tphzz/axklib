@@ -404,7 +404,7 @@ Result<std::vector<DeviceInfo>> detail::list_platform() {
     std::set<std::uint32_t> usb_disks;
     for (int i = 0; i < 128; ++i) { // numbering can have gaps: don't stop at the first miss
         const std::string path = std::format(R"(\\.\PhysicalDrive{})", i);
-        Handle h = open_path(widen_ascii(path), 0, kShareAll); // access 0 = query only, no admin needed
+        Handle h = open_path(widen_ascii(path), 0, kShareAllMetadata); // access 0 = query only, no admin needed
         if (!h.valid())
             continue;
 

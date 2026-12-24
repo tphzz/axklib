@@ -194,10 +194,30 @@ void failure_modes_and_retained_owned_locks() {
     CHECK(late_raw.raw_volumes.size() == 1U);
 }
 
+void raw_volume_info_and_transient_lock_error_helpers() {
+    CHECK(is_win32_raw_volume_info(true, 0U, "RAW"));
+    CHECK(is_win32_raw_volume_info(true, 0U, "raw"));
+    CHECK(is_win32_raw_volume_info(false, 1005U, ""));
+    CHECK(!is_win32_raw_volume_info(true, 0U, "NTFS"));
+    CHECK(!is_win32_raw_volume_info(true, 0U, "FAT32"));
+    CHECK(!is_win32_raw_volume_info(false, 87U, ""));
+    CHECK(!is_win32_raw_volume_info(false, 32U, ""));
+    CHECK(!is_win32_raw_volume_info(false, 0x80310000U, ""));
+
+    CHECK(is_win32_transient_lock_error(5U));
+    CHECK(is_win32_transient_lock_error(32U));
+    CHECK(is_win32_transient_lock_error(33U));
+    CHECK(is_win32_transient_lock_error(170U));
+    CHECK(!is_win32_transient_lock_error(1U));
+    CHECK(!is_win32_transient_lock_error(87U));
+    CHECK(!is_win32_transient_lock_error(50U));
+}
+
 } // namespace
 
 int main() {
     guid_and_dos_target_helpers();
+    raw_volume_info_and_transient_lock_error_helpers();
     blank_and_raw_sfs_cards_are_eligible();
     lettered_unlettered_and_bitlocker_os_volumes_are_blocked();
     unrelated_volumes_empty_slots_and_layout_cross_check();

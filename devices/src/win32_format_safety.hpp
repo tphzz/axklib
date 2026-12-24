@@ -81,6 +81,15 @@ inline bool is_win32_raw_volume_info(bool info_ok, std::uint32_t info_error, std
     return info_error == kErrorUnrecognizedVolume;
 }
 
+inline bool is_win32_transient_lock_error(std::uint32_t err) noexcept {
+    constexpr std::uint32_t kErrorAccessDenied = 5U;
+    constexpr std::uint32_t kErrorSharingViolation = 32U;
+    constexpr std::uint32_t kErrorLockViolation = 33U;
+    constexpr std::uint32_t kErrorBusy = 170U;
+    return err == kErrorAccessDenied || err == kErrorSharingViolation || err == kErrorLockViolation ||
+           err == kErrorBusy;
+}
+
 inline Win32StrictVolumeReport classify_win32_strict_volumes(std::uint32_t target_disk,
                                                              const Win32DiskLayoutSummary &layout,
                                                              const std::vector<Win32VolumeRecord> &volumes,

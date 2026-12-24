@@ -325,4 +325,21 @@ describe('Create device ownership', () => {
         expect(f.workflow.locked).toBe(false);
         expect(f.workflow.status).toContain('abandoned');
     });
+    it('preserves the underlying job error detail when a failed format resolves as NO_WRITE', async () => {
+        const f = fixture();
+        f.formatting.wait.mockResolvedValueOnce({
+            jobId: 1,
+            kind: 'devices.sfs.format',
+            status: 'failed',
+            errorCode: 'device_access_failed',
+            error: 'disk is mounted or in use, or the image is locked',
+        });
+        await prepared(f);
+        await f.workflow.format();
+        expect(f.workflow.phase).toBe('editing');
+        expect(f.workflow.locked).toBe(false);
+        expect(f.workflow.statusIsError).toBe(true);
+        expect(f.workflow.status).toContain('disk is mounted or in use, or the image is locked');
+        expect(f.workflow.status).toContain('No device write was admitted');
+    });
 });

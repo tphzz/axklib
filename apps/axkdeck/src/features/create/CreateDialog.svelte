@@ -288,6 +288,9 @@
                         {#if workflow.operationId}<p class="operation">
                                 Operation: <code>{workflow.operationId}</code>
                             </p>{/if}
+                        {#if workflow.statusIsError && workflow.status}<div class="notices notices-error" role="alert">
+                                <p class="dialog-error">{workflow.status}</p>
+                            </div>{/if}
                         {#if selection.status}<p class="dialog-error" role="alert">{selection.status}</p>{/if}
                     {/if}
                 </div>

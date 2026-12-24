@@ -44,6 +44,8 @@ Result<nlohmann::json> invoke_diagnostic_job(const OperationRegistry &registry, 
                     event[key] = request.at(key);
             if (!result) {
                 event["code"] = result.error().code;
+                if (!result.error().message.empty())
+                    event["error"] = result.error().message;
                 if (result.error().code == "cancelled" || result.error().code == "operation_cancelled")
                     event["outcome"] = "cancelled";
             }

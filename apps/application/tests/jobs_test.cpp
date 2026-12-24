@@ -147,6 +147,8 @@ TEST(JobManager, RoutineReadJobsLogSuccessAtDebugAndFailureAtWarning) {
             EXPECT_EQ(events.back().at("event"), "operation_completed");
             EXPECT_EQ(events.back().at("level"), "warning");
             EXPECT_EQ(events.back().at("outcome"), "failed");
+            EXPECT_EQ(events.back().at("code"), "read_failed");
+            EXPECT_EQ(events.back().at("error"), "boom");
         }
     }
 }
