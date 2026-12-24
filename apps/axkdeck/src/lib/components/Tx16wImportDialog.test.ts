@@ -303,7 +303,7 @@ describe('Tx16wImportDialog', () => {
         expect(fileInput.disabled).toBe(false);
         expect(fileInput.closest('label')?.getAttribute('aria-disabled')).toBe('false');
         expect((screen.getByRole('button', { name: 'New' }) as HTMLButtonElement).disabled).toBe(false);
-        expect(screen.queryByRole('button', { name: 'Review' })).toBeNull();
+        expect(screen.queryByRole('button', { name: /^Review/ })).toBeNull();
         expect((importButton as HTMLButtonElement).disabled).toBe(false);
 
         await fireEvent.input(screen.getByRole('combobox', { name: 'Destination volume' }), {

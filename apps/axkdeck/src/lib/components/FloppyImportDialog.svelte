@@ -40,11 +40,27 @@
             !!importDestination(r.mode, r.partitionIndex, r.volumeName),
     );
     const ready = $derived(
-        !controlsDisabled &&
-            r?.plan?.valid &&
-            !r.dirty &&
-            r.plan.capacity.target === workflow.completion.capacity.target &&
-            r.plan.capacity.allowed,
+        canReview &&
+            Boolean(r?.plan?.valid) &&
+            !r?.dirty &&
+            r!.plan!.capacity.target === workflow.completion.capacity.target &&
+            r!.plan!.capacity.allowed,
+    );
+    const needsReview = $derived(
+        r?.status !== 'applying' &&
+            workflow.completion.phase !== 'importing' &&
+            (r?.status === 'discovering' ||
+                r?.status === 'loading' ||
+                r?.status === 'planning' ||
+                Boolean(r?.dirty) ||
+                !r?.members.length ||
+                !r?.inspection?.canImport ||
+                (r.inspection.requiresAcknowledgement && !r.acknowledgeSourceIssues) ||
+                !r.selected.length ||
+                !importDestination(r.mode, r.partitionIndex, r.volumeName) ||
+                !r.plan ||
+                Boolean(r.error) ||
+                r.plan.capacity.target !== workflow.completion.capacity.target),
     );
     const status = $derived(
         workflow.completion.message ||
@@ -383,16 +399,21 @@
                                 ? 'Check status'
                                 : 'Refresh'}</button
                         >
-                    {:else if !['warnings', 'completed'].includes(workflow.completion.phase)}<button
-                            class="secondary-button"
-                            disabled={!canReview}
-                            onclick={() => void review()}>Review</button
-                        ><button
-                            class="primary-button"
-                            disabled={!ready}
-                            title={ready ? '' : status}
-                            onclick={() => void workflow.apply()}>Import</button
-                        >{/if}
+                    {:else if !['warnings', 'completed'].includes(workflow.completion.phase)}
+                        {#if needsReview}<button
+                                class="primary-button"
+                                type="button"
+                                disabled={!canReview}
+                                title={canReview ? '' : status}
+                                onclick={() => void review()}>Review to proceed</button
+                            >{:else}<button
+                                class="primary-button"
+                                type="button"
+                                disabled={!ready}
+                                title={ready ? '' : status}
+                                onclick={() => void workflow.apply()}>Import</button
+                            >{/if}
+                    {/if}
                 </div>
             </footer>
         </div>

@@ -292,23 +292,22 @@ describe('PackageImportDialog', () => {
     it('reviews the dependency tree and requires conflicts to be replanned', async () => {
         const onrename = vi.fn();
         const onreplan = vi.fn();
-        render(PackageImportDialog, {
-            props: {
-                targetName: 'TARGET',
-                desktop: true,
-                sourceName: 'drums.axkvol',
-                inspection,
-                plan: plan(false),
-                renames: {},
-                programSlots: {},
-                status: 'ready',
-                progress: 1,
-                error: '',
-                ...callbacks,
-                onrename,
-                onreplan,
-            },
-        });
+        const initialProps = {
+            targetName: 'TARGET',
+            desktop: true,
+            sourceName: 'drums.axkvol',
+            inspection,
+            plan: plan(false),
+            renames: {},
+            programSlots: {},
+            status: 'ready' as const,
+            progress: 1,
+            error: '',
+            ...callbacks,
+            onrename,
+            onreplan,
+        };
+        const view = render(PackageImportDialog, { props: initialProps });
 
         expect(screen.getByText('DRUMS')).toBeTruthy();
         expect(screen.getByText('Drum Bank')).toBeTruthy();
@@ -317,9 +316,12 @@ describe('PackageImportDialog', () => {
         const importButton = screen.getByRole('button', { name: 'Import' }) as HTMLButtonElement;
         expect(importButton.disabled).toBe(true);
         expect(importButton.title).toBe('Resolve import issues before importing.');
+        expect(screen.queryByRole('button', { name: /^Review/ })).toBeNull();
         await fireEvent.input(screen.getByDisplayValue('Kick'), { target: { value: 'Kick 2' } });
         expect(onrename).toHaveBeenCalledWith('sample-1', 'Kick 2');
-        await fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+        await view.rerender({ ...initialProps, renames: { 'sample-1': 'Kick 2' }, hasUnvalidatedChanges: true });
+        expect(screen.queryByRole('button', { name: 'Import' })).toBeNull();
+        await fireEvent.click(screen.getByRole('button', { name: 'Review to proceed' }));
         expect(onreplan).toHaveBeenCalledOnce();
     });
 
@@ -523,38 +525,39 @@ describe('PackageImportDialog', () => {
         const blocked = programSlotPlan(false);
         const onprogramstart = vi.fn();
         const onreplan = vi.fn();
-
-        render(PackageImportDialog, {
-            props: {
-                targetName: 'TARGET',
-                desktop: false,
-                sourceName: 'programs.axkprg',
-                inspection,
-                plan: blocked,
-                renames: {},
-                programSlots: {
-                    'program-1': 5,
-                    'program-2': 6,
-                    'program-3': 7,
-                    'program-4': 8,
-                },
-                status: 'ready',
-                progress: 0,
-                error: '',
-                ...callbacks,
-                onprogramstart,
-                onreplan,
+        const initialProps = {
+            targetName: 'TARGET',
+            desktop: false,
+            sourceName: 'programs.axkprg',
+            inspection,
+            plan: blocked,
+            renames: {},
+            programSlots: {
+                'program-1': 5,
+                'program-2': 6,
+                'program-3': 7,
+                'program-4': 8,
             },
-        });
+            status: 'ready' as const,
+            progress: 0,
+            error: '',
+            ...callbacks,
+            onprogramstart,
+            onreplan,
+        };
+
+        const view = render(PackageImportDialog, { props: initialProps });
 
         expect(screen.getByText('1 issue prevents import')).toBeTruthy();
         expect(screen.getAllByText('001–004')).toHaveLength(2);
         expect(screen.getByText('005–008')).toBeTruthy();
         expect(screen.queryByText('Choose unused destination names.')).toBeNull();
+        expect((screen.getByRole('button', { name: 'Import' }) as HTMLButtonElement).disabled).toBe(true);
         const start = screen.getByRole('spinbutton', { name: 'Destination start' });
         await fireEvent.input(start, { target: { value: '9' } });
         expect(onprogramstart).toHaveBeenCalledWith('placement-1', 9);
-        await fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+        await view.rerender({ ...initialProps, hasUnvalidatedChanges: true });
+        await fireEvent.click(screen.getByRole('button', { name: 'Review to proceed' }));
         expect(onreplan).toHaveBeenCalledOnce();
     });
 
@@ -589,10 +592,11 @@ describe('PackageImportDialog', () => {
         expect((destinationStart as HTMLInputElement).value).toBe('9');
         await fireEvent.input(destinationStart, { target: { value: '13' } });
         expect(onprogramstart).toHaveBeenCalledWith('placement-1', 13);
-        const checkConflicts = screen.getByRole('button', { name: 'Review' }) as HTMLButtonElement;
+        const checkConflicts = screen.getByRole('button', { name: 'Review to proceed' }) as HTMLButtonElement;
+        expect(checkConflicts.classList.contains('primary-button')).toBe(true);
         expect(checkConflicts.disabled).toBe(false);
         expect(screen.queryByText('Ready to import')).toBeNull();
-        expect((screen.getByRole('button', { name: 'Import' }) as HTMLButtonElement).disabled).toBe(true);
+        expect(screen.queryByRole('button', { name: 'Import' })).toBeNull();
         await fireEvent.click(checkConflicts);
         expect(onreplan).toHaveBeenCalledOnce();
     });
@@ -622,7 +626,7 @@ describe('PackageImportDialog', () => {
 
         expect(screen.getByRole('spinbutton', { name: 'Program 001' })).toBeTruthy();
         expect(screen.getByRole('spinbutton', { name: 'Program 004' })).toBeTruthy();
-        expect((screen.getByRole('button', { name: 'Review' }) as HTMLButtonElement).disabled).toBe(false);
+        expect(screen.queryByRole('button', { name: /^Review/ })).toBeNull();
         expect((screen.getByRole('button', { name: 'Import' }) as HTMLButtonElement).disabled).toBe(false);
     });
 
@@ -662,7 +666,10 @@ describe('PackageImportDialog', () => {
         expect(screen.queryByText('Choose unused destination names.')).toBeNull();
         expect(screen.queryByDisplayValue('Kick')).toBeNull();
         expect(screen.queryByText('Image space')).toBeNull();
-        expect(screen.getByRole('button', { name: 'Review' }).closest('footer')).toBeTruthy();
+        const importButton = screen.getByRole('button', { name: 'Import' }) as HTMLButtonElement;
+        expect(importButton.closest('footer')).toBeTruthy();
+        expect(importButton.disabled).toBe(true);
+        expect(screen.queryByRole('button', { name: /^Review/ })).toBeNull();
     });
 
     it('groups repeated plan conflicts and node-scoped rename actions without duplicate keys', () => {
@@ -748,5 +755,46 @@ describe('PackageImportDialog', () => {
         expect((screen.getByRole('button', { name: 'Close' }) as HTMLButtonElement).disabled).toBe(true);
         expect((screen.getByRole('button', { name: 'Change' }) as HTMLButtonElement).disabled).toBe(true);
         expect((screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(true);
+        expect((screen.getByRole('button', { name: 'Import' }) as HTMLButtonElement).disabled).toBe(true);
+        expect(screen.queryByRole('button', { name: /^Review/ })).toBeNull();
+    });
+
+    it('transitions the primary footer button across incomplete, review, load-target change, and ready states', async () => {
+        const completion = new ImportCompletion(
+            { waitForJob: vi.fn() },
+            new JobController({ waitForJob: vi.fn(), cancelJob: vi.fn() }),
+        );
+        const base = {
+            targetName: 'TARGET',
+            desktop: false,
+            sourceName: 'drums.axkvol',
+            inspection,
+            plan: plan(),
+            renames: {},
+            programSlots: {},
+            status: 'ready' as const,
+            progress: 1,
+            error: '',
+            ...callbacks,
+            completion,
+        };
+        const view = render(PackageImportDialog, { props: { ...base, destinationVolumeName: '' } });
+        expect((screen.getByRole('button', { name: 'Review to proceed' }) as HTMLButtonElement).disabled).toBe(true);
+        expect(screen.queryByRole('button', { name: 'Import' })).toBeNull();
+
+        await view.rerender(base);
+        expect((screen.getByRole('button', { name: 'Import' }) as HTMLButtonElement).disabled).toBe(false);
+        expect(screen.queryByRole('button', { name: /^Review/ })).toBeNull();
+
+        completion.capacity.target = 'A4000_A5000';
+        await vi.waitFor(() =>
+            expect((screen.getByRole('button', { name: 'Review to proceed' }) as HTMLButtonElement).disabled).toBe(
+                false,
+            ),
+        );
+        expect(screen.queryByRole('button', { name: 'Import' })).toBeNull();
+
+        await view.rerender({ ...base, status: 'planning' });
+        expect((screen.getByRole('button', { name: 'Review to proceed' }) as HTMLButtonElement).disabled).toBe(true);
     });
 });

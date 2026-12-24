@@ -93,7 +93,7 @@ try {
         await page.screenshot({ path: resolve(output, `initial-${viewport.width}x${viewport.height}.png`) });
         assert.deepEqual(
             before.actions.map((b) => b.text),
-            ['Cancel', 'Review', 'Import'],
+            ['Cancel', 'Import'],
         );
         for (const button of before.actions) {
             assert.equal(button.marginTop, '0px');
@@ -108,7 +108,8 @@ try {
         assert.deepEqual((await geometry()).header, before.header);
         await page.getByRole('checkbox', { name: 'Select all objects' }).uncheck();
         assert.deepEqual((await geometry()).footer, before.footer);
-        assert(await page.getByRole('button', { name: 'Import', exact: true }).isDisabled());
+        assert(await page.getByRole('button', { name: 'Review to proceed', exact: true }).isDisabled());
+        assert.equal(await page.getByRole('button', { name: 'Import', exact: true }).count(), 0);
         await page.screenshot({ path: resolve(output, `${viewport.width}x${viewport.height}.png`) });
         await page.keyboard.press('Escape');
         await page.getByText('Closed', { exact: true }).waitFor();
@@ -118,7 +119,7 @@ try {
         assert.deepEqual(await controlStyles(), floppyStyles, 'Package and floppy dialog control geometry must match');
         assert.deepEqual(
             (await page.locator('.dialog-footer-actions button').allTextContents()).map((text) => text.trim()),
-            ['Cancel', 'Review', 'Import'],
+            ['Cancel', 'Import'],
         );
         await page.screenshot({ path: resolve(output, `packages-${viewport.width}x${viewport.height}.png`) });
         assert.deepEqual(errors, []);

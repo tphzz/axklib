@@ -26,11 +26,11 @@ try {
         await dialog.waitFor();
         if (await dialog.getByRole('tab', { name: /^Review/ }).count()) await dialog.getByRole('tab', { name: /^Review/ }).click();
         const acknowledgement = dialog.getByRole('checkbox', { name: 'Import available objects despite source issues' });
-        const review = dialog.getByRole('button', { name: 'Review', exact: true });
+        const review = dialog.getByRole('button', { name: 'Review to proceed', exact: true });
         const apply = dialog.getByRole('button', { name: 'Import', exact: true });
         assert.equal(await acknowledgement.isChecked(), false);
         assert.equal(await review.isDisabled(), true);
-        assert.equal(await apply.isDisabled(), true);
+        assert.equal(await apply.count(), 0);
         const geometry = await dialog.evaluate(node => {
             const shell = node.getBoundingClientRect();
             const footer = node.querySelector('footer').getBoundingClientRect();
@@ -59,10 +59,14 @@ try {
         assert.equal(await acknowledgement.isChecked(), true);
         assert.equal(await review.isEnabled(), true);
         await review.click();
+        await apply.waitFor();
         await page.waitForFunction(() => !document.querySelector('.dialog-footer .primary-button').disabled);
+        assert.equal(await review.count(), 0);
         await page.screenshot({ path: resolve(output, `acknowledged-${width}.png`) });
         await acknowledgement.uncheck();
-        assert.equal(await apply.isDisabled(), true);
+        await review.waitFor();
+        assert.equal(await review.isDisabled(), true);
+        assert.equal(await apply.count(), 0);
         if (await dialog.getByRole('tab', { name: 'Contents', exact: true }).count()) await dialog.getByRole('tab', { name: 'Contents', exact: true }).click();
         await dialog.locator('[data-pane="contents"] .import-pane-scroll').evaluate(node => { node.scrollTop = node.scrollHeight; });
         assert.equal(await dialog.locator('footer').evaluate(node => node.getBoundingClientRect().top), geometry.footerTop);

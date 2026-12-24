@@ -2016,7 +2016,7 @@ describe('App panel layout', () => {
         ).toBe('My Volume');
         expect(mocks.planImagePackageImport).not.toHaveBeenCalled();
 
-        await fireEvent.click(within(plannedDialog).getByRole('button', { name: 'Review' }));
+        await fireEvent.click(within(plannedDialog).getByRole('button', { name: 'Review to proceed' }));
 
         await vi.waitFor(() =>
             expect(mocks.planImagePackageImport).toHaveBeenCalledWith(

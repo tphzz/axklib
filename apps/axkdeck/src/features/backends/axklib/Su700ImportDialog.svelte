@@ -104,19 +104,22 @@
                         disabled={workflow.busy}
                         onclick={() => void workflow.retryRefresh()}>Refresh</button
                     >
-                {:else if workflow.phase === 'review'}
-                    <button
-                        class="secondary-button"
-                        type="button"
-                        disabled={!workflow.canReview}
-                        onclick={() => void workflow.review()}>Review</button
-                    >
-                    <button
-                        class="primary-button"
-                        type="button"
-                        disabled={!workflow.canSubmit}
-                        onclick={() => void workflow.submit()}>Import</button
-                    >
+                {:else if workflow.phase === 'review' || workflow.phase === 'writing'}
+                    {#if workflow.needsReview}
+                        <button
+                            class="primary-button"
+                            type="button"
+                            disabled={!workflow.canReview}
+                            onclick={() => void workflow.review()}>Review to proceed</button
+                        >
+                    {:else}
+                        <button
+                            class="primary-button"
+                            type="button"
+                            disabled={!workflow.canSubmit}
+                            onclick={() => void workflow.submit()}>Import</button
+                        >
+                    {/if}
                 {/if}
             </footer>
         </div>

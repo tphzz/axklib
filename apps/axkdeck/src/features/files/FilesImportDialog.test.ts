@@ -136,11 +136,13 @@ describe('Files import dialog', () => {
     it('reuses the source chooser and reviews selected paths before enabling import', async () => {
         const { view, workflow } = setup();
         expect(view.getByRole('dialog', { name: 'Add files' })).toBeTruthy();
-        expect((view.getByRole('button', { name: 'Import' }) as HTMLButtonElement).disabled).toBe(true);
+        expect((view.getByRole('button', { name: 'Review to proceed' }) as HTMLButtonElement).disabled).toBe(true);
+        expect(view.queryByRole('button', { name: 'Import' })).toBeNull();
         await fireEvent.click(view.getByRole('button', { name: /Storage location/ }));
         await waitFor(() => expect(workflow.phase).toBe('ready'));
         expect((view.getByRole('textbox', { name: 'Filename 1' }) as HTMLInputElement).value).toBe('tone.bin');
         expect((view.getByRole('button', { name: 'Import' }) as HTMLButtonElement).disabled).toBe(false);
+        expect(view.queryByRole('button', { name: /^Review/ })).toBeNull();
         expect(view.getByText(/Relationships are not repaired/)).toBeTruthy();
     });
     it('uses shared controls and requires review again after a filename or policy changes', async () => {
@@ -151,13 +153,15 @@ describe('Files import dialog', () => {
         expect(input.classList.contains('dialog-field-control')).toBe(true);
         await fireEvent.input(input, { target: { value: 'new.bin' } });
         expect(workflow.phase).toBe('dirty');
-        expect((view.getByRole('button', { name: 'Import' }) as HTMLButtonElement).disabled).toBe(true);
+        expect(view.queryByRole('button', { name: 'Import' })).toBeNull();
+        expect((view.getByRole('button', { name: 'Review to proceed' }) as HTMLButtonElement).disabled).toBe(false);
         await selectValue(view.getByRole('combobox', { name: 'If file exists 1' }), 'REPLACE');
-        await fireEvent.click(view.getByRole('button', { name: 'Review' }));
+        await fireEvent.click(view.getByRole('button', { name: 'Review to proceed' }));
         await waitFor(() => expect(workflow.phase).toBe('ready'));
+        expect((view.getByRole('button', { name: 'Import' }) as HTMLButtonElement).disabled).toBe(false);
         expect(workflow.rows[0].conflict).toBe('REPLACE');
     });
-    it('keeps mixed footer buttons at matching shared geometry', () => {
+    it('keeps mixed footer buttons at matching shared geometry', async () => {
         const css = readFileSync('src/app.css', 'utf8');
         const style = document.createElement('style');
         style.textContent = [
@@ -168,8 +172,16 @@ describe('Files import dialog', () => {
         ].join('\n');
         document.head.append(style);
         try {
-            const { view } = setup();
-            for (const name of ['Cancel', 'Review', 'Import']) {
+            const { view, workflow } = setup();
+            for (const name of ['Cancel', 'Review to proceed']) {
+                const computed = getComputedStyle(view.getByRole('button', { name }));
+                expect(computed.height).toBe('30px');
+                expect(computed.marginTop).toBe('0px');
+                expect(computed.marginBottom).toBe('0px');
+            }
+            await workflow.chooseWorkspace();
+            await waitFor(() => expect(workflow.phase).toBe('ready'));
+            for (const name of ['Cancel', 'Import']) {
                 const computed = getComputedStyle(view.getByRole('button', { name }));
                 expect(computed.height).toBe('30px');
                 expect(computed.marginTop).toBe('0px');

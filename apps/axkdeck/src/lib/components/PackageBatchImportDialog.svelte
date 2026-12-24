@@ -147,6 +147,17 @@
             plan.capacity.target === completion.capacity.target &&
             plan.capacity.allowed,
     );
+    const needsReview = $derived(
+        status !== 'applying' &&
+            completion.phase !== 'importing' &&
+            (status === 'loading' ||
+                status === 'planning' ||
+                hasUnvalidatedChanges ||
+                selectedCount === 0 ||
+                !plan ||
+                Boolean(error) ||
+                plan.capacity.target !== completion.capacity.target),
+    );
     const summaries = $derived(displayPlan?.packages ?? []);
     const totalObjects = $derived(
         displayPlan
@@ -204,11 +215,14 @@
             if (selectedCount === 0) return 'Select at least one package';
             return displayPlan ? 'Review import issues' : 'Review changes before importing';
         }
+        if (plan && plan.capacity.target !== completion.capacity.target) {
+            return selectedCount === 0 ? 'Select at least one package' : 'Review changes before importing';
+        }
         if (visibleConflicts.length > 0) {
             return `${visibleConflicts.length} issue${visibleConflicts.length === 1 ? '' : 's'} prevent import`;
         }
-        if (plan && !plan.valid) return 'Review import issues';
-        if (plan?.valid) return 'Ready to import';
+        if (canImport) return 'Ready to import';
+        if (plan) return 'Review import issues';
         return 'Choose packages to import';
     });
 
@@ -429,15 +443,18 @@
                         >{['unconfirmed', 'checking'].includes(completion.phase) ? 'Check status' : 'Refresh'}</button
                     >
                 {:else if items.length > 0}
-                    <button
-                        class="secondary-button"
-                        type="button"
-                        disabled={busy || selectedCount === 0}
-                        onclick={() => void replanAndRevealSummary()}>Review</button
-                    >
-                    <button class="primary-button" type="button" disabled={!canImport} onclick={onconfirm}>
-                        Import
-                    </button>
+                    {#if needsReview}
+                        <button
+                            class="primary-button"
+                            type="button"
+                            disabled={busy || selectedCount === 0}
+                            onclick={() => void replanAndRevealSummary()}>Review to proceed</button
+                        >
+                    {:else}
+                        <button class="primary-button" type="button" disabled={!canImport} onclick={onconfirm}>
+                            Import
+                        </button>
+                    {/if}
                 {/if}
             </div>
         </footer>

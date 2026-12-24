@@ -57,11 +57,12 @@ describe('Floppy import dialog', () => {
         expect((acknowledgement as HTMLInputElement).checked).toBe(false);
         expect(view.getByText(/5 available.*1 excluded/)).toBeTruthy();
         expect(view.getByText('Invalid Wave Data header')).toBeTruthy();
-        expect(view.getByRole('button', { name: 'Review' }).hasAttribute('disabled')).toBe(true);
+        expect(view.getByRole('button', { name: 'Review to proceed' }).hasAttribute('disabled')).toBe(true);
+        expect(view.queryByRole('button', { name: 'Import' })).toBeNull();
         await fireEvent.click(acknowledgement);
-        expect(view.getByRole('button', { name: 'Review' }).hasAttribute('disabled')).toBe(false);
+        expect(view.getByRole('button', { name: 'Review to proceed' }).hasAttribute('disabled')).toBe(false);
         await fireEvent.click(acknowledgement);
-        expect(view.getByRole('button', { name: 'Review' }).hasAttribute('disabled')).toBe(true);
+        expect(view.getByRole('button', { name: 'Review to proceed' }).hasAttribute('disabled')).toBe(true);
     });
     it('replaces incomplete totals with capacity summaries until a successful review', async () => {
         const workflow = floppyDialogFixture(5);
@@ -129,25 +130,39 @@ describe('Floppy import dialog', () => {
         await fireEvent.click(view.getByRole('button', { name: 'Add disks...' }));
         expect(choose).toHaveBeenCalledWith();
     });
-    it('keeps all footer actions visible but disabled during preparation and writing', async () => {
+    it('keeps active footer actions visible and disabled during planning and writing', async () => {
         const workflow = floppyDialogFixture(5);
-        workflow.request!.status = 'applying';
+        workflow.request!.status = 'planning';
         const view = render(FloppyImportDialog, { workflow });
-        for (const name of ['Cancel', 'Review', 'Import'])
+        expect(
+            [...view.container.querySelectorAll('.dialog-footer-actions button')].map((b) => b.textContent?.trim()),
+        ).toEqual(['Cancel', 'Review to proceed']);
+        expect(view.getByRole('button', { name: 'Review to proceed' }).hasAttribute('disabled')).toBe(true);
+        expect(view.getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(false);
+
+        workflow.request!.status = 'applying';
+        await tick();
+        expect(
+            [...view.container.querySelectorAll('.dialog-footer-actions button')].map((b) => b.textContent?.trim()),
+        ).toEqual(['Cancel', 'Import']);
+        for (const name of ['Cancel', 'Import'])
             expect(view.getByRole('button', { name }).hasAttribute('disabled')).toBe(true);
         await fireEvent.keyDown(view.getByRole('dialog'), { key: 'Escape' });
         await workflow.close();
         expect(workflow.request).not.toBeNull();
         workflow.completion.phase = 'importing';
         await tick();
-        expect(view.container.querySelectorAll('.dialog-footer-actions button')).toHaveLength(3);
+        expect(
+            [...view.container.querySelectorAll('.dialog-footer-actions button')].map((b) => b.textContent?.trim()),
+        ).toEqual(['Cancel', 'Import']);
     });
-    it('keeps the established footer order, shared controls and separately bounded rows', async () => {
+    it('keeps progressive footer actions, shared controls and separately bounded rows', async () => {
         const workflow = floppyDialogFixture(5),
             view = render(FloppyImportDialog, { workflow });
         expect(
             [...view.container.querySelectorAll('.dialog-footer-actions button')].map((b) => b.textContent?.trim()),
-        ).toEqual(['Cancel', 'Review', 'Import']);
+        ).toEqual(['Cancel', 'Import']);
+        expect(view.getByRole('button', { name: 'Import' }).hasAttribute('disabled')).toBe(false);
         expect(view.getByRole('button', { name: 'Existing' })).toBeTruthy();
         expect(view.getByRole('button', { name: /^New$/ })).toBeTruthy();
         expect(view.getByRole('checkbox', { name: 'Select all objects' }).classList.contains('dialog-checkbox')).toBe(
@@ -156,9 +171,18 @@ describe('Floppy import dialog', () => {
         expect(view.container.querySelector('.floppy-rows .floppy-table-heading')).toBeNull();
         expect(view.getByRole('region', { name: 'Review' })).toBeTruthy();
         expect(view.container.querySelector('.disk-import-settings .import-capacity.compact')).toBeTruthy();
+
+        workflow.completion.capacity.target = 'A4000_A5000';
+        await tick();
+        expect(
+            [...view.container.querySelectorAll('.dialog-footer-actions button')].map((b) => b.textContent?.trim()),
+        ).toEqual(['Cancel', 'Review to proceed']);
+        expect(view.getByRole('button', { name: 'Review to proceed' }).hasAttribute('disabled')).toBe(false);
+
         await fireEvent.click(view.getByRole('checkbox', { name: 'Select all objects' }));
         expect(workflow.request?.selected).toEqual([]);
-        expect(view.getByRole('button', { name: /^Import$/ }).hasAttribute('disabled')).toBe(true);
+        expect(view.getByRole('button', { name: 'Review to proceed' }).hasAttribute('disabled')).toBe(true);
+        expect(view.queryByRole('button', { name: 'Import' })).toBeNull();
         await fireEvent.keyDown(view.getByRole('dialog'), { key: 'Escape' });
         await tick();
         expect(workflow.request).toBeNull();
@@ -171,7 +195,8 @@ describe('Floppy import dialog', () => {
         expect(view.container.querySelector('.import-source-choice')).toBeTruthy();
         expect(view.getByRole('button', { name: /Storage location/ })).toBeTruthy();
         expect(view.getByRole('button', { name: /This computer/ })).toBeTruthy();
-        expect(view.getByRole('button', { name: 'Review' }).hasAttribute('disabled')).toBe(true);
+        expect(view.getByRole('button', { name: 'Review to proceed' }).hasAttribute('disabled')).toBe(true);
+        expect(view.queryByRole('button', { name: 'Import' })).toBeNull();
         expect(view.queryByRole('button', { name: 'Existing' })).toBeNull();
     });
     it('renders Auto-added chips, trims blank 14-space labels, and offers Retry on companion discovery errors', async () => {

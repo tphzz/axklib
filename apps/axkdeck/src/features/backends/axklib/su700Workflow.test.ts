@@ -1,4 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render } from '@testing-library/svelte';
+import Su700ImportDialog from './Su700ImportDialog.svelte';
 import { Su700Workflow } from './su700Workflow.svelte';
 import type { AxklibFilesystemImports } from './su700Actions';
 import { FilesController } from '../../files/controller.svelte';
@@ -309,5 +311,63 @@ describe('Floppy drop admission', () => {
         bytes[12] = 0;
         expect(await isFloppyCandidate([{ ...entry, relativePath: ['looks-like.img'] }])).toBe(false);
         expect(await isFloppyCandidate([entry, entry])).toBe(false);
+    });
+});
+describe('SU700 import dialog footer', () => {
+    afterEach(cleanup);
+    it('progresses from Review to proceed to Import and returns on edits', async () => {
+        const { workflow, run } = await setup();
+        await workflow.open();
+        const view = render(Su700ImportDialog, { workflow });
+        const footerLabels = () =>
+            [...view.getByRole('dialog').querySelectorAll('footer button')].map((b) => b.textContent?.trim());
+
+        expect(footerLabels()).toEqual(['Cancel', 'Review to proceed']);
+        expect((view.getByRole('button', { name: 'Review to proceed' }) as HTMLButtonElement).disabled).toBe(false);
+
+        await fireEvent.input(view.getByRole('textbox', { name: 'New volume name' }), { target: { value: '' } });
+        expect(footerLabels()).toEqual(['Cancel', 'Review to proceed']);
+        expect((view.getByRole('button', { name: 'Review to proceed' }) as HTMLButtonElement).disabled).toBe(true);
+
+        await fireEvent.input(view.getByRole('textbox', { name: 'New volume name' }), { target: { value: 'DEMO2' } });
+        expect((view.getByRole('button', { name: 'Review to proceed' }) as HTMLButtonElement).disabled).toBe(false);
+
+        run.mockResolvedValueOnce({
+            jobId: 4,
+            kind: 'inspect',
+            status: 'completed',
+            result: { ...inspection, destinationReady: false, issue: 'Volume already exists' },
+        });
+        await fireEvent.click(view.getByRole('button', { name: 'Review to proceed' }));
+        await vi.waitFor(() => expect(footerLabels()).toEqual(['Cancel', 'Import']));
+        expect((view.getByRole('button', { name: 'Import' }) as HTMLButtonElement).disabled).toBe(true);
+
+        await fireEvent.input(view.getByRole('textbox', { name: 'New volume name' }), { target: { value: 'DEMO3' } });
+        expect(footerLabels()).toEqual(['Cancel', 'Review to proceed']);
+        expect((view.getByRole('button', { name: 'Review to proceed' }) as HTMLButtonElement).disabled).toBe(false);
+
+        await fireEvent.click(view.getByRole('button', { name: 'Review to proceed' }));
+        await vi.waitFor(() => expect(footerLabels()).toEqual(['Cancel', 'Import']));
+        expect((view.getByRole('button', { name: 'Import' }) as HTMLButtonElement).disabled).toBe(false);
+
+        let finishWrite!: () => void;
+        run.mockImplementation(async (request, update) => {
+            if (!request.expectedSource)
+                return {
+                    jobId: 4,
+                    kind: 'inspect',
+                    status: 'completed',
+                    result: { ...inspection, destinationReady: true },
+                };
+            update({ jobId: 9, kind: 'import', status: 'running' });
+            await new Promise<void>((resolve) => (finishWrite = resolve));
+            return { jobId: 9, kind: 'import', status: 'completed', result: {} };
+        });
+        await fireEvent.click(view.getByRole('button', { name: 'Import' }));
+        await vi.waitFor(() => expect(workflow.phase).toBe('writing'));
+        expect(footerLabels()).toEqual(['Cancel', 'Import']);
+        expect((view.getByRole('button', { name: 'Import' }) as HTMLButtonElement).disabled).toBe(true);
+        finishWrite();
+        await vi.waitFor(() => expect(workflow.opened).toBe(false));
     });
 });

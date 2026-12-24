@@ -336,8 +336,9 @@ describe('PackageBatchImportDialog', () => {
         });
 
         expect(screen.getByRole('status').textContent).toContain('Select at least one package');
-        expect(screen.getByRole('button', { name: 'Review' }).hasAttribute('disabled')).toBe(true);
-        expect(screen.getByRole('button', { name: 'Import' }).hasAttribute('disabled')).toBe(true);
+        expect(screen.getByRole('button', { name: 'Review to proceed' }).hasAttribute('disabled')).toBe(true);
+        expect(screen.queryByRole('button', { name: 'Review' })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Import' })).toBeNull();
     });
 
     it('requires edited destinations to be checked before import', () => {
@@ -349,8 +350,11 @@ describe('PackageBatchImportDialog', () => {
             },
         });
 
-        expect(screen.getByRole('button', { name: 'Review' })).toBeTruthy();
-        expect(screen.getByRole('button', { name: 'Import' }).hasAttribute('disabled')).toBe(true);
+        const reviewButton = screen.getByRole('button', { name: 'Review to proceed' });
+        expect(reviewButton.classList.contains('primary-button')).toBe(true);
+        expect(reviewButton.hasAttribute('disabled')).toBe(false);
+        expect(screen.queryByRole('button', { name: 'Review' })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Import' })).toBeNull();
     });
 
     it('prompts for the first explicit conflict check before any plan exists', () => {
@@ -364,7 +368,8 @@ describe('PackageBatchImportDialog', () => {
 
         expect(screen.getByRole('status').textContent).toContain('Review changes before importing');
         expect(callbacks.onreplan).not.toHaveBeenCalled();
-        expect(screen.getByRole('button', { name: 'Import' }).hasAttribute('disabled')).toBe(true);
+        expect(screen.getByRole('button', { name: 'Review to proceed' }).hasAttribute('disabled')).toBe(false);
+        expect(screen.queryByRole('button', { name: 'Import' })).toBeNull();
     });
 
     it('keeps every rename conflict editable while draft names await one explicit check', async () => {
@@ -383,13 +388,13 @@ describe('PackageBatchImportDialog', () => {
         expect(secondRename.value).toBe('Sample 2');
         expect(screen.getByText('SFS record capacity')).toBeTruthy();
         expect(screen.getByRole('status').textContent).toContain('Review import issues');
-        expect(screen.getByRole('button', { name: 'Import' }).hasAttribute('disabled')).toBe(true);
+        expect(screen.queryByRole('button', { name: 'Import' })).toBeNull();
 
         await fireEvent.input(secondRename, { target: { value: 'Snare fixed' } });
         expect(callbacks.onrename).toHaveBeenCalledWith('item-1', 'sample-2', 'Snare fixed');
         expect(callbacks.onreplan).not.toHaveBeenCalled();
 
-        await fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+        await fireEvent.click(screen.getByRole('button', { name: 'Review to proceed' }));
         expect(callbacks.onreplan).toHaveBeenCalledOnce();
     });
 
@@ -408,18 +413,47 @@ describe('PackageBatchImportDialog', () => {
         expect(screen.getByText('Pending check')).toBeTruthy();
     });
 
-    it('keeps conflict checking and readiness in the fixed footer', () => {
-        render(PackageBatchImportDialog, { props: props() });
+    it('keeps progressive primary action and readiness in the fixed footer', async () => {
+        const currentProps = props();
+        const rendered = render(PackageBatchImportDialog, { props: currentProps });
 
-        const checkConflicts = screen.getByRole('button', { name: 'Review' });
-        const footer = checkConflicts.closest('footer');
+        const importButton = screen.getByRole('button', { name: 'Import' });
+        const footer = importButton.closest('footer');
         expect(footer?.classList.contains('dialog-footer')).toBe(true);
         expect(
             Array.from(footer?.querySelectorAll('button') ?? []).map((button) => button.textContent?.trim()),
-        ).toEqual(['Cancel', 'Review', 'Import']);
+        ).toEqual(['Cancel', 'Import']);
+        expect(importButton.hasAttribute('disabled')).toBe(false);
         expect(footer?.querySelector('.dialog-footer-actions')).toBeTruthy();
         expect(footer?.querySelector('[role="status"]')?.textContent).toContain('Ready to import');
         expect(screen.queryByText('Ready to import', { selector: '.batch-package-content *' })).toBeNull();
+
+        currentProps.completion.capacity.target = 'A4000_A5000';
+        await waitFor(() =>
+            expect(
+                Array.from(footer?.querySelectorAll('button') ?? []).map((button) => button.textContent?.trim()),
+            ).toEqual(['Cancel', 'Review to proceed']),
+        );
+        expect(screen.getByRole('button', { name: 'Review to proceed' }).hasAttribute('disabled')).toBe(false);
+        expect(footer?.querySelector('[role="status"]')?.textContent).toContain('Review changes before importing');
+
+        currentProps.completion.capacity.target = 'A3000';
+        await rendered.rerender({
+            ...currentProps,
+            plan: { ...plan, capacity: { target: 'A3000', reports: [], allowed: false } },
+        });
+        expect(
+            Array.from(footer?.querySelectorAll('button') ?? []).map((button) => button.textContent?.trim()),
+        ).toEqual(['Cancel', 'Import']);
+        expect(screen.getByRole('button', { name: 'Import' }).hasAttribute('disabled')).toBe(true);
+        expect(footer?.querySelector('[role="status"]')?.textContent).toContain('Review import issues');
+
+        await rendered.rerender({ ...currentProps, status: 'applying' });
+        expect(
+            Array.from(footer?.querySelectorAll('button') ?? []).map((button) => button.textContent?.trim()),
+        ).toEqual(['Cancel', 'Import']);
+        expect(screen.getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(true);
+        expect(screen.getByRole('button', { name: 'Import' }).hasAttribute('disabled')).toBe(true);
     });
 
     it('disables conflict checking and reports progress while planning', () => {
@@ -427,8 +461,9 @@ describe('PackageBatchImportDialog', () => {
             props: { ...props(), status: 'planning' },
         });
 
-        const checking = screen.getByRole('button', { name: 'Review' });
+        const checking = screen.getByRole('button', { name: 'Review to proceed' });
         expect(checking.hasAttribute('disabled')).toBe(true);
+        expect(screen.queryByRole('button', { name: 'Import' })).toBeNull();
         expect(screen.getByRole('status').textContent).toContain('Reviewing import');
     });
 
@@ -446,7 +481,7 @@ describe('PackageBatchImportDialog', () => {
         expect(rows).toBeTruthy();
         rows!.scrollTop = 480;
 
-        await fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+        await fireEvent.click(screen.getByRole('button', { name: 'Review to proceed' }));
         expect(rows!.scrollTop).toBe(480);
         completeCheck?.();
 
@@ -463,7 +498,7 @@ describe('PackageBatchImportDialog', () => {
         expect(rows).toBeTruthy();
         rows!.scrollTop = 480;
 
-        await fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+        await fireEvent.click(screen.getByRole('button', { name: 'Review to proceed' }));
 
         await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Conflict planning failed'));
         expect(rows!.scrollTop).toBe(480);
@@ -517,7 +552,8 @@ describe('PackageBatchImportDialog', () => {
 
         expect(screen.queryByText('Ready to import')).toBeNull();
         expect(screen.getByRole('alert').textContent).toContain('Alteration journal storage is full');
-        expect(screen.getByRole('button', { name: 'Import' }).hasAttribute('disabled')).toBe(true);
+        expect(screen.queryByRole('button', { name: 'Import' })).toBeNull();
+        expect(screen.getByRole('button', { name: 'Review to proceed' }).hasAttribute('disabled')).toBe(false);
     });
 
     it('summarizes record exhaustion without repeating every blocked object', () => {
