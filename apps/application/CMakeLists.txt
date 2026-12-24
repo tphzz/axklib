@@ -201,7 +201,7 @@ if(BUILD_TESTING)
   axk_set_project_warnings(axk_application_tests)
   axk_enable_sanitizers(axk_application_tests)
   axk_enable_coverage(axk_application_tests)
-  gtest_discover_tests(axk_application_tests PROPERTIES LABELS application TIMEOUT 120)
+  gtest_discover_tests(axk_application_tests DISCOVERY_TIMEOUT 60 PROPERTIES LABELS application TIMEOUT 120)
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT AXK_ENABLE_SANITIZERS AND NOT AXK_ENABLE_THREAD_SANITIZER)
     # Sanitizers reserve large virtual address ranges incompatible with this hard address-space ceiling.
     add_executable(axk_export_memory_test tests/export_parameter_ownership_test.cpp)

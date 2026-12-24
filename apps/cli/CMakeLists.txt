@@ -127,7 +127,7 @@ if(BUILD_TESTING)
       COMMAND_EXPAND_LISTS
     )
   endif()
-  gtest_discover_tests(axk_cli_tests)
+  gtest_discover_tests(axk_cli_tests DISCOVERY_TIMEOUT 60)
   # Read-only test preparation only; no rawdisk dependency in the native library/CLI.
   add_library(axk_sfs_write_support STATIC tests/sfs_write_plan.cpp)
   target_compile_features(axk_sfs_write_support PRIVATE cxx_std_23)
@@ -145,7 +145,7 @@ if(BUILD_TESTING)
   target_link_libraries(axk_sfs_write_plan_tests PRIVATE axk_sfs_write_support axklib::audio GTest::gtest_main)
   axk_set_project_warnings(axk_sfs_write_plan_tests)
   axk_enable_sanitizers(axk_sfs_write_plan_tests)
-  gtest_discover_tests(axk_sfs_write_plan_tests)
+  gtest_discover_tests(axk_sfs_write_plan_tests DISCOVERY_TIMEOUT 60)
   add_executable(axk_object_semantic_dump tests/object_semantic_dump.cpp schema/objects_v1.cpp)
   target_compile_features(axk_object_semantic_dump PRIVATE cxx_std_23)
   target_include_directories(
