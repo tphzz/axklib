@@ -155,6 +155,22 @@ describe('ImageSessionController', () => {
         expect(controller.snapshot().sessionId).toBeNull();
     });
 
+    it('preserves the owning device session on prepare failure when preserveDeviceSessionOnFailure is set', async () => {
+        const closeImage = vi.fn(async () => undefined);
+        const controller = new ImageSessionController(
+            { openImage: vi.fn(async () => opened(3)), keepImageAlive: vi.fn(), refreshImage: vi.fn(), closeImage },
+            async () => undefined,
+            () => undefined,
+        );
+        const prepare = vi.fn(async () => {
+            throw new Error('Write access is unavailable');
+        });
+        await expect(
+            controller.open([secondLocation], undefined, prepare, { preserveDeviceSessionOnFailure: true }),
+        ).rejects.toThrow('Write access is unavailable');
+        expect(closeImage).toHaveBeenCalledWith(3, { releaseDeviceSession: false });
+    });
+
     it('keeps only the active session alive', async () => {
         const keepImageAlive = vi.fn(async () => undefined);
         const controller = new ImageSessionController(

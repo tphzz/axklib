@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include "axklib/package_archive.hpp"
+#include "axklib/writer.hpp"
 
 namespace {
 void little32(std::vector<std::byte> &data, std::size_t offset, std::uint32_t value) {
@@ -138,4 +139,51 @@ TEST(DeviceContentInspection, AReadCompletingAfterTheDeadlineIsNotSuccessful) {
     });
     ASSERT_FALSE(inspected);
     EXPECT_EQ(inspected.error().code, "device_inspection_limit");
+}
+
+TEST(DeviceContentInspection, DamagedSfsAtSelectedTargetAllowsReformatWhileDamagedCarrierStartBlocksSlice) {
+    // 2 MiB carrier: [0, 1 MiB) holds a valid 1 MiB SFS (SCSI 0); [1 MiB, 2 MiB) holds a shrunk 2 MiB SFS header (SCSI
+    // 1).
+    const auto valid_1m = axk::plan_hds_initialization(1024U * 1024U, 1U);
+    ASSERT_TRUE(valid_1m);
+    const auto oversized_2m = axk::plan_hds_initialization(2U * 1024U * 1024U, 2U);
+    ASSERT_TRUE(oversized_2m);
+
+    std::vector<std::byte> carrier(2U * 1024U * 1024U, std::byte{});
+    for (const auto &write : valid_1m->writes)
+        std::ranges::copy(write.bytes, carrier.begin() + static_cast<std::ptrdiff_t>(write.offset));
+    for (const auto &write : oversized_2m->writes) {
+        if (write.offset + write.bytes.size() <= 1024U * 1024U)
+            std::ranges::copy(write.bytes, carrier.begin() + static_cast<std::ptrdiff_t>(1024U * 1024U + write.offset));
+    }
+
+    axk::MemoryReader reader(carrier);
+    const axk::app::DeviceTargetDescription slice1{"1", "SCSI 1", 1024U * 1024U, 1024U * 1024U, 512U, false, {}};
+    const auto inspected_slice1 = axk::app::device_detail::inspect_contents(reader, slice1);
+    ASSERT_TRUE(inspected_slice1) << inspected_slice1.error().message;
+    EXPECT_TRUE(inspected_slice1->complete);
+    EXPECT_FALSE(inspected_slice1->crosses_target);
+    EXPECT_TRUE(std::ranges::any_of(inspected_slice1->contents, [](const auto &entry) {
+        return entry.type == "Yamaha SFS (damaged or inconsistent)" && entry.offset == 1024U * 1024U;
+    }));
+    EXPECT_TRUE(std::ranges::any_of(inspected_slice1->warnings, [](const std::string &w) {
+        return w.find("Formatting will replace it within the selected target") != std::string::npos;
+    }));
+
+    // Corrupting SCSI 0's SFS header (outside slice 1) MUST still set complete=false when inspecting slice 1.
+    auto broken_carrier = carrier;
+    broken_carrier[512U] = std::byte{0xff};
+    axk::MemoryReader broken_reader(std::move(broken_carrier));
+    const auto blocked_slice1 = axk::app::device_detail::inspect_contents(broken_reader, slice1);
+    ASSERT_TRUE(blocked_slice1);
+    EXPECT_FALSE(blocked_slice1->complete);
+
+    // Whole-disk formatting of a damaged SFS at offset 0 remains complete with a clear warning.
+    const axk::app::DeviceTargetDescription whole{"disk", "Disk", 0U, broken_reader.size(), 512U, false, {}};
+    const auto inspected_whole = axk::app::device_detail::inspect_contents(broken_reader, whole);
+    ASSERT_TRUE(inspected_whole);
+    EXPECT_TRUE(inspected_whole->complete);
+    EXPECT_TRUE(std::ranges::any_of(inspected_whole->warnings, [](const std::string &w) {
+        return w.find("Formatting will replace it within the selected target") != std::string::npos;
+    }));
 }

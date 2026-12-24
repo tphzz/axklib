@@ -3,6 +3,7 @@
 #include "axklib/catalog.hpp"
 #include "axklib/package_archive.hpp"
 #include "axklib/sfs.hpp"
+#include "axklib/writer.hpp"
 
 #include <array>
 #include <cstddef>
@@ -497,5 +498,56 @@ TEST_F(DeviceFormat, SameConnectionReformatClearsContentWriteBlockWithoutPoisoni
     ASSERT_TRUE(cleared_status) << cleared_status.error().message;
     EXPECT_FALSE(cleared_status->targets.front().read_only);
     EXPECT_TRUE(cleared_status->targets.front().notices.empty());
+}
+
+TEST_F(DeviceFormat, FormatsScsiSliceContainingShrunkDamagedSfsWithoutTouchingPreviousSlice) {
+    const auto valid_slice0 = axk::plan_hds_initialization(1024U * 1024U, 1U);
+    ASSERT_TRUE(valid_slice0);
+    const auto shrunk_slice1 = axk::plan_hds_initialization(2U * 1024U * 1024U, 2U);
+    ASSERT_TRUE(shrunk_slice1);
+
+    provider->disk->changes.clear();
+    for (const auto &write : valid_slice0->writes)
+        provider->disk->put(write.offset, write.bytes);
+    for (const auto &write : shrunk_slice1->writes) {
+        if (write.offset + write.bytes.size() <= 1024U * 1024U)
+            provider->disk->put(1024U * 1024U + write.offset, write.bytes);
+    }
+    provider->custom_targets = {{"0", "SCSI 0", 0U, 1024U * 1024U, 512U, false, {}},
+                                {"1", "SCSI 1", 1024U * 1024U, 1024U * 1024U, 512U, false, {}}};
+    connect();
+
+    const auto inspected = formats->inspect({{"sessionId", session.session_id}, {"targetId", "1"}}, context);
+    ASSERT_TRUE(inspected) << inspected.error().message;
+    EXPECT_TRUE(inspected->at("complete").get<bool>());
+    EXPECT_TRUE(inspected->at("blockedReasons").empty()) << inspected->at("blockedReasons").dump();
+
+    const auto plan = formats->plan({{"sessionId", session.session_id},
+                                     {"inspectionToken", inspected->at("inspectionToken")},
+                                     {"partitionCount", 1}},
+                                    context);
+    ASSERT_TRUE(plan) << plan.error().message;
+    const auto input = consent(*plan);
+    {
+        auto admitted = formats->admit(input, context);
+        ASSERT_TRUE(admitted) << admitted.error().message;
+        const auto formatted = formats->execute(input, context);
+        ASSERT_TRUE(formatted) << formatted.error().message;
+    }
+
+    // SCSI 1 is now a valid 1 MiB SFS and SCSI 0 remains completely valid and intact.
+    const auto slice1_source = devices->open_source(session.session_id, "1", context.owner_id);
+    ASSERT_TRUE(slice1_source) << slice1_source.error().message;
+    const auto slice1_image = axk::open_image(slice1_source->reader, {});
+    ASSERT_TRUE(slice1_image) << slice1_image.error().message;
+    EXPECT_EQ(slice1_image->partitions().size(), 1U);
+    EXPECT_TRUE(slice1_image->diagnostics().empty());
+
+    const auto slice0_source = devices->open_source(session.session_id, "0", context.owner_id);
+    ASSERT_TRUE(slice0_source) << slice0_source.error().message;
+    const auto slice0_image = axk::open_image(slice0_source->reader, {});
+    ASSERT_TRUE(slice0_image) << slice0_image.error().message;
+    EXPECT_EQ(slice0_image->partitions().size(), 1U);
+    EXPECT_TRUE(slice0_image->diagnostics().empty());
 }
 } // namespace device_format_test

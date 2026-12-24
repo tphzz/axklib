@@ -110,7 +110,8 @@ class Inspector {
         if (!head)
             return std::unexpected(head.error());
         if (magic(*head, 0, "YAMAHA_dev3")) {
-            if (auto checked = sfs(base, size); !checked)
+            const bool starts_at_selected_target = base == target_.offset && partition_tables;
+            if (auto checked = sfs(base, size, starts_at_selected_target); !checked)
                 return checked;
         } else {
             for (const auto &[offset, value, type] :
@@ -179,17 +180,22 @@ class Inspector {
         std::uint64_t length_;
     };
 
-    Result<void> sfs(std::uint64_t base, std::uint64_t size) {
+    Result<void> sfs(std::uint64_t base, std::uint64_t size, bool starts_at_selected_target) {
         auto view = std::make_shared<View>(*this, base, size);
         auto opened = inspect_sfs_layout(*view, cancellation_);
         if (view->failure)
             return std::unexpected(*view->failure);
         const auto declared = opened ? opened->declared_size_bytes : 0U;
         if (!opened || declared > size) {
-            result.complete = false;
+            if (!starts_at_selected_target)
+                result.complete = false;
             add({"filesystem-signature", "Yamaha SFS (damaged or inconsistent)", {}, base, size, false});
-            warning(!opened ? std::format("Yamaha SFS metadata is damaged or inconsistent ({})", opened.error().message)
-                            : "Yamaha SFS metadata is damaged or inconsistent (declared extent exceeds target size)");
+            const auto detail = !opened ? opened.error().message : std::string{"declared extent exceeds target size"};
+            warning(starts_at_selected_target
+                        ? std::format("Yamaha SFS metadata is damaged or inconsistent ({}). Formatting will replace it "
+                                      "within the selected target.",
+                                      detail)
+                        : std::format("Yamaha SFS metadata is damaged or inconsistent ({})", detail));
             return {};
         }
         add({"filesystem", "Yamaha SFS", {}, base, declared, true});

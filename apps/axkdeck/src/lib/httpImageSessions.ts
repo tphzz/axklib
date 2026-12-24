@@ -43,6 +43,7 @@ import type {
     SystemProgramContexts,
     ImageValidationIssue,
     ImageOpenOptions,
+    CloseImageOptions,
     ImageSessionExtentLayoutRepairDestination,
     JobState,
     ObjectDeletionInspection,
@@ -217,7 +218,8 @@ export class HttpImageSessions {
         try {
             return await this.openedImage(sessionId, summary);
         } catch (error) {
-            await this.close(sessionId).catch(() => undefined);
+            const closeOptions = options.preserveDeviceSessionOnFailure ? { releaseDeviceSession: false } : undefined;
+            await this.close(sessionId, closeOptions).catch(() => undefined);
             throw error;
         }
     }
@@ -432,7 +434,7 @@ export class HttpImageSessions {
         return result;
     }
 
-    async close(sessionId: number): Promise<void> {
+    async close(sessionId: number, options?: CloseImageOptions): Promise<void> {
         const session = this.sessions.get(sessionId);
         if (!session) return;
         try {
@@ -445,6 +447,7 @@ export class HttpImageSessions {
         this.sessions.delete(sessionId);
         const source = session.source;
         if (
+            options?.releaseDeviceSession !== false &&
             source.kind === 'device' &&
             ![...this.sessions.values()].some(
                 (other) =>

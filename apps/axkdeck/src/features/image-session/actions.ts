@@ -8,6 +8,10 @@ export type ImageSessionPreparation = (
     onProgress?: (progress: NonNullable<JobState['progress']>) => void,
 ) => Promise<void>;
 
+export interface ImageSessionOpenOptions {
+    preserveDeviceSessionOnFailure?: boolean;
+}
+
 export interface ImageSessionSnapshot {
     sessionId: number | null;
     location: ImageLocation | null;
@@ -19,7 +23,7 @@ export class ImageSessionController {
     private snapshotValue: ImageSessionSnapshot = { sessionId: null, location: null, opening: false };
     private disposed = false;
     private activeOpen: AbortController | null = null;
-    private readonly pendingOpenCleanup = new Set<number>();
+    private readonly pendingOpenCleanup = new Map<number, boolean>();
 
     constructor(
         private readonly transport: SessionTransport,
@@ -35,6 +39,7 @@ export class ImageSessionController {
         locations: ImageLocation[],
         onUpdate?: (job: JobState) => void,
         prepare?: ImageSessionPreparation,
+        options?: ImageSessionOpenOptions,
     ): Promise<OpenedImage | null> {
         if (this.disposed) throw new Error('Image session controller is disposed');
         if (this.pendingOpenCleanup.size) await this.cleanupOpen();
@@ -55,6 +60,7 @@ export class ImageSessionController {
             let opened = await this.transport.openImage(locations, {
                 signal: abortController.signal,
                 onUpdate,
+                ...(options?.preserveDeviceSessionOnFailure ? { preserveDeviceSessionOnFailure: true } : {}),
             });
             candidateSessionId = opened.sessionId;
             if (!current()) return null;
@@ -79,7 +85,7 @@ export class ImageSessionController {
         } finally {
             try {
                 if (candidateSessionId !== null) {
-                    this.pendingOpenCleanup.add(candidateSessionId);
+                    this.pendingOpenCleanup.set(candidateSessionId, !options?.preserveDeviceSessionOnFailure);
                     await this.cleanupOpen();
                 }
             } catch (error) {
@@ -95,8 +101,9 @@ export class ImageSessionController {
     }
 
     async cleanupOpen(): Promise<void> {
-        for (const sessionId of this.pendingOpenCleanup) {
-            await this.transport.closeImage(sessionId);
+        for (const [sessionId, releaseDeviceSession] of this.pendingOpenCleanup) {
+            if (releaseDeviceSession) await this.transport.closeImage(sessionId);
+            else await this.transport.closeImage(sessionId, { releaseDeviceSession: false });
             this.pendingOpenCleanup.delete(sessionId);
         }
     }

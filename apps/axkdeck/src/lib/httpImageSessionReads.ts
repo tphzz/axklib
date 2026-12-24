@@ -16,6 +16,7 @@ import type {
     OpenedImage,
     ImageValidationIssue,
     ImageOpenOptions,
+    CloseImageOptions,
     RelationshipPage,
     RelationshipPageFilter,
     SystemProgramContexts,
@@ -171,7 +172,7 @@ export class HttpImageSessionReads {
         return this.imageSessions.startProgramAssignmentCleanup(sessionId, contentScopeId, assignments);
     }
 
-    closeImage(sessionId: number): Promise<void> {
-        return this.imageSessions.close(sessionId);
+    closeImage(sessionId: number, options?: CloseImageOptions): Promise<void> {
+        return this.imageSessions.close(sessionId, options);
     }
 }

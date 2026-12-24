@@ -17,6 +17,15 @@ function server() {
         const { port, pathname } = new URL(url);
         expect(new Headers(init.headers).get('Authorization')).toBe('Bearer test');
         calls.push(`${port} ${init.method} ${pathname}${init.keepalive ? ' keepalive' : ''}`);
+        if (pathname.endsWith('/system/capabilities'))
+            return Response.json({
+                data: {
+                    apiVersion: 'v1',
+                    operations: [
+                        { id: 'devices.close', method: 'POST', route: '/api/v1/device-close', implemented: true },
+                    ],
+                },
+            });
         if (init.method === 'DELETE' || pathname.endsWith('/device-close')) {
             if (init.keepalive) throw new TypeError('Window was unloaded');
             if (busy)
@@ -114,4 +123,25 @@ it('releases departed physical device sessions on page exit and reload recovery'
         '4000 POST /api/v1/images',
     ]);
     await next.closeImage(opened.sessionId);
+});
+
+it('preserves the owned device session when closeImage opts out of releasing it', async () => {
+    const { calls } = server();
+    const client = transport();
+    const opened = await client.openImage([
+        { kind: 'device', reference: { sessionId: 'v6-preview', targetId: '1' }, displayName: 'SCSI ID 1' },
+    ]);
+    await client.closeImage(opened.sessionId, { releaseDeviceSession: false });
+    expect(calls).toEqual(['4000 POST /api/v1/images', '4000 DELETE /api/v1/images/image-1']);
+
+    const reopened = await client.openImage([
+        { kind: 'device', reference: { sessionId: 'v6-preview', targetId: '1' }, displayName: 'SCSI ID 1' },
+    ]);
+    await client.closeImage(reopened.sessionId);
+    expect(calls.slice(-4)).toEqual([
+        '4000 POST /api/v1/images',
+        '4000 DELETE /api/v1/images/image-2',
+        '4000 GET /api/v1/system/capabilities',
+        '4000 POST /api/v1/device-close',
+    ]);
 });

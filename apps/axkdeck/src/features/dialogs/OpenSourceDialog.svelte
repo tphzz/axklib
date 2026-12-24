@@ -37,6 +37,7 @@
                           });
                       }
                     : undefined,
+                { preserveDeviceSessionOnFailure: true },
             );
             if (
                 devices.images.location?.kind === 'device' &&

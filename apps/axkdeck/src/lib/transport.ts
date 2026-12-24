@@ -459,6 +459,10 @@ export type ConnectionMode = 'local' | 'remote' | 'unavailable';
 export interface ImageOpenOptions {
     signal?: AbortSignal;
     onUpdate?: (job: JobState) => void;
+    preserveDeviceSessionOnFailure?: boolean;
+}
+export interface CloseImageOptions {
+    releaseDeviceSession?: boolean;
 }
 
 export interface ImageTransport
@@ -506,7 +510,7 @@ export interface ImageTransport
     ): Promise<RelationshipPage>;
     systemProgramContexts(sessionId: number, partitionIndex: number): Promise<SystemProgramContexts>;
     allocationMapReference(sessionId: number): Promise<AllocationMapReference>;
-    closeImage(sessionId: number): Promise<void>;
+    closeImage(sessionId: number, options?: CloseImageOptions): Promise<void>;
     startVolumeMutations(sessionId: number, mutations: VolumeMutation[]): Promise<JobState>;
     startPartitionMutation(sessionId: number, mutation: PartitionMutation): Promise<JobState>;
     startObjectRename(sessionId: number, mutation: ObjectRenameMutation): Promise<JobState>;

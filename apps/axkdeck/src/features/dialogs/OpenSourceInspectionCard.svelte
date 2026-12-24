@@ -76,11 +76,10 @@
             {#if inspection.openable && !inspection.writable}
                 <p class="inspection-guidance">
                     {#if sourceTab === 'Device'}
-                        Open read-only to inspect or export surviving partitions before recreating or re-initializing
-                        the card.
+                        Open read-only to inspect or export surviving partitions, or reformat this card via Create.
                     {:else}
-                        Open read-only to inspect or export surviving partitions, or restore the original target size in
-                        scsi2sd-util before writing or reformatting.
+                        Open read-only to inspect or export surviving partitions, restore the original target size in
+                        scsi2sd-util, or reformat this target via Create.
                     {/if}
                 </p>
             {/if}

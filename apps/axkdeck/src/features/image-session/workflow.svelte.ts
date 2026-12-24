@@ -21,7 +21,7 @@ import { ImageOpenDiagnostics } from './diagnostics';
 import type { SessionCollaborators } from './collaborators';
 import type { PickerController } from '../dialogs/picker';
 import type { ExportCompanionRetry } from '../export/workflow.svelte';
-import { ImageSessionController, type ImageSessionPreparation } from './actions';
+import { ImageSessionController, type ImageSessionOpenOptions, type ImageSessionPreparation } from './actions';
 import { allocationBlockerKey } from './validationStatus';
 import { applyOpenedImage } from './openedImageMetadata';
 
@@ -223,6 +223,7 @@ export class ImageSessionWorkflow {
         locations: ImageLocation[],
         preferred?: { partitionIndex: number; volumeName?: string },
         prepare?: ImageSessionPreparation,
+        options?: ImageSessionOpenOptions,
     ): Promise<void> {
         if (!(await this.confirmEditorLeave())) return;
         const location = locations[0];
@@ -235,6 +236,7 @@ export class ImageSessionWorkflow {
                 locations,
                 (job) => this.updateOpenProgress(requestId, job),
                 prepare,
+                options,
             );
             if (!opened || requestId !== this.nextOpenRequestId - 1) return;
             this.openProgressCancellable = false;
