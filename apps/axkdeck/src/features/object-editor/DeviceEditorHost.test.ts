@@ -436,4 +436,47 @@ describe('Sample editor workspace navigation', () => {
         expect(view.getByText('Comparing 2 Samples').getAttribute('title')).toBe('Editing Sample B only');
         expect(transport.startObjectParameterEdit).not.toHaveBeenCalled();
     });
+
+    it('preserves workflow.visible when unmounting because the lower zone detached, and clears it on normal close', async () => {
+        const transport = {
+            objectDetail: vi.fn(async (_: number, id: string) => detail(id)),
+            startObjectParameterEdit: vi.fn(),
+            waitForJob: vi.fn(),
+        };
+        const workflow = new ObjectEditorWorkflow({
+            transport,
+            refresh: vi.fn().mockResolvedValue(undefined),
+            stopPlayback: vi.fn(),
+            status: vi.fn(),
+        });
+        let detached = false;
+        const lowerZone = {
+            available: true,
+            get detached() {
+                return detached;
+            },
+            isDetachedWindow: false,
+            get canDetach() {
+                return !detached;
+            },
+            detach: vi.fn(),
+            reattach: vi.fn(),
+            focus: vi.fn(),
+        };
+        const view = render(DeviceEditorHostHarness, { workflow, lowerZone });
+        await view.findByRole('tab', { name: 'Trim/Loop' });
+        expect(workflow.visible).toBe(true);
+
+        detached = true;
+        await view.rerender({ visible: false });
+        expect(workflow.visible).toBe(true);
+
+        detached = false;
+        await view.rerender({ visible: true });
+        await view.findByRole('tab', { name: 'Trim/Loop' });
+        expect(workflow.visible).toBe(true);
+
+        await view.rerender({ visible: false });
+        expect(workflow.visible).toBe(false);
+    });
 });

@@ -104,6 +104,9 @@ export class LowerZoneClient {
     private localSeq = 0;
     private lastOwner = '';
     private lastDocIdentity = '';
+    private lastDetailJson = '';
+    private lastPreviewDetailJson = '';
+    private lastTitle = '';
     private lastSelectionJson = 'null';
     private lastMultiPartJson = 'null';
     private stopListen: (() => void) | undefined;
@@ -142,6 +145,9 @@ export class LowerZoneClient {
             pending.reject(new Error('Detached editor closed'));
         }
         this.pendingRpc.clear();
+        this.lastTitle = '';
+        this.lastDetailJson = '';
+        this.lastPreviewDetailJson = '';
     }
 
     private stopReadyTimer(): void {
@@ -267,6 +273,8 @@ export class LowerZoneClient {
         } else {
             title = `Editor${ctx.imageName ? ` — ${ctx.imageName}` : ''} · axkdeck`;
         }
+        if (title === this.lastTitle) return;
+        this.lastTitle = title;
         void this.adapter.setTitle?.(title);
     }
 
@@ -278,9 +286,13 @@ export class LowerZoneClient {
         if (!snapshot) {
             this.activeDocument = null;
             this.lastDocIdentity = '';
+            this.lastDetailJson = '';
+            this.lastPreviewDetailJson = '';
             return;
         }
         const identity = `${snapshot.sessionId}:${snapshot.objectId}:${snapshot.detail.editing?.profile ?? ''}`;
+        const detailJson = JSON.stringify(snapshot.detail);
+        const previewDetailJson = snapshot.previewDetail ? JSON.stringify(snapshot.previewDetail) : '';
         const payloadChanged =
             this.activeDocument?.detail?.editing?.payloadSha256 !== snapshot.detail.editing?.payloadSha256 ||
             this.activeDocument?.detail?.image.revision !== snapshot.detail.image.revision;
@@ -292,25 +304,28 @@ export class LowerZoneClient {
             }
             this.activeDocument = createRemoteDocument(snapshot, scope, (cmd) => this.sendMutation(cmd));
             this.lastDocIdentity = identity;
+            this.lastDetailJson = detailJson;
+            this.lastPreviewDetailJson = previewDetailJson;
             return;
         }
         const doc = this.activeDocument;
-        doc.detail = snapshot.detail;
+        if (detailJson !== this.lastDetailJson) {
+            doc.detail = snapshot.detail;
+            this.lastDetailJson = detailJson;
+        }
         doc.conflict = snapshot.conflict;
         doc.status = snapshot.status;
         doc.phase = snapshot.phase;
         doc.jobId = snapshot.jobId;
         if (!snapshot.previewDetail) {
-            doc.previewDetail = null;
+            if (doc.previewDetail !== null) doc.previewDetail = null;
+            this.lastPreviewDetailJson = '';
             doc.previewStatus = snapshot.previewStatus;
-        } else if (
-            !doc.previewDetail ||
-            doc.previewDetail.object.id !== snapshot.previewDetail.object.id ||
-            doc.previewDetail.image.revision !== snapshot.previewDetail.image.revision
-        ) {
-            doc.previewDetail = snapshot.previewDetail;
-            doc.previewStatus = snapshot.previewStatus;
-        } else if (snapshot.previewStatus) {
+        } else {
+            if (previewDetailJson !== this.lastPreviewDetailJson) {
+                doc.previewDetail = snapshot.previewDetail;
+                this.lastPreviewDetailJson = previewDetailJson;
+            }
             doc.previewStatus = snapshot.previewStatus;
         }
         if (hostCaughtUp || payloadChanged) {

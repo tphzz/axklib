@@ -72,16 +72,24 @@ function createPairedAdapters() {
     const focus = vi.fn(async () => undefined);
     const focusMain = vi.fn(async () => undefined);
     const authorizeAudition = vi.fn(async () => undefined);
+    const setTitle = vi.fn(async (title: string) => {
+        lastTitle = title;
+    });
+    const publish = vi.fn(async (message: LowerZoneStateMessage) => {
+        const cloned = JSON.parse(JSON.stringify(message)) as LowerZoneStateMessage;
+        for (const handler of stateHandlers) handler(cloned);
+    });
+    const send = vi.fn(async (command: LowerZoneCommand) => {
+        const cloned = JSON.parse(JSON.stringify(command)) as LowerZoneCommand;
+        for (const handler of commandHandlers) handler(cloned);
+    });
 
     const host: LowerZoneHostAdapter = {
         open,
         close,
         focus,
         focusMain,
-        publish: async (message) => {
-            const cloned = JSON.parse(JSON.stringify(message)) as LowerZoneStateMessage;
-            for (const handler of stateHandlers) handler(cloned);
-        },
+        publish,
         authorizeAudition,
         listenCommands: async (handler) => {
             commandHandlers.add(handler);
@@ -94,18 +102,13 @@ function createPairedAdapters() {
     };
 
     const windowAdapter: LowerZoneWindowAdapter = {
-        send: async (command) => {
-            const cloned = JSON.parse(JSON.stringify(command)) as LowerZoneCommand;
-            for (const handler of commandHandlers) handler(cloned);
-        },
+        send,
         listenState: async (handler) => {
             stateHandlers.add(handler);
             return () => stateHandlers.delete(handler);
         },
         readAuditionBytes: vi.fn(async () => new ArrayBuffer(0)),
-        setTitle: async (title) => {
-            lastTitle = title;
-        },
+        setTitle,
     };
 
     return {
@@ -116,6 +119,9 @@ function createPairedAdapters() {
         focus,
         focusMain,
         authorizeAudition,
+        publish,
+        send,
+        setTitle,
         isOpened: () => opened,
         lastTitle: () => lastTitle,
         triggerExternalClose: () => {
@@ -372,15 +378,32 @@ describe('LowerZoneClient snapshot reference stability and active-object remote 
         await pair.host.publish(msg(1, null));
         expect(client.activeDocument?.draft).toBeInstanceOf(RemoteEditorDraft);
         const firstValuesRef = client.activeDocument!.draft.values;
+        const firstDetailRef = client.activeDocument!.detail;
+        expect(pair.setTitle).toHaveBeenCalledTimes(1);
 
-        // Playhead update with same draftRevision must preserve storedValues reference (B2).
+        // Playhead update with unchanged detail and draftRevision must preserve both
+        // storedValues and detail references and must not spam setTitle IPC.
         await pair.host.publish(msg(2, 42));
         expect(client.activeDocument!.draft.values).toBe(firstValuesRef);
+        expect(client.activeDocument!.detail).toBe(firstDetailRef);
+        expect(pair.setTitle).toHaveBeenCalledTimes(1);
+
+        // When detail actually changes, doc.detail updates to the new object.
+        const updatedDetail = {
+            ...detail,
+            image: { revision: 2 },
+        } as unknown as ObjectDetail;
+        await pair.host.publish({
+            ...msg(3, 42),
+            document: { ...baseSnapshot, detail: updatedDetail },
+        });
+        expect(client.activeDocument!.detail).not.toBe(firstDetailRef);
+        expect(client.activeDocument!.detail?.image.revision).toBe(2);
 
         // Switching selection to s2 while document is still null must NOT return a dead non-remote doc (B3).
         const workflow = client.createWorkflowProxy();
         await pair.host.publish({
-            ...msg(3, null),
+            ...msg(4, null),
             selection: { kind: 'sample', item: { objectId: 's2', name: 'Sample s2' } } as unknown as InspectorSelection,
             document: null,
         });
@@ -388,5 +411,172 @@ describe('LowerZoneClient snapshot reference stability and active-object remote 
         expect(pendingLoad).toBeNull();
 
         client.dispose();
+    });
+
+    it('stops after one TrimLoop waveform refinement RPC and keeps detached playback alive across playhead ticks', async () => {
+        const pair = createPairedAdapters();
+        const refinedBins = Array.from({ length: 100 }, () => ({ minimum: -0.5, maximum: 0.5 }));
+        const previewSpy = vi.fn(async () => ({
+            imageId: 'img-1',
+            documentId: 'doc-1',
+            revision: 1,
+            objectId: 'sample-1',
+            lanes: [{ role: 'mono', sampleRate: 44100, storedFrameCount: 100, bins: refinedBins }],
+        }));
+        const transport = {
+            objectDetail: vi.fn(async (_sessionId: number, id: string) => sampleDetail(id)),
+            preview: previewSpy,
+            audioIdentity: vi.fn(() => ({ imageId: 'img-1', documentId: 'doc-1', revision: 1 })),
+        } as unknown as ImageTransport;
+        const editors = new ObjectEditorWorkflow({
+            transport,
+            refresh: vi.fn(async () => undefined),
+            stopPlayback: vi.fn(),
+            status: vi.fn(),
+        });
+        const auditionState = { objectId: null as string | null, status: 'idle', playheadFrame: 0, draft: false };
+        const audition = {
+            get state() {
+                return auditionState;
+            },
+            autoplay: false,
+            unlock: vi.fn(),
+            stop: vi.fn(async () => undefined),
+            playPrepared: vi.fn(async () => undefined),
+            seekPrepared: vi.fn(),
+        } as unknown as AuditionWorkflow;
+        const controller = new LowerZoneController({
+            transport,
+            editors,
+            audition,
+            mappings: [],
+            mappingAudio: { play: vi.fn(), release: vi.fn() } as unknown as MappingAudition,
+            sessionId: () => 1,
+        });
+        await controller.connect(pair.host);
+
+        const doc = (await editors.load(1, 'sample-1'))!;
+        const selection = {
+            kind: 'sample',
+            item: { objectId: 'sample-1', name: 'Sample sample-1' },
+            preview: {
+                previewState: 'ready',
+                preview: {
+                    lanes: [
+                        {
+                            role: 'mono',
+                            sampleRate: 44100,
+                            storedFrameCount: 100,
+                            bins: [{ minimum: -0.2, maximum: 0.2 }],
+                        },
+                    ],
+                },
+            },
+        } as unknown as InspectorSelection;
+        controller.activeDocument = doc;
+        controller.setWorkspaceMeta({
+            mode: 'device',
+            documentFormatId: 'yamaha.a-series',
+            workspaceView: 'samples',
+            imageName: 'test.hds',
+            volumeName: 'Vol',
+            liveUsbAccess: null,
+            selection,
+        });
+
+        controller.detach();
+        const view = render(DetachedLowerZoneWindow, { adapter: pair.windowAdapter });
+        await view.findByRole('tab', { name: 'Trim/Loop' });
+
+        // Wait well past TrimLoop's 100 ms refinement timer; refinement must run once and stay settled.
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        expect(previewSpy).toHaveBeenCalledTimes(1);
+
+        // Simulate active detached playback + multiple playhead ticks; detached window must NOT send auditionStop.
+        pair.send.mockClear();
+        auditionState.objectId = 'sample-1';
+        auditionState.status = 'playing';
+        auditionState.draft = true;
+        auditionState.playheadFrame = 10;
+        await controller.publishNow();
+        auditionState.playheadFrame = 30;
+        await controller.publishNow();
+        auditionState.playheadFrame = 60;
+        await controller.publishNow();
+        await new Promise((resolve) => setTimeout(resolve, 50));
+
+        const stopCommands = pair.send.mock.calls.filter(([cmd]) => cmd.kind === 'auditionStop');
+        expect(stopCommands).toHaveLength(0);
+
+        view.unmount();
+        controller.dispose();
+    });
+
+    it('gates publishIfChanged until open resolves and cleans up cleanly on open failure or early reattach', async () => {
+        const pair = createPairedAdapters();
+        let resolveOpen!: () => void;
+        let rejectOpen!: (error: Error) => void;
+        let openCall = 0;
+        pair.open.mockImplementation(
+            () =>
+                new Promise<void>((resolve, reject) => {
+                    openCall++;
+                    resolveOpen = resolve;
+                    rejectOpen = reject;
+                }),
+        );
+        const onStatus = vi.fn();
+        const transport = {
+            objectDetail: vi.fn(async (_sessionId: number, id: string) => sampleDetail(id)),
+            audioIdentity: vi.fn(() => ({ imageId: 'img-1', documentId: 'doc-1', revision: 1 })),
+        } as unknown as ImageTransport;
+        const editors = new ObjectEditorWorkflow({
+            transport,
+            refresh: vi.fn(async () => undefined),
+            stopPlayback: vi.fn(),
+            status: vi.fn(),
+        });
+        const audition = {
+            state: { objectId: null, status: 'idle', playheadFrame: 0 },
+            autoplay: false,
+            unlock: vi.fn(),
+            stop: vi.fn(async () => undefined),
+            playPrepared: vi.fn(async () => undefined),
+            seekPrepared: vi.fn(),
+        } as unknown as AuditionWorkflow;
+        const controller = new LowerZoneController({
+            transport,
+            editors,
+            audition,
+            mappings: [],
+            mappingAudio: { play: vi.fn(), release: vi.fn() } as unknown as MappingAudition,
+            sessionId: () => 1,
+            onStatus,
+        });
+        await controller.connect(pair.host);
+
+        editors.visible = true;
+        controller.detach();
+        expect(openCall).toBe(1);
+        controller.publishIfChanged();
+        expect(pair.publish).not.toHaveBeenCalled();
+
+        // Reattach before open resolves: stale resolution must not publish.
+        controller.reattach();
+        resolveOpen();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(pair.publish).not.toHaveBeenCalled();
+        expect(controller.detached).toBe(false);
+
+        // Failed open rolls back detached state and clears editors.visible.
+        editors.visible = true;
+        controller.detach();
+        rejectOpen(new Error('window creation failed'));
+        await waitFor(() => expect(controller.detached).toBe(false));
+        expect(editors.visible).toBe(false);
+        expect(onStatus).toHaveBeenCalledWith(expect.stringContaining('Window creation failed'));
+
+        controller.dispose();
     });
 });

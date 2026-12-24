@@ -50,6 +50,13 @@ async function resumeWithin(context: AudioContext, timeoutMs = resumeTimeoutMs):
     }
 }
 
+function isLinuxDesktopWebview(): boolean {
+    if (typeof window === 'undefined' || !('__TAURI_INTERNALS__' in window)) return false;
+    const platform = typeof navigator !== 'undefined' ? navigator.platform || '' : '';
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+    return /Linux/i.test(platform || ua) && !/Android/i.test(ua);
+}
+
 export class HeldVoices {
     private request: VoiceRequest | null = null;
     get sessionId(): number | undefined {
@@ -61,6 +68,10 @@ export class HeldVoices {
         private readonly update: (state: AuditionState) => void,
     ) {}
     unlock(): void {
+        // WebKitGTK configures AutoplayPolicy::Allow and synchronously opens a GStreamer
+        // audio sink in `new AudioContext()`, which blocks the web process if the Linux
+        // audio daemon is wedged. Defer AudioContext creation until actual playback.
+        if (isLinuxDesktopWebview()) return;
         void this.context()
             .resume()
             .catch(() => {});

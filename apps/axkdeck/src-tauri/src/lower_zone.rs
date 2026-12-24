@@ -326,19 +326,26 @@ pub(crate) async fn open_lower_zone(
     created.on_window_event(move |event| {
         let state = event_app.state::<LowerZoneState>();
         match event {
-            tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+            tauri::WindowEvent::Moved(_) => {
                 if let Some(bounds) = capture_webview_bounds(&event_window) {
                     state.record_bounds(bounds);
+                }
+            }
+            tauri::WindowEvent::Resized(size) => {
+                if size.width > 0 && size.height > 0 {
+                    if let Some(bounds) = capture_webview_bounds(&event_window) {
+                        state.record_bounds(bounds);
+                    }
                 }
             }
             tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed => {
                 if let Some(bounds) = capture_webview_bounds(&event_window) {
                     state.record_bounds(bounds);
                 }
-                if state.consume_external_close(generation) {
-                    if let Some(main) = event_app.get_webview_window("main") {
-                        let _ = main.emit("lower-zone-reattached", ());
-                    }
+                if state.consume_external_close(generation)
+                    && event_app.get_webview_window("main").is_some()
+                {
+                    let _ = event_app.emit_to("main", "lower-zone-reattached", ());
                 }
             }
             _ => {}
@@ -399,9 +406,8 @@ pub(crate) fn publish_lower_zone(
     if encoded.len() > MAX_SNAPSHOT_BYTES {
         return Err("Detached editor snapshot is too large".to_owned());
     }
-    if let Some(editor) = app.get_webview_window(WINDOW_LABEL) {
-        editor
-            .emit("lower-zone-state", &message)
+    if app.get_webview_window(WINDOW_LABEL).is_some() {
+        app.emit_to(WINDOW_LABEL, "lower-zone-state", &message)
             .map_err(|error| error.to_string())?;
     }
     Ok(())
@@ -415,10 +421,10 @@ pub(crate) fn command_lower_zone(
 ) -> Result<(), String> {
     require_window(window.label(), WINDOW_LABEL)?;
     validate_command_payload(&command)?;
-    let main = app
-        .get_webview_window("main")
-        .ok_or_else(|| "The main workspace window is closed".to_owned())?;
-    main.emit("lower-zone-command", &command)
+    if app.get_webview_window("main").is_none() {
+        return Err("The main workspace window is closed".to_owned());
+    }
+    app.emit_to("main", "lower-zone-command", &command)
         .map_err(|error| error.to_string())
 }
 

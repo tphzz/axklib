@@ -74,6 +74,8 @@ export class LowerZoneController implements LowerZoneShellContext {
     private draftPlayRequest = 0;
     private activeMappingTokens = new Set<string>();
     private lastPublishedKey = '';
+    private windowOpen = false;
+    private openGeneration = 0;
     private commandQueue: Promise<void> = Promise.resolve();
 
     constructor(private readonly deps: ControllerDependencies) {}
@@ -109,6 +111,8 @@ export class LowerZoneController implements LowerZoneShellContext {
         this.stopPlayheadTimer();
         this.releaseDraftRun();
         this.releaseMappingTokens();
+        this.openGeneration++;
+        this.windowOpen = false;
         if (this.detached && this.adapter) {
             void this.adapter.close().catch(() => undefined);
         }
@@ -132,13 +136,26 @@ export class LowerZoneController implements LowerZoneShellContext {
 
     detach(): void {
         if (!this.available || !this.adapter) return;
+        if (this.detached) {
+            this.focus();
+            return;
+        }
         this.deps.audition.unlock();
+        const generation = ++this.openGeneration;
+        this.windowOpen = false;
         this.detached = true;
         this.lastPublishedKey = '';
         void this.adapter
             .open()
-            .then(() => this.publishNow())
+            .then(() => {
+                if (!this.detached || generation !== this.openGeneration) return;
+                this.windowOpen = true;
+                return this.publishNow();
+            })
             .catch((error) => {
+                if (generation !== this.openGeneration) return;
+                this.windowOpen = false;
+                this.cleanupDetachedState();
                 this.detached = false;
                 this.deps.onStatus?.(`Could not open detached editor window: ${userFacingMessage(error)}`);
             });
@@ -146,6 +163,8 @@ export class LowerZoneController implements LowerZoneShellContext {
 
     reattach(): void {
         if (!this.detached) return;
+        this.openGeneration++;
+        this.windowOpen = false;
         this.cleanupDetachedState();
         this.detached = false;
         void this.adapter?.close().catch(() => undefined);
@@ -162,10 +181,8 @@ export class LowerZoneController implements LowerZoneShellContext {
         }
     }
 
-    publishIfChanged(): void {
-        if (!this.detached || !this.adapter) return;
-        const message = this.buildStateMessage();
-        const key = JSON.stringify({
+    private stateKey(message: LowerZoneStateMessage): string {
+        return JSON.stringify({
             ackedClientSeq: message.ackedClientSeq,
             sessionId: message.sessionId,
             windowContext: message.windowContext,
@@ -180,6 +197,12 @@ export class LowerZoneController implements LowerZoneShellContext {
             editorsLocked: message.editorsLocked,
             audition: message.audition,
         });
+    }
+
+    publishIfChanged(): void {
+        if (!this.detached || !this.windowOpen || !this.adapter) return;
+        const message = this.buildStateMessage();
+        const key = this.stateKey(message);
         if (key === this.lastPublishedKey) return;
         this.lastPublishedKey = key;
         void this.adapter.publish(message).catch(() => undefined);
@@ -188,12 +211,14 @@ export class LowerZoneController implements LowerZoneShellContext {
     async publishNow(reply?: LowerZoneRpcReply): Promise<void> {
         if (!this.detached || !this.adapter) return;
         const message = this.buildStateMessage(reply);
-        if (!reply) this.lastPublishedKey = '';
+        if (!reply) this.lastPublishedKey = this.stateKey(message);
         await this.adapter.publish(message).catch(() => undefined);
     }
 
     private handleExternalReattach(): void {
         if (!this.detached) return;
+        this.openGeneration++;
+        this.windowOpen = false;
         this.cleanupDetachedState();
         this.detached = false;
     }
@@ -341,6 +366,7 @@ export class LowerZoneController implements LowerZoneShellContext {
         }
         switch (command.kind) {
             case 'ready':
+                this.windowOpen = true;
                 await this.publishNow();
                 return;
             case 'reattach':

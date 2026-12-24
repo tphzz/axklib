@@ -192,4 +192,53 @@ describe('layered held voice output', () => {
             vi.useRealTimers();
         }
     });
+    it('unlocks AudioContext on non-Linux-desktop platforms and defers AudioContext creation on Linux desktop WebKitGTK', () => {
+        const { held, context } = setup();
+        held.unlock();
+        expect(context.resume).toHaveBeenCalledTimes(1);
+
+        const originalPlatform = Object.getOwnPropertyDescriptor(navigator, 'platform');
+        const originalUserAgent = Object.getOwnPropertyDescriptor(navigator, 'userAgent');
+        const hadTauri = '__TAURI_INTERNALS__' in window;
+        const originalTauri = (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+        try {
+            Object.defineProperty(window, '__TAURI_INTERNALS__', {
+                value: {},
+                configurable: true,
+                writable: true,
+            });
+            Object.defineProperty(navigator, 'platform', { value: 'Linux x86_64', configurable: true });
+            Object.defineProperty(navigator, 'userAgent', {
+                value: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15',
+                configurable: true,
+            });
+            const lazyContext = vi.fn(() => context as unknown as AudioContext);
+            const linuxHeld = new HeldVoices(lazyContext, () => {}, vi.fn());
+            linuxHeld.unlock();
+            expect(lazyContext).not.toHaveBeenCalled();
+
+            Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: true });
+            Object.defineProperty(navigator, 'userAgent', {
+                value: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15',
+                configurable: true,
+            });
+            linuxHeld.unlock();
+            expect(lazyContext).toHaveBeenCalledTimes(1);
+            expect(context.resume).toHaveBeenCalledTimes(2);
+        } finally {
+            if (originalPlatform) Object.defineProperty(navigator, 'platform', originalPlatform);
+            else delete (navigator as unknown as Record<string, unknown>).platform;
+            if (originalUserAgent) Object.defineProperty(navigator, 'userAgent', originalUserAgent);
+            else delete (navigator as unknown as Record<string, unknown>).userAgent;
+            if (hadTauri) {
+                Object.defineProperty(window, '__TAURI_INTERNALS__', {
+                    value: originalTauri,
+                    configurable: true,
+                    writable: true,
+                });
+            } else {
+                delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+            }
+        }
+    });
 });

@@ -70,7 +70,7 @@
         if (editors) editors.visible = !!navigation;
     });
     onDestroy(() => {
-        if (editors) editors.visible = false;
+        if (editors && !lowerZone?.detached) editors.visible = false;
     });
     $effect(() => {
         const id = sampleId;
