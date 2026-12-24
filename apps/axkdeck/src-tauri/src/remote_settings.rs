@@ -43,7 +43,6 @@ pub struct ServerConnectionManager {
     log_directory: PathBuf,
     state_directory: PathBuf,
     workspace_store: PathBuf,
-    parent_window: Option<u64>,
 }
 
 struct ServerConnectionStateInner {
@@ -71,7 +70,6 @@ impl ServerConnectionState {
         log_directory: PathBuf,
         state_directory: PathBuf,
         workspace_store: PathBuf,
-        parent_window: Option<u64>,
         startup: StartupDiagnostics,
     ) {
         let worker_state = self.clone();
@@ -86,7 +84,6 @@ impl ServerConnectionState {
                         worker_log_directory.clone(),
                         worker_state_directory.clone(),
                         worker_workspace_store.clone(),
-                        parent_window,
                         &startup,
                     )
                 }))
@@ -99,7 +96,6 @@ impl ServerConnectionState {
                         worker_log_directory,
                         worker_state_directory,
                         worker_workspace_store,
-                        parent_window,
                     )
                 });
                 worker_state.complete(manager);
@@ -112,7 +108,6 @@ impl ServerConnectionState {
                 log_directory,
                 state_directory,
                 workspace_store,
-                parent_window,
             ));
         }
     }
@@ -184,7 +179,6 @@ impl ServerConnectionManager {
         log_directory: PathBuf,
         state_directory: PathBuf,
         workspace_store: PathBuf,
-        parent_window: Option<u64>,
         startup: &StartupDiagnostics,
     ) -> Result<Self, String> {
         startup.record(StartupMilestone::CredentialLookupStarted);
@@ -205,14 +199,12 @@ impl ServerConnectionManager {
                     log_directory,
                     state_directory,
                     workspace_store,
-                    parent_window,
                 })
             }
             Ok(None) => Self::local(
                 log_directory,
                 state_directory,
                 workspace_store,
-                parent_window,
                 None,
                 Some(startup),
             ),
@@ -220,7 +212,6 @@ impl ServerConnectionManager {
                 log_directory,
                 state_directory,
                 workspace_store,
-                parent_window,
                 Some(error),
                 Some(startup),
             ),
@@ -231,7 +222,6 @@ impl ServerConnectionManager {
         log_directory: PathBuf,
         state_directory: PathBuf,
         workspace_store: PathBuf,
-        parent_window: Option<u64>,
         secure_storage_error: Option<String>,
         startup: Option<&StartupDiagnostics>,
     ) -> Result<Self, String> {
@@ -240,14 +230,12 @@ impl ServerConnectionManager {
                 &log_directory,
                 &state_directory,
                 &workspace_store,
-                parent_window,
                 startup,
             )?,
             None => ServerSidecar::launch_if_available(
                 &log_directory,
                 &state_directory,
                 &workspace_store,
-                parent_window,
             )?,
         };
         let connection = sidecar.as_ref().map(|server| server.connection().clone());
@@ -258,7 +246,6 @@ impl ServerConnectionManager {
             log_directory,
             state_directory,
             workspace_store,
-            parent_window,
         })
     }
 
@@ -267,7 +254,6 @@ impl ServerConnectionManager {
         log_directory: PathBuf,
         state_directory: PathBuf,
         workspace_store: PathBuf,
-        parent_window: Option<u64>,
     ) -> Self {
         Self {
             sidecar: None,
@@ -276,7 +262,6 @@ impl ServerConnectionManager {
             log_directory,
             state_directory,
             workspace_store,
-            parent_window,
         }
     }
 
@@ -329,7 +314,7 @@ impl ServerConnectionManager {
         delete_remote: D,
     ) -> Result<RemoteServerSettingsView, String>
     where
-        F: FnOnce(&Path, &Path, &Path, Option<u64>) -> Result<Option<ServerSidecar>, String>,
+        F: FnOnce(&Path, &Path, &Path) -> Result<Option<ServerSidecar>, String>,
         D: FnOnce() -> Result<(), String>,
     {
         // Stop and drop any running local sidecar before spawning its replacement so
@@ -342,7 +327,6 @@ impl ServerConnectionManager {
             &self.log_directory,
             &self.state_directory,
             &self.workspace_store,
-            self.parent_window,
         ) {
             Ok(sidecar) => sidecar,
             Err(error) => {
@@ -552,7 +536,6 @@ mod tests {
             PathBuf::from("logs"),
             PathBuf::from("state"),
             PathBuf::from("config/workspaces.json"),
-            None,
         ));
         let settings = result_receiver
             .recv_timeout(Duration::from_secs(1))
@@ -589,11 +572,10 @@ mod tests {
             log_directory: base.join("logs"),
             state_directory: base.clone(),
             workspace_store: base.join("workspaces.json"),
-            parent_window: None,
         };
 
         let result = manager.use_local_with(
-            |_, state_dir, _, _| {
+            |_, state_dir, _| {
                 assert!(
                     !old_runtime.exists(),
                     "old sidecar must be stopped and dropped before launching replacement"
@@ -632,11 +614,10 @@ mod tests {
             log_directory: PathBuf::from("logs"),
             state_directory: PathBuf::from("state"),
             workspace_store: PathBuf::from("workspaces.json"),
-            parent_window: None,
         };
         assert!(
             remote_manager
-                .use_local_with(|_, _, _, _| Err("launch failed".to_owned()), || Ok(()))
+                .use_local_with(|_, _, _| Err("launch failed".to_owned()), || Ok(()))
                 .is_err()
         );
         assert_eq!(remote_manager.settings().mode, "remote");
@@ -661,11 +642,10 @@ mod tests {
             log_directory: base.join("logs"),
             state_directory: base.clone(),
             workspace_store: base.join("workspaces.json"),
-            parent_window: None,
         };
         assert!(
             local_manager
-                .use_local_with(|_, _, _, _| Err("relaunch failed".to_owned()), || Ok(()))
+                .use_local_with(|_, _, _| Err("relaunch failed".to_owned()), || Ok(()))
                 .is_err()
         );
         assert!(local_manager.connection().unwrap().is_none());

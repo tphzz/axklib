@@ -149,7 +149,7 @@ Result<std::unique_ptr<BlockDevice>> open_image(const std::filesystem::path &pat
 struct ElevationOptions {
     bool allow = true;
     std::filesystem::path helper_path;         // empty: axklib_helper.exe next to the app's .exe
-    void *parent_window = nullptr;             // HWND that owns the UAC prompt (recommended for GUIs)
+    void *parent_window = nullptr;             // optional same-process HWND for in-process GUI UAC prompts
     std::uint32_t connect_timeout_ms = 30'000; // helper start after the user accepted the prompt
     std::uint32_t io_timeout_ms = 120'000;     // one request to the helper
 };

@@ -119,29 +119,20 @@ impl ServerSidecar {
         log_directory: &Path,
         state_directory: &Path,
         workspace_store: &Path,
-        parent_window: Option<u64>,
     ) -> Result<Option<Self>, String> {
-        Self::launch_if_available_inner(
-            log_directory,
-            state_directory,
-            workspace_store,
-            parent_window,
-            None,
-        )
+        Self::launch_if_available_inner(log_directory, state_directory, workspace_store, None)
     }
 
     pub fn launch_at_startup(
         log_directory: &Path,
         state_directory: &Path,
         workspace_store: &Path,
-        parent_window: Option<u64>,
         startup: &StartupDiagnostics,
     ) -> Result<Option<Self>, String> {
         Self::launch_if_available_inner(
             log_directory,
             state_directory,
             workspace_store,
-            parent_window,
             Some(startup),
         )
     }
@@ -150,7 +141,6 @@ impl ServerSidecar {
         log_directory: &Path,
         state_directory: &Path,
         workspace_store: &Path,
-        parent_window: Option<u64>,
         startup: Option<&StartupDiagnostics>,
     ) -> Result<Option<Self>, String> {
         if let Some(startup) = startup {
@@ -174,7 +164,6 @@ impl ServerSidecar {
             log_directory,
             state_directory,
             workspace_store,
-            parent_window,
             startup,
         ) {
             Ok(sidecar) => {
@@ -193,7 +182,6 @@ impl ServerSidecar {
         log_directory: &Path,
         state_directory: &Path,
         workspace_store: &Path,
-        parent_window: Option<u64>,
         startup: Option<&StartupDiagnostics>,
     ) -> Result<Self, String> {
         prepare_persistent_state_directory(state_directory)?;
@@ -201,12 +189,8 @@ impl ServerSidecar {
         record_startup(startup, StartupMilestone::SidecarStatePrepared);
         let connection_path = runtime_directory.connection_path();
         let state_directory_arg = strip_windows_verbatim_prefix(state_directory);
-        let mut arguments = sidecar_arguments(
-            &state_directory_arg,
-            workspace_store,
-            &connection_path,
-            parent_window,
-        );
+        let mut arguments =
+            sidecar_arguments(&state_directory_arg, workspace_store, &connection_path);
         if cfg!(windows) {
             let directory = binary.parent().ok_or("server binary has no directory")?;
             let packaged = directory.join("axklib_helper.exe");
@@ -445,7 +429,6 @@ fn sidecar_arguments(
     state_directory: &Path,
     workspace_store: &Path,
     connection_path: &Path,
-    parent_window: Option<u64>,
 ) -> Vec<OsString> {
     let mut arguments = vec![
         "--port".into(),
@@ -460,10 +443,6 @@ fn sidecar_arguments(
         "--parent-pid".into(),
         std::process::id().to_string().into(),
     ];
-    if let Some(hwnd) = parent_window.filter(|value| *value != 0) {
-        arguments.push("--parent-window".into());
-        arguments.push(hwnd.to_string().into());
-    }
     for origin in ALLOWED_ORIGINS {
         arguments.push("--allow-origin".into());
         arguments.push(origin.into());

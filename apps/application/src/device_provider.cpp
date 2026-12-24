@@ -252,8 +252,7 @@ class NativeTransport final : public DeviceTransport {
 
 class NativeProvider final : public DeviceProvider {
   public:
-    explicit NativeProvider(const std::filesystem::path &helper, std::uint64_t parent_window = 0U)
-        : helper_(helper), parent_window_(parent_window) {}
+    explicit NativeProvider(const std::filesystem::path &helper) : helper_(helper) {}
     bool formatting_supported() const noexcept override { return true; }
     bool refuses_existing_os_filesystems() const noexcept override {
 #if defined(_WIN32)
@@ -317,8 +316,6 @@ class NativeProvider final : public DeviceProvider {
             if (!authorization_) {
                 rawdisk::ElevationOptions options{};
                 options.helper_path = helper_;
-                if (parent_window_ != 0U)
-                    options.parent_window = reinterpret_cast<void *>(static_cast<std::uintptr_t>(parent_window_));
                 auto created = rawdisk::create_authorization_session(options);
                 if (!created)
                     return std::unexpected(native_error(created.error()));
@@ -450,7 +447,6 @@ class NativeProvider final : public DeviceProvider {
 
   private:
     std::filesystem::path helper_;
-    std::uint64_t parent_window_{};
     std::shared_ptr<rawdisk::AuthorizationSession> authorization_;
     std::map<std::string, rawdisk::DeviceInfo, std::less<>> candidates_;
     mutable std::mutex mutex_;
@@ -473,13 +469,11 @@ class NativeProvider final : public DeviceProvider {
 #endif
 } // namespace
 
-std::shared_ptr<DeviceProvider> native_device_provider(const std::filesystem::path &helper,
-                                                       std::uint64_t parent_window) {
+std::shared_ptr<DeviceProvider> native_device_provider(const std::filesystem::path &helper) {
 #if defined(AXK_BUILD_DEVICES)
-    return std::make_shared<NativeProvider>(helper, parent_window);
+    return std::make_shared<NativeProvider>(helper);
 #else
     static_cast<void>(helper);
-    static_cast<void>(parent_window);
     return std::make_shared<NativeProvider>();
 #endif
 }

@@ -77,11 +77,15 @@ Result<Handle> launch_helper(const std::filesystem::path &exe, const std::wstrin
     if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY))
         return fail(Errc::elevation_failed);
 
+    // Only attach an owner HWND belonging to this process; passing a foreign
+    // process's HWND from a windowless sidecar worker disables that window across
+    // process boundaries during UAC and can leave it minimized on return.
     HWND valid_owner = nullptr;
     if (owner) {
         const HWND candidate = static_cast<HWND>(owner);
         DWORD owner_pid = 0;
-        if (::IsWindow(candidate) && ::GetWindowThreadProcessId(candidate, &owner_pid) != 0 && owner_pid != 0)
+        if (::IsWindow(candidate) && ::GetWindowThreadProcessId(candidate, &owner_pid) != 0 &&
+            owner_pid == ::GetCurrentProcessId())
             valid_owner = candidate;
     }
 

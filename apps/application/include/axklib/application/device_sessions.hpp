@@ -139,8 +139,7 @@ class DeviceProvider {
                                             std::string_view xml) = 0;
 };
 
-[[nodiscard]] std::shared_ptr<DeviceProvider> native_device_provider(const std::filesystem::path &helper_path = {},
-                                                                     std::uint64_t parent_window = 0U);
+[[nodiscard]] std::shared_ptr<DeviceProvider> native_device_provider(const std::filesystem::path &helper_path = {});
 [[nodiscard]] bool native_device_writes_qualified() noexcept;
 
 struct DeviceSessionSummary {

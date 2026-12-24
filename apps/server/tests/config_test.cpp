@@ -546,31 +546,4 @@ TEST_F(DownloadCacheConfigTest, RejectsUnresolvableMetadataWithoutLexicalFallbac
 }
 #endif
 
-TEST(ServerConfig, ParentWindowRequiresSidecarModeAndPositiveInteger) {
-    const auto root = std::filesystem::temp_directory_path();
-    {
-        std::array arguments{std::string{"axklib-server"},  std::string{"--connection-file"},
-                             (root / "conn.json").string(), std::string{"--state-directory"},
-                             (root / "state").string(),     std::string{"--parent-pid"},
-                             std::string{"4242"},           std::string{"--parent-window"},
-                             std::string{"987654"}};
-        std::array<char *, arguments.size()> pointers{};
-        for (std::size_t i = 0; i < arguments.size(); ++i)
-            pointers[i] = arguments[i].data();
-        const auto parsed = axk::server::parse_command_line(static_cast<int>(pointers.size()), pointers.data());
-        ASSERT_TRUE(parsed) << parsed.error().message;
-        EXPECT_EQ(parsed->config.parent_window, 987654U);
-    }
-    {
-        std::array arguments{std::string{"axklib-server"}, std::string{"--token"},
-                             std::string{"0123456789abcdef0123456789abcdef"}, std::string{"--parent-window"},
-                             std::string{"987654"}};
-        std::array<char *, arguments.size()> pointers{};
-        for (std::size_t i = 0; i < arguments.size(); ++i)
-            pointers[i] = arguments[i].data();
-        const auto parsed = axk::server::parse_command_line(static_cast<int>(pointers.size()), pointers.data());
-        ASSERT_FALSE(parsed);
-    }
-}
-
 } // namespace
