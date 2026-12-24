@@ -245,8 +245,10 @@
             role="menuitem"
             onmouseenter={() => closeSubmenu(false)}
             onclick={() => {
+                const target = item;
+                const convert = onconvert;
                 onclose();
-                onconvert?.(item);
+                convert?.(target);
             }}>Convert...</button
         >{/if}
     {#if multiVolumeSelection}

@@ -170,6 +170,11 @@
         onimageaction(item, action);
     }
 
+    function chooseConvert(item: DiskTreeItem): void {
+        treeMenu = null;
+        onconvert?.(item);
+    }
+
     function closeMenus(): void {
         treeMenu = null;
     }
@@ -276,7 +281,7 @@
             {mediaConversionEnabled}
             {allocationInspectionEnabled}
             onaction={chooseTreeAction}
-            {onconvert}
+            onconvert={onconvert ? chooseConvert : undefined}
             onclose={() => (treeMenu = null)}
         />
     {/key}

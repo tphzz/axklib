@@ -725,4 +725,30 @@ describe('ImageNavigator', () => {
         expect(screen.queryByRole('menu')).toBeNull();
         expect(screen.queryByRole('menuitem', { name: /Delete/ })).toBeNull();
     });
+
+    it('closes the volume context menu and invokes onconvert with the selected volume item', async () => {
+        const onconvert = vi.fn();
+        const volume = {
+            id: 'volume-1',
+            name: 'foo',
+            kind: 'volume' as const,
+            partitionIndex: 0,
+            childCount: 0,
+        };
+        render(ImageNavigator, {
+            props: {
+                ...common,
+                image: serverFileLocation({ rootId: 'workspace', relativePath: 'disk.hds' }),
+                items: [volume],
+                onconvert,
+            },
+        });
+
+        await fireEvent.contextMenu(screen.getByRole('button', { name: 'foo [Volume]' }));
+        await fireEvent.click(screen.getByRole('menuitem', { name: 'Convert...' }));
+
+        expect(onconvert).toHaveBeenCalledOnce();
+        expect(onconvert).toHaveBeenCalledWith(volume);
+        expect(screen.queryByRole('menu')).toBeNull();
+    });
 });
