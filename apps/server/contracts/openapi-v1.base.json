@@ -3234,9 +3234,11 @@
           "sessionId",
           "targetId",
           "openable",
+          "writable",
           "detectedFormat",
           "summary",
-          "partitions"
+          "partitions",
+          "warnings"
         ],
         "properties": {
           "sessionId": {
@@ -3250,6 +3252,9 @@
           "openable": {
             "type": "boolean"
           },
+          "writable": {
+            "type": "boolean"
+          },
           "detectedFormat": {
             "type": "string"
           },
@@ -3260,6 +3265,12 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/DeviceContentPartition"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
             }
           }
         }

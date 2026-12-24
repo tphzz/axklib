@@ -252,6 +252,120 @@ try {
         results.push({ board: 4, passed: true });
         await page.close();
     }
+
+    // Board 5: SFS Inconsistency Detection — Amber Open Inspect Warning Card + Read-Only Sidebar Strip
+    {
+        const page = await browser.newPage({ viewport: { width: 1366, height: 844 } });
+        const errors = [];
+        page.on('pageerror', (error) => errors.push(error.message));
+        await page.goto(`http://127.0.0.1:${port}/tools/layout-fixtures/device-dialog.html?mode=v6-inspect-inconsistent`);
+        const dialog = page.getByRole('dialog', { name: 'Open', exact: true });
+        await dialog.waitFor();
+        await dialog.getByRole('tab', { name: 'SCSI2SDv6', exact: true }).click();
+        const panel = dialog.locator('#open-panel-SCSI2SDv6');
+        await selectValue(panel.getByRole('combobox', { name: 'Device', exact: true }), 'fixture');
+        await selectValue(panel.getByRole('combobox', { name: 'SCSI target', exact: true }), '0');
+        await panel.getByRole('button', { name: 'Inspect', exact: true }).click();
+        await panel.getByText('Read-only · inconsistencies detected', { exact: true }).waitFor();
+        assert(await panel.getByRole('button', { name: 'Read & write', exact: true }).isDisabled());
+        assert(!(await panel.getByRole('button', { name: 'Open', exact: true }).isDisabled()));
+        const warnCardMetrics = await panel.locator('.open-source-inspection.inspection-warning').evaluate((card) => {
+            const rect = card.getBoundingClientRect();
+            const icon = card.querySelector('.inspection-header svg').getBoundingClientRect();
+            return { width: rect.width, height: rect.height, iconWidth: icon.width, overflow: card.scrollWidth > card.clientWidth + 1 };
+        });
+        assert(warnCardMetrics.iconWidth >= 13.5, `Inspection warning icon shrank: ${JSON.stringify(warnCardMetrics)}`);
+        assert(!warnCardMetrics.overflow, `Inspection warning card overflowed: ${JSON.stringify(warnCardMetrics)}`);
+        await page.screenshot({ path: resolve(output, 'board5-open-v6-inconsistent-1366.png'), animations: 'disabled' });
+
+        await page.setViewportSize({ width: 390, height: 844 });
+        const narrowOverflow = await dialog.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+        assert(!narrowOverflow, 'Open dialog overflowed at 390px with inconsistent SFS warning card');
+        await page.screenshot({ path: resolve(output, 'board5-open-v6-inconsistent-390.png'), animations: 'disabled' });
+
+        await page.emulateMedia({ forcedColors: 'active' });
+        await page.screenshot({ path: resolve(output, 'board5-open-v6-inconsistent-forced-colors-390.png'), animations: 'disabled' });
+        await page.emulateMedia({ forcedColors: 'none' });
+
+        // 125% (1093x675) and 150% (910x562) scaled desktop viewports (DS-02 #5 / DS-13)
+        for (const viewport of [
+            { width: 1093, height: 675, tag: '125pct' },
+            { width: 910, height: 562, tag: '150pct' },
+        ]) {
+            await page.setViewportSize({ width: viewport.width, height: viewport.height });
+            const scaledOverflow = await dialog.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+            assert(!scaledOverflow, `Open dialog overflowed at ${viewport.tag}: ${JSON.stringify(viewport)}`);
+            const warningVisible = await panel.locator('.open-source-inspection.inspection-warning').isVisible();
+            assert(warningVisible, `Inspection warning card not visible at ${viewport.tag}`);
+        }
+        assert.deepEqual(errors, []);
+        await page.close();
+    }
+    // Board 5 Panel B: Direct Read & write rejection on SCSI2SDv6 retains preview session for immediate Read-only open
+    {
+        const page = await browser.newPage({ viewport: { width: 1366, height: 844 } });
+        const errors = [];
+        page.on('pageerror', (error) => errors.push(error.message));
+        await page.goto(`http://127.0.0.1:${port}/tools/layout-fixtures/device-dialog.html?mode=v6-rw-rejected`);
+        const dialog = page.getByRole('dialog', { name: 'Open', exact: true });
+        await dialog.waitFor();
+        await dialog.getByRole('tab', { name: 'SCSI2SDv6', exact: true }).click();
+        const panel = dialog.locator('#open-panel-SCSI2SDv6');
+        await selectValue(panel.getByRole('combobox', { name: 'Device', exact: true }), 'fixture');
+        await selectValue(panel.getByRole('combobox', { name: 'SCSI target', exact: true }), '0');
+        await panel.getByRole('checkbox').check();
+        await panel.getByRole('button', { name: 'Open', exact: true }).click();
+        const alert = panel.getByRole('alert');
+        await alert.waitFor();
+        assert((await alert.textContent()).includes('Write access is unavailable for this target'));
+        assert(!(await panel.getByRole('combobox', { name: 'SCSI target', exact: true }).isDisabled()));
+        assert(await panel.getByRole('button', { name: 'Read & write', exact: true }).isDisabled());
+        assert(!(await panel.getByRole('button', { name: 'Open', exact: true }).isDisabled()));
+        await page.screenshot({ path: resolve(output, 'board5-open-v6-rw-rejected-1366.png'), animations: 'disabled' });
+        assert.deepEqual(errors, []);
+        await page.close();
+    }
+    // Board 5 Panel C: Sidebar USB · READ-ONLY amber inconsistency strip with vertical padding symmetry check
+    {
+        const page = await browser.newPage({ viewport: { width: 1366, height: 844 } });
+        const errors = [];
+        page.on('pageerror', (error) => errors.push(error.message));
+        await page.goto(`http://127.0.0.1:${port}/tools/layout-fixtures/device-dialog.html?mode=live-usb-ro-inconsistent`);
+        await page.getByText('USB · READ-ONLY', { exact: true }).waitFor();
+        await page.getByText(/Write access disabled: SFS superblock declares/).waitFor();
+        assert.equal(await page.getByRole('button', { name: 'Enable Read & Write…', exact: true }).count(), 0);
+        const roWarnMetrics = await page.locator('.live-device-strip.live-device-warning').evaluate((strip) => {
+            const sRect = strip.getBoundingClientRect();
+            const heading = strip.querySelector('.live-device-strip-header strong').getBoundingClientRect();
+            const last = strip.lastElementChild.getBoundingClientRect();
+            return { topInset: heading.top - sRect.top, bottomInset: sRect.bottom - last.bottom };
+        });
+        assert(
+            Math.abs(roWarnMetrics.topInset - roWarnMetrics.bottomInset) <= 2,
+            `USB Read-Only inconsistency strip vertical padding must be symmetric: ${JSON.stringify(roWarnMetrics)}`,
+        );
+        await page.screenshot({ path: resolve(output, 'board5-sidebar-ro-inconsistent-1366.png'), animations: 'disabled' });
+        assert.deepEqual(errors, []);
+        await page.close();
+    }
+    // Board 5 Panel D: Auto-opened Disk integrity dialog for container metadata & out-of-range partition blockers
+    {
+        const page = await browser.newPage({ viewport: { width: 1366, height: 844 } });
+        const errors = [];
+        page.on('pageerror', (error) => errors.push(error.message));
+        await page.goto(`http://127.0.0.1:${port}/tools/layout-fixtures/device-dialog.html?mode=integrity-inconsistent`);
+        const dialog = page.getByRole('dialog', { name: 'Disk integrity', exact: true });
+        await dialog.waitFor();
+        await dialog.getByText('Alteration is disabled for this image', { exact: true }).waitFor();
+        await dialog.getByText('SFS_CONTAINER_METADATA_INVALID', { exact: true }).waitFor();
+        await dialog.getByText('SFS_PARTITION_OUT_OF_RANGE', { exact: true }).waitFor();
+        const integrityOverflow = await dialog.evaluate((el) => el.scrollWidth > el.clientWidth + 1);
+        assert(!integrityOverflow, 'Disk integrity dialog overflowed horizontally');
+        await page.screenshot({ path: resolve(output, 'board5-disk-integrity-inconsistent-1366.png'), animations: 'disabled' });
+        assert.deepEqual(errors, []);
+        results.push({ board: 5, passed: true });
+        await page.close();
+    }
 } finally {
     clearTimeout(deadline);
     process.removeListener('SIGTERM', signal);

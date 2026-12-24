@@ -248,9 +248,11 @@ describe('SCSI2SDv6 opening', () => {
             sessionId: 'preview',
             targetId: '2',
             openable: false,
+            writable: false,
             detectedFormat: 'Damaged Yamaha SFS',
             summary: 'Yamaha SFS metadata is damaged.',
             partitions: [],
+            warnings: [],
         });
         await initialize(workflow);
         await workflow.selectV6Device(card.id);
@@ -269,5 +271,116 @@ describe('SCSI2SDv6 opening', () => {
         expect(workflow.inspectionResult).toBeNull();
         workflow.access = 'read-only';
         expect(workflow.canOpen).toBe(true);
+    });
+    it('disables Read & write while keeping Read-only openable when Inspect detects inconsistent SFS', async () => {
+        const { workflow, service } = fixture();
+        const rwTarget = { ...target, id: '1', label: 'SCSI ID 1', sectorSize: 512, readOnly: false };
+        service.connect.mockResolvedValue({ ...session, targets: [rwTarget] });
+        service.inspectContents.mockResolvedValueOnce({
+            sessionId: 'preview',
+            targetId: '1',
+            openable: true,
+            writable: false,
+            detectedFormat: 'Yamaha SFS',
+            summary: 'Yamaha SFS · 1 partition: New Partition (0 volumes)',
+            partitions: [{ index: 0, name: 'New Partition', volumeCount: 0, volumeNames: [] }],
+            warnings: ['Partition 1 extends beyond the input image.'],
+        });
+        await initialize(workflow);
+        await workflow.selectV6Device(card.id);
+        workflow.v6TargetId = '1';
+        expect(workflow.access).toBe('read-write');
+
+        await workflow.inspectDevice();
+        expect(workflow.access).toBe('read-only');
+        expect(workflow.writeUnavailableReason).toContain('Yamaha SFS inconsistencies');
+        expect(workflow.canOpen).toBe(true);
+        expect(workflow.status).toContain('read-only');
+
+        // Switching target clears stale inspection result and footer status; refresh clears inspection results too.
+        const healthyTarget = { ...target, id: '0', label: 'SCSI ID 0', sectorSize: 512, readOnly: false };
+        service.connect.mockResolvedValueOnce({ ...session, targets: [healthyTarget, rwTarget] });
+        service.status.mockResolvedValue({ ...session, targets: [healthyTarget, rwTarget] });
+        await workflow.selectV6Device(card.id);
+        workflow.v6TargetId = '1';
+        service.inspectContents.mockResolvedValueOnce({
+            sessionId: 'preview',
+            targetId: '1',
+            openable: false,
+            writable: false,
+            detectedFormat: 'Damaged Yamaha SFS',
+            summary: 'Yamaha SFS header was detected, but no readable partitions were found on this target.',
+            partitions: [],
+            warnings: ['Partition 0 extends beyond the input image.'],
+        });
+        await workflow.inspectDevice();
+        expect(workflow.writeUnavailableReason).toBe('This target cannot be opened.');
+        expect(workflow.status).toContain('Damaged Yamaha SFS');
+        workflow.v6TargetId = '0';
+        expect(workflow.inspectionResult).toBeNull();
+        expect(workflow.status).toBe('');
+
+        service.inspectContents.mockResolvedValueOnce({
+            sessionId: 'preview',
+            targetId: '0',
+            openable: true,
+            writable: true,
+            detectedFormat: 'Yamaha SFS',
+            summary: 'Yamaha SFS · 1 partition',
+            partitions: [{ index: 0, name: 'PART 1', volumeCount: 0, volumeNames: [] }],
+            warnings: [],
+        });
+        await workflow.inspectDevice();
+        expect(workflow.inspectionResult).not.toBeNull();
+        await workflow.refresh();
+        expect(workflow.inspectionResult).toBeNull();
+    });
+    it('retains the SCSI2SDv6 preview session after direct Read & write rejection so Read-only open works immediately', async () => {
+        const { service } = fixture();
+        const rwTarget = { ...target, id: '1', label: 'SCSI ID 1', sectorSize: 512, readOnly: false };
+        const roTarget = {
+            ...rwTarget,
+            readOnly: true,
+            notices: ['Read-only: Partition 1 extends beyond the input image.'],
+        };
+        let targetMarkedReadOnly = false;
+        service.connect.mockResolvedValue({ ...session, targets: [rwTarget] });
+        service.status.mockImplementation(async () => ({
+            ...session,
+            targets: [targetMarkedReadOnly ? roTarget : rwTarget],
+        }));
+        service.authorize.mockImplementationOnce(async () => {
+            targetMarkedReadOnly = true;
+            throw new Error(
+                'Write access is unavailable for this target: Partition 1 extends beyond the input image. Select Read only to inspect or export surviving partitions.',
+            );
+        });
+        const cleanupImage = vi.fn(async () => {});
+        const open = vi.fn(async (_location: ImageLocation, prepare?: ImageSessionPreparation) => {
+            await prepare?.({ format: 'sfs' } as OpenedImage);
+            return true;
+        });
+        const workflow = new OpenSourceWorkflow(service, open, cleanupImage);
+        await initialize(workflow);
+        await workflow.selectV6Device(card.id);
+        workflow.v6TargetId = '1';
+        workflow.acknowledged = true;
+
+        expect(await workflow.open()).toBe(false);
+        expect(cleanupImage).toHaveBeenCalledTimes(1);
+        expect(service.close).not.toHaveBeenCalled();
+        expect(workflow.statusIsError).toBe(true);
+        expect(workflow.status).toContain('Write access is unavailable for this target');
+        expect(workflow.v6Targets).toEqual([roTarget]);
+        expect(workflow.access).toBe('read-only');
+        expect(workflow.canInspect).toBe(true);
+        expect(workflow.canOpen).toBe(true);
+
+        // Immediate Read-only open succeeds on the retained preview session without refreshing.
+        expect(await workflow.open()).toBe(true);
+        expect(open).toHaveBeenLastCalledWith(
+            expect.objectContaining({ reference: { sessionId: 'preview', targetId: '1' } }),
+            undefined,
+        );
     });
 });

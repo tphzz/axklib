@@ -255,11 +255,16 @@ inspect_planned_sfs_package_capacity(const Container &container, std::span<const
     if (container.superblock().sector_size_bytes != 512U)
         return std::unexpected{
             capacity_plan_error("source sector size is outside the supported 512-byte alteration profile")};
-    if (std::ranges::any_of(container.diagnostics(), [](const Error &error) {
-            return error.code == ErrorCode::container_invalid_geometry ||
-                   error.code == ErrorCode::container_partition_out_of_range;
-        })) {
-        return std::unexpected{capacity_plan_error("source allocation geometry cannot safely support alteration")};
+    const auto geometry_diagnostic = std::ranges::find_if(container.diagnostics(), [](const Error &error) {
+        return error.code == ErrorCode::container_invalid_geometry ||
+               error.code == ErrorCode::container_partition_out_of_range;
+    });
+    if (geometry_diagnostic != container.diagnostics().end()) {
+        std::string detail = geometry_diagnostic->message;
+        if (geometry_diagnostic->context.partition_index && detail.find("partition ") == std::string::npos)
+            detail = "partition " + std::to_string(*geometry_diagnostic->context.partition_index) + ": " + detail;
+        return std::unexpected{
+            capacity_plan_error("source allocation geometry cannot safely support alteration: " + detail)};
     }
 
     std::map<std::string, SfsId, std::less<>> sfs_id_by_key;

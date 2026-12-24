@@ -407,11 +407,16 @@ Result<TransactionState> open_transaction_state(std::shared_ptr<const RandomAcce
         return std::unexpected{
             transaction_error("source sector size is outside the supported 512-byte alteration profile")};
     }
-    if (std::ranges::any_of(state.container.diagnostics(), [](const Error &error) {
-            return error.code == ErrorCode::container_invalid_geometry ||
-                   error.code == ErrorCode::container_partition_out_of_range;
-        })) {
-        return std::unexpected{transaction_error("source allocation geometry cannot safely support alteration")};
+    const auto geometry_diagnostic = std::ranges::find_if(state.container.diagnostics(), [](const Error &error) {
+        return error.code == ErrorCode::container_invalid_geometry ||
+               error.code == ErrorCode::container_partition_out_of_range;
+    });
+    if (geometry_diagnostic != state.container.diagnostics().end()) {
+        std::string detail = geometry_diagnostic->message;
+        if (geometry_diagnostic->context.partition_index && detail.find("partition ") == std::string::npos)
+            detail = "partition " + std::to_string(*geometry_diagnostic->context.partition_index) + ": " + detail;
+        return std::unexpected{
+            transaction_error("source allocation geometry cannot safely support alteration: " + detail)};
     }
     if (include_object_graph) {
         auto catalog = detail::build_object_catalog(

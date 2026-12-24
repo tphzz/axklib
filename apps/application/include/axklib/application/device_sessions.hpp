@@ -60,9 +60,11 @@ struct DeviceContentInspection {
     std::string session_id;
     std::string target_id;
     bool openable{};
+    bool writable{};
     std::string detected_format;
     std::string summary;
     std::vector<DeviceContentPartition> partitions;
+    std::vector<std::string> warnings;
 };
 
 struct DeviceWriteSafety {
@@ -155,6 +157,7 @@ struct OpenedDeviceSource {
     std::function<Result<void>()> verify_unchanged;
     std::function<Result<void>(const CancellationToken &, ProgressSink *)> seal;
     std::string revision;
+    std::function<void(std::string)> mark_read_only;
 };
 
 struct DeviceOperationStatus {

@@ -298,6 +298,41 @@ TEST(DevicePrefix, DamagedLargeSfsReportsDamagedSfsWithoutMutatingTargetDuringIn
         const auto opened = manager.open_source(connection->session_id, "disk", "owner");
         ASSERT_FALSE(opened);
         EXPECT_EQ(opened.error().code, "device_sfs_damaged");
+        const auto after_error = manager.status_snapshot(connection->session_id, "owner");
+        ASSERT_TRUE(after_error);
+        EXPECT_FALSE(after_error->targets.front().read_only);
+    }
+    std::filesystem::remove_all(directory);
+}
+
+TEST(DevicePrefix, InconsistentSmallerSfsOnNineGbCarrierAgreesBetweenInspectAndOpen) {
+    auto provider = std::make_shared<PrefixProvider>();
+    const auto initialization = axk::plan_hds_initialization(axk::maximum_hds_size, 8U);
+    ASSERT_TRUE(initialization);
+    provider->media->initialization = *initialization;
+    provider->media->physical_size = 9'000'000'000ULL;
+    provider->media->corrupt_backup = true;
+    const auto directory =
+        std::filesystem::temp_directory_path() / ("axk-prefix-9gb-inconsistent-" + *axk::app::secure_random_hex(8U));
+    {
+        axk::app::DeviceSessionManager manager{directory, true, true, provider};
+        ASSERT_TRUE(manager.list("owner"));
+        const auto connection = manager.connect("candidate", "owner");
+        ASSERT_TRUE(connection) << connection.error().message;
+
+        const auto inspected = manager.inspect_target_contents(connection->session_id, "disk", "owner");
+        ASSERT_TRUE(inspected) << inspected.error().message;
+        EXPECT_TRUE(inspected->openable);
+        EXPECT_FALSE(inspected->writable);
+        EXPECT_TRUE(std::ranges::any_of(inspected->warnings, [](const std::string &w) {
+            return w.find("smaller SFS declaration is damaged or inconsistent") != std::string::npos;
+        }));
+
+        const auto opened = manager.open_source(connection->session_id, "disk", "owner");
+        ASSERT_TRUE(opened) << opened.error().message;
+        const auto authorized = manager.authorize_writes(connection->session_id, "disk", "owner", true);
+        ASSERT_FALSE(authorized);
+        EXPECT_EQ(authorized.error().code, "device_read_only");
     }
     std::filesystem::remove_all(directory);
 }

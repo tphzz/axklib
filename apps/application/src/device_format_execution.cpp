@@ -213,6 +213,11 @@ Result<Json> DeviceFormatService::execute(const Json &, const OperationContext &
         prewrite, consent);
     if (!applied)
         return std::unexpected(applied.error());
+    connection->write_block_reasons.erase(target->id);
+    connection->metadata_guards.erase(target->id);
+    connection->logical_sizes.erase(target->id);
+    if (connection->authorized_target == target->id)
+        connection->authorized_target.clear();
     return Json{{"operationId", lease->operation},
                 {"sessionId", connection->id},
                 {"targetId", target->id},

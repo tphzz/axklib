@@ -3075,6 +3075,8 @@ export interface components {
             sessionId: string;
             summary: string;
             targetId: string;
+            warnings: string[];
+            writable: boolean;
         };
         DeviceContentInspectionRequest: {
             sessionId: string;

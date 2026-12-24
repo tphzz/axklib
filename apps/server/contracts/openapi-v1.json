@@ -3218,15 +3218,26 @@
           "targetId": {
             "minLength": 1,
             "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "writable": {
+            "type": "boolean"
           }
         },
         "required": [
           "sessionId",
           "targetId",
           "openable",
+          "writable",
           "detectedFormat",
           "summary",
-          "partitions"
+          "partitions",
+          "warnings"
         ],
         "type": "object"
       },

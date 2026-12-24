@@ -124,9 +124,11 @@
             </div>
         </div>
         {#if isDevice && liveAccess}
+            {@const readOnlyReason = liveAccess === 'read-only' ? (live?.readOnlyReason ?? '') : ''}
             <div
                 class="live-device-strip"
                 class:live-device-rw={liveAccess === 'read-write'}
+                class:live-device-warning={Boolean(readOnlyReason)}
                 role="status"
                 aria-label={liveAccess === 'read-write' ? 'Live USB Read and Write' : 'USB Read-Only'}
             >
@@ -134,9 +136,14 @@
                     <strong>{liveAccess === 'read-write' ? 'LIVE USB · READ & WRITE' : 'USB · READ-ONLY'}</strong>
                 </div>
                 <p>
-                    {liveAccess === 'read-write'
-                        ? 'Writes directly to this physical card. Eject device before unplugging.'
-                        : 'Protected from writes while browsing.'}
+                    {#if liveAccess === 'read-write'}
+                        Writes directly to this physical card. Eject device before unplugging.
+                    {:else if readOnlyReason}
+                        Write access disabled: {readOnlyReason}{#if live?.readOnlyHasIntegrityDetails}{' '}Open Disk
+                            integrity for details.{/if}
+                    {:else}
+                        Protected from writes while browsing.
+                    {/if}
                 </p>
                 {#if liveAccess === 'read-only' && live?.canAuthorizeWrites}
                     <button
@@ -244,7 +251,8 @@
         display: grid;
         gap: 4px;
     }
-    .live-device-strip.live-device-rw {
+    .live-device-strip.live-device-rw,
+    .live-device-strip.live-device-warning {
         border-color: color-mix(in srgb, var(--color-warning) 48%, transparent);
         background: color-mix(in srgb, var(--color-warning) 12%, var(--color-panel));
     }
@@ -258,7 +266,8 @@
         line-height: 1.25;
         color: var(--color-text-strong);
     }
-    .live-device-strip.live-device-rw .live-device-strip-header strong {
+    .live-device-strip.live-device-rw .live-device-strip-header strong,
+    .live-device-strip.live-device-warning .live-device-strip-header strong {
         color: var(--color-warning);
     }
     .live-device-strip p {
@@ -266,9 +275,16 @@
         font-size: 9px;
         line-height: 1.35;
         color: var(--color-text);
+        overflow-wrap: anywhere;
     }
     .live-device-strip.live-device-rw p {
         color: var(--color-warning);
+    }
+    @media (forced-colors: active) {
+        .live-device-strip.live-device-rw,
+        .live-device-strip.live-device-warning {
+            border: 2px solid Highlight;
+        }
     }
     .live-device-upgrade {
         margin-top: 2px;

@@ -4,7 +4,7 @@ import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import OpenSourceHarness from '../../test/OpenSourceHarness.svelte';
 import { storagePickerFixture } from '../../test/storagePickerFixture';
-import type { DeviceCandidate, DeviceService, DeviceSession } from '../../lib/httpDevices';
+import type { DeviceCandidate, DeviceContentInspection, DeviceService, DeviceSession } from '../../lib/httpDevices';
 
 function fixture() {
     const transport = storagePickerFixture();
@@ -62,13 +62,15 @@ function fixture() {
             writesAuthorized: false,
             invalidated: false,
         })),
-        inspectContents: vi.fn(async (sessionId, targetId) => ({
+        inspectContents: vi.fn(async (sessionId, targetId): Promise<DeviceContentInspection> => ({
             sessionId,
             targetId,
             openable: true,
+            writable: true,
             detectedFormat: 'Yamaha SFS',
             summary: 'Yamaha SFS · 1 partition: PART A (2 volumes)',
             partitions: [{ index: 0, name: 'PART A', volumeCount: 2, volumeNames: ['VOL_PIANO', 'VOL_DRUMS'] }],
+            warnings: [],
         })),
         close: vi.fn(),
         status: vi.fn(async (): Promise<DeviceSession> => ({
@@ -474,9 +476,11 @@ describe('Open dialog', () => {
             sessionId: 'v6-preview',
             targetId: '0',
             openable: false,
+            writable: false,
             detectedFormat: 'Damaged Yamaha SFS',
             summary: 'Found a Yamaha SFS header, but its >8 GiB declaration is damaged.',
             partitions: [],
+            warnings: [],
         });
         const view = render(OpenSourceHarness, { transport, service });
         const tab = view.getByRole('tab', { name: 'SCSI2SDv6' });
@@ -497,5 +501,176 @@ describe('Open dialog', () => {
         expect(panel.getByText('Not openable')).toBeTruthy();
         expect((panel.getByRole('button', { name: 'Open' }) as HTMLButtonElement).disabled).toBe(true);
         expect(service.close).not.toHaveBeenCalled();
+    });
+
+    it('shows amber read-only warning card and disables Read & write when SFS target has inconsistencies', async () => {
+        const { transport, service } = fixture();
+        service.connect.mockResolvedValue({
+            sessionId: 'v6-preview',
+            candidate: {
+                identity: deviceIdentity,
+                id: 'large',
+                model: 'Large card',
+                serial: 'unit-only',
+                sizeBytes: 32_000_000_000,
+                sectorSize: 512,
+                removable: true,
+                hostVolumes: [],
+            },
+            targets: [
+                {
+                    recoveryConfirmationText: 'RESTORE /dev/synthetic',
+                    id: '1',
+                    label: 'SCSI ID 1',
+                    sizeBytes: 2_147_483_136,
+                    offsetBytes: 2_147_483_136,
+                    sectorSize: 512,
+                    readOnly: false,
+                    notices: [],
+                    scsi: null,
+                },
+            ],
+            writesSupported: true,
+            writesAuthorized: false,
+            invalidated: false,
+        });
+        service.inspectContents.mockResolvedValueOnce({
+            sessionId: 'v6-preview',
+            targetId: '1',
+            openable: true,
+            writable: false,
+            detectedFormat: 'Yamaha SFS',
+            summary: 'Yamaha SFS · 1 partition: New Partition (0 volumes)',
+            partitions: [{ index: 0, name: 'New Partition', volumeCount: 0, volumeNames: [] }],
+            warnings: [
+                'SFS superblock declares 8388608 sectors (4294967296 bytes), exceeding the available media.',
+                'Partition 1 extends beyond the input image (ends at sector 4194304, media has 4194303 sectors).',
+            ],
+        });
+        const view = render(OpenSourceHarness, { transport, service });
+        const tab = view.getByRole('tab', { name: 'SCSI2SDv6' });
+        await waitFor(() => expect((tab as HTMLButtonElement).disabled).toBe(false));
+        await fireEvent.click(tab);
+        const panel = within(view.getByRole('tabpanel'));
+        await selectValue(panel.getByRole('combobox', { name: 'Device' }), 'large');
+        await waitFor(() =>
+            expect((panel.getByRole('combobox', { name: 'SCSI target' }) as HTMLButtonElement).disabled).toBe(false),
+        );
+        await selectValue(panel.getByRole('combobox', { name: 'SCSI target' }), '1');
+
+        const inspectButton = panel.getByRole('button', { name: 'Inspect' }) as HTMLButtonElement;
+        inspectButton.focus();
+        await fireEvent.click(inspectButton);
+        expect(await panel.findByText('Read-only · inconsistencies detected')).toBeTruthy();
+        expect(panel.getByText('New Partition')).toBeTruthy();
+        expect(panel.getByText(/SFS superblock declares 8388608 sectors/)).toBeTruthy();
+        expect(panel.getByText(/Partition 1 extends beyond the input image/)).toBeTruthy();
+        expect((panel.getByRole('button', { name: 'Read & write' }) as HTMLButtonElement).disabled).toBe(true);
+        expect((panel.getByRole('button', { name: 'Open' }) as HTMLButtonElement).disabled).toBe(false);
+        await waitFor(() => expect(document.activeElement).toBe(inspectButton));
+    });
+
+    it('renders role=alert on direct SCSI2SDv6 Read & write rejection and keeps Read-only Open enabled', async () => {
+        const { transport, service } = fixture();
+        let rejected = false;
+        const baseTarget = {
+            recoveryConfirmationText: 'RESTORE /dev/synthetic',
+            id: '1',
+            label: 'SCSI ID 1',
+            sizeBytes: 2_147_483_136,
+            offsetBytes: 2_147_483_136,
+            sectorSize: 512,
+            readOnly: false,
+            notices: [] as string[],
+            scsi: null,
+        };
+        const candidate = {
+            identity: deviceIdentity,
+            id: 'large',
+            model: 'Large card',
+            serial: 'unit-only',
+            sizeBytes: 32_000_000_000,
+            sectorSize: 512,
+            removable: true,
+            hostVolumes: [],
+        };
+        service.list.mockResolvedValue({ devices: [candidate], writesSupported: true });
+        service.connect.mockResolvedValue({
+            sessionId: 'v6-preview',
+            candidate,
+            targets: [baseTarget],
+            writesSupported: true,
+            writesAuthorized: false,
+            invalidated: false,
+        });
+        service.status.mockImplementation(async () => ({
+            sessionId: 'v6-preview',
+            candidate,
+            targets: [
+                rejected
+                    ? {
+                          ...baseTarget,
+                          readOnly: true,
+                          notices: ['Read-only: SFS superblock declares 8388608 sectors.'],
+                      }
+                    : baseTarget,
+            ],
+            writesSupported: true,
+            writesAuthorized: false,
+            invalidated: false,
+        }));
+        service.authorize.mockImplementationOnce(async () => {
+            rejected = true;
+            throw new Error(
+                'Write access is unavailable for this target: SFS superblock declares 8388608 sectors. Select Read only to inspect or export surviving partitions.',
+            );
+        });
+        const view = render(OpenSourceHarness, { transport, service });
+        const tab = view.getByRole('tab', { name: 'SCSI2SDv6' });
+        await waitFor(() => expect((tab as HTMLButtonElement).disabled).toBe(false));
+        await fireEvent.click(tab);
+        const panel = within(view.getByRole('tabpanel'));
+        await selectValue(panel.getByRole('combobox', { name: 'Device' }), 'large');
+        await waitFor(() =>
+            expect((panel.getByRole('combobox', { name: 'SCSI target' }) as HTMLButtonElement).disabled).toBe(false),
+        );
+        await selectValue(panel.getByRole('combobox', { name: 'SCSI target' }), '1');
+        await fireEvent.click(panel.getByRole('checkbox'));
+        await fireEvent.click(panel.getByRole('button', { name: 'Open' }));
+
+        const alert = await panel.findByRole('alert');
+        expect(alert.textContent).toContain('Write access is unavailable for this target');
+        await waitFor(() =>
+            expect((panel.getByRole('combobox', { name: 'SCSI target' }) as HTMLButtonElement).disabled).toBe(false),
+        );
+        expect((panel.getByRole('button', { name: 'Read & write' }) as HTMLButtonElement).disabled).toBe(true);
+        expect((panel.getByRole('button', { name: 'Open' }) as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    it('deduplicates zero-partition summary against warnings and sets status on Device unopenable inspection', async () => {
+        const { transport, service } = fixture();
+        service.inspectContents.mockResolvedValueOnce({
+            sessionId: 'device-1',
+            targetId: 'disk',
+            openable: false,
+            writable: false,
+            detectedFormat: 'Damaged Yamaha SFS',
+            summary: 'Partition 0 extends beyond the input image.',
+            partitions: [],
+            warnings: ['Partition 0 extends beyond the input image.', 'SFS superblock declares 8388608 sectors.'],
+        });
+        const view = render(OpenSourceHarness, { transport, service });
+        const tab = view.getByRole('tab', { name: 'Device' });
+        await waitFor(() => expect((tab as HTMLButtonElement).disabled).toBe(false));
+        await fireEvent.click(tab);
+        const panel = within(view.getByRole('tabpanel'));
+        await selectValue(panel.getByRole('combobox', { name: 'Device' }), 'test');
+        await fireEvent.click(panel.getByRole('button', { name: 'Inspect' }));
+
+        expect(await panel.findByText('Not openable')).toBeTruthy();
+        expect(await panel.findByText('Device inspected · Damaged Yamaha SFS')).toBeTruthy();
+        expect(panel.getAllByText('Partition 0 extends beyond the input image.')).toHaveLength(1);
+        expect(panel.getByText('SFS superblock declares 8388608 sectors.')).toBeTruthy();
+        expect((panel.getByRole('button', { name: 'Read & write' }) as HTMLButtonElement).disabled).toBe(true);
     });
 });

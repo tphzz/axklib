@@ -152,9 +152,11 @@ it('runs read-only device content inspection via the devices.contents.inspect jo
         sessionId: 'owned',
         targetId: 'disk',
         openable: true,
+        writable: true,
         detectedFormat: 'Yamaha SFS',
         summary: 'Yamaha SFS · 1 partition: PART A (1 volume)',
         partitions: [{ index: 0, name: 'PART A', volumeCount: 1, volumeNames: ['VOL1'] }],
+        warnings: [],
     };
     const invoke = vi.fn(async () => ({
         jobId: 'inspect-job',

@@ -1,8 +1,10 @@
 #include "axklib/application/device_sessions.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <expected>
 #include <format>
 #include <memory>
@@ -18,6 +20,7 @@
 #include "axklib/sfs.hpp"
 #include "device_content_inspection.hpp"
 #include "device_sessions_internal.hpp"
+#include "device_sfs_validation.hpp"
 #include "device_text.hpp"
 
 namespace axk::app {
@@ -99,48 +102,96 @@ Result<DeviceContentInspection> DeviceSessionManager::inspect_target_contents(st
     if (const auto active = cancellation.check(); !active)
         return std::unexpected(Error{"operation_cancelled", active.error().message});
 
-    auto prepared = device_detail::prepare_source(*connection, *target, cancellation, false);
+    auto prepared = device_detail::prepare_source(*connection, *target, cancellation);
     if (!prepared) {
         if (prepared.error().code == "device_read_failed" || prepared.error().code == "operation_cancelled")
             return std::unexpected(prepared.error());
         if (prepared.error().code == "device_sfs_damaged") {
-            return DeviceContentInspection{std::string{session_id}, std::string{target_id},   false,
-                                           "Damaged Yamaha SFS",    prepared.error().message, {}};
+            return DeviceContentInspection{std::string{session_id}, std::string{target_id},   false, false,
+                                           "Damaged Yamaha SFS",    prepared.error().message, {},    {}};
         }
         auto raw_source = std::make_shared<device_detail::Source>(*connection, *target);
         const auto fs = device_detail::detect_non_sampler_filesystem(*raw_source);
-        return DeviceContentInspection{std::string{session_id},    std::string{target_id},   false,
-                                       fs.value_or("Unsupported"), prepared.error().message, {}};
+        return DeviceContentInspection{std::string{session_id},    std::string{target_id},   false, false,
+                                       fs.value_or("Unsupported"), prepared.error().message, {},    {}};
     }
+    auto source = std::move(prepared->source);
+    auto prefix_write_block = std::move(prepared->write_block_reason);
 
-    auto media = open_media(*prepared, {}, cancellation);
+    auto media = open_media(source, {}, cancellation);
     if (!media) {
         if (media.error().code == ErrorCode::operation_cancelled)
             return std::unexpected(Error{"operation_cancelled", media.error().message});
         if (media.error().category == ErrorCategory::io)
             return std::unexpected(Error{"device_read_failed", media.error().message});
-        if (const auto fs = device_detail::detect_non_sampler_filesystem(**prepared)) {
+        if (media.error().code == ErrorCode::container_invalid_geometry && source->size() >= 11U) {
+            std::array<std::byte, 11U> head{};
+            if (source->read_exact_at(0U, head) && std::memcmp(head.data(), "YAMAHA_dev3", 11U) == 0) {
+                return DeviceContentInspection{
+                    std::string{session_id},
+                    std::string{target_id},
+                    false,
+                    false,
+                    "Damaged Yamaha SFS",
+                    std::format("Yamaha SFS header was detected, but its metadata is damaged or inconsistent ({}).",
+                                media.error().message),
+                    {},
+                    {}};
+            }
+        }
+        if (const auto fs = device_detail::detect_non_sampler_filesystem(*source)) {
             return DeviceContentInspection{
                 std::string{session_id},
                 std::string{target_id},
+                false,
                 false,
                 *fs,
                 std::format("Detected {} filesystem, which is not a supported Yamaha sampler "
                             "filesystem.",
                             *fs),
+                {},
                 {}};
         }
         return DeviceContentInspection{
             std::string{session_id},
             std::string{target_id},
             false,
+            false,
             "Unrecognized",
             "No supported Yamaha sampler filesystem (SFS, FAT12/FAT16, or ISO9660) was detected on this target.",
+            {},
             {}};
     }
 
     if (media->kind() == MediaKind::sfs) {
         const auto &container = std::get<Container>(media->storage());
+        const auto consistency = device_detail::inspect_sfs_consistency(container);
+        auto warnings = consistency.all_warnings();
+        bool writable =
+            consistency.writable() && !target->read_only && !(*connection)->write_block_reasons.contains(target->id);
+        if (prefix_write_block && !prefix_write_block->empty()) {
+            writable = false;
+            std::string_view detail = *prefix_write_block;
+            constexpr std::string_view ro_prefix{"Read-only: "};
+            if (detail.starts_with(ro_prefix))
+                detail.remove_prefix(ro_prefix.size());
+            device_detail::append_unique_message(warnings,
+                                                 device_detail::sentence_case_diagnostic(std::string{detail}));
+        }
+        if (container.partitions().empty()) {
+            if (warnings.size() > 1U) {
+                std::erase(warnings, "No readable Yamaha SFS partitions were found on this target.");
+            }
+            return DeviceContentInspection{
+                std::string{session_id},
+                std::string{target_id},
+                false,
+                false,
+                "Damaged Yamaha SFS",
+                "Yamaha SFS header was detected, but no readable partitions were found on this target.",
+                {},
+                std::move(warnings)};
+        }
         std::vector<DeviceContentPartition> partitions;
         const auto limit = std::min(container.partitions().size(), max_inspected_partitions);
         partitions.reserve(limit);
@@ -179,16 +230,19 @@ Result<DeviceContentInspection> DeviceSessionManager::inspect_target_contents(st
             partitions.push_back(std::move(entry));
         }
         auto summary_text = build_sfs_content_summary(partitions);
-        return DeviceContentInspection{std::string{session_id}, std::string{target_id}, true, "Yamaha SFS",
-                                       std::move(summary_text), std::move(partitions)};
+        return DeviceContentInspection{
+            std::string{session_id}, std::string{target_id}, true, writable, "Yamaha SFS", std::move(summary_text),
+            std::move(partitions),   std::move(warnings)};
     }
 
     const auto label = inspected_media_label(media->kind());
     return DeviceContentInspection{std::string{session_id},
                                    std::string{target_id},
                                    true,
+                                   false,
                                    label,
                                    std::format("Detected {} sampler media.", label),
+                                   {},
                                    {}};
 }
 

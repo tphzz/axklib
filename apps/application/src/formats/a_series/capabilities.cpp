@@ -1,3 +1,4 @@
+#include "device_sfs_validation.hpp"
 #include "image_sessions_internal.hpp"
 #include "session_state.hpp"
 
@@ -26,11 +27,7 @@ std::vector<std::string> axk::app::formats::a_series::SessionState::available_op
         available_operations.emplace_back("images.extent_layout.repair");
     }
     const auto supported_mutation_profile =
-        mutable_container != nullptr && mutable_container->superblock().sector_size_bytes == 512U &&
-        std::ranges::all_of(mutable_container->partitions(), [](const Partition &partition) {
-            return partition.sectors_per_cluster == 2U && allocation_is_safe_for_mutation(partition.allocation) &&
-                   locate_partition_root_record(partition).has_value();
-        });
+        mutable_container != nullptr && device_detail::inspect_sfs_consistency(*mutable_container).writable();
     if (format == "sfs" && supported_mutation_profile && (device_writable || source_writable)) {
         available_operations.emplace_back("images.alter.volumes");
         if (!device_source)

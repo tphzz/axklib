@@ -8,10 +8,13 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <filesystem>
+#include <format>
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -195,15 +198,61 @@ Result<Container> open_image(std::shared_ptr<const RandomAccessReader> image, st
         result.diagnostics_.push_back(make_error(ErrorCode::container_backup_mismatch, ErrorCategory::container,
                                                  "backup superblock differs from primary", std::move(context)));
     }
+    const auto declared_bytes = checked_multiply(primary->total_sector_count, primary->sector_size_bytes);
+    if (!declared_bytes || *declared_bytes > result.reader_->size()) {
+        ErrorContext context;
+        context.source_path = text::path_to_utf8(result.source_path_);
+        context.raw_offset = 0x0a0U;
+        const auto message =
+            declared_bytes
+                ? std::format("SFS superblock declares {} sectors ({} bytes), exceeding the available media ({} "
+                              "sectors, {} bytes)",
+                              primary->total_sector_count, *declared_bytes,
+                              result.reader_->size() / primary->sector_size_bytes, result.reader_->size())
+                : std::string{"SFS superblock declared sector count exceeds supported byte bounds"};
+        result.diagnostics_.push_back(
+            make_error(ErrorCode::container_invalid_geometry, ErrorCategory::container, message, std::move(context)));
+    }
+    std::vector<std::tuple<std::uint8_t, std::uint64_t, std::uint64_t>> seen_partition_ranges;
     for (const auto &entry : primary->partition_entries) {
         if (!entry.active())
             continue;
         const auto end_sector = checked_add(entry.start_sector, entry.sector_count);
         const auto end_offset = end_sector ? checked_multiply(*end_sector, primary->sector_size_bytes)
                                            : Result<std::uint64_t>{std::unexpected{end_sector.error()}};
+        if (end_sector) {
+            const auto start_sector = static_cast<std::uint64_t>(entry.start_sector);
+            for (const auto &[other_index, other_start, other_end] : seen_partition_ranges) {
+                if (start_sector < other_end && other_start < *end_sector) {
+                    auto error = sfs_detail::partition_error(
+                        ErrorCode::container_invalid_geometry,
+                        std::format("partition {} overlaps partition {} in the SFS partition table", entry.index.value,
+                                    other_index),
+                        entry.index);
+                    error.context.source_path = text::path_to_utf8(result.source_path_);
+                    result.diagnostics_.push_back(std::move(error));
+                }
+            }
+            seen_partition_ranges.emplace_back(entry.index.value, start_sector, *end_sector);
+            if (primary->total_sector_count > 0U && *end_sector > primary->total_sector_count) {
+                auto error = sfs_detail::partition_error(
+                    ErrorCode::container_invalid_geometry,
+                    std::format("partition {} extends beyond the SFS superblock declared sector count (ends at sector "
+                                "{}, superblock declares {} sectors)",
+                                entry.index.value, *end_sector, primary->total_sector_count),
+                    entry.index);
+                error.context.source_path = text::path_to_utf8(result.source_path_);
+                result.diagnostics_.push_back(std::move(error));
+            }
+        }
         if (!end_sector || !end_offset || *end_offset > result.reader_->size()) {
-            auto error = sfs_detail::partition_error(ErrorCode::container_partition_out_of_range,
-                                                     "partition extends beyond the input image", entry.index);
+            const auto message =
+                end_sector && end_offset
+                    ? std::format("partition {} extends beyond the input image (ends at sector {}, media has {} "
+                                  "sectors)",
+                                  entry.index.value, *end_sector, result.reader_->size() / primary->sector_size_bytes)
+                    : std::format("partition {} extends beyond the input image", entry.index.value);
+            auto error = sfs_detail::partition_error(ErrorCode::container_partition_out_of_range, message, entry.index);
             error.context.source_path = text::path_to_utf8(result.source_path_);
             result.diagnostics_.push_back(std::move(error));
             continue;

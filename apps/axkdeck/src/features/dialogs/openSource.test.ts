@@ -284,9 +284,11 @@ describe('unified Open ownership', () => {
             sessionId: 'owned',
             targetId: 'disk',
             openable: true,
+            writable: true,
             detectedFormat: 'Yamaha SFS',
             summary: 'Yamaha SFS · 1 partition: PART A (1 volume)',
             partitions: [{ index: 0, name: 'PART A', volumeCount: 1, volumeNames: ['VOL1'] }],
+            warnings: [],
         });
         await workflow.initialize();
         await workflow.activate('Device');
@@ -322,9 +324,11 @@ describe('unified Open ownership', () => {
             sessionId: 'owned',
             targetId: 'disk',
             openable: false,
+            writable: false,
             detectedFormat: 'exFAT',
             summary: 'Detected exFAT filesystem.',
             partitions: [],
+            warnings: [],
         });
         service.close.mockRejectedValueOnce(new Error('Close timed out'));
         await workflow.initialize();
@@ -343,17 +347,21 @@ describe('unified Open ownership', () => {
                 sessionId: 'owned',
                 targetId: '0',
                 openable: false,
+                writable: false,
                 detectedFormat: 'Damaged Yamaha SFS',
                 summary: 'Found Yamaha SFS header, but its >8 GiB declaration is damaged.',
                 partitions: [],
+                warnings: [],
             })
             .mockResolvedValueOnce({
                 sessionId: 'owned',
                 targetId: '0',
                 openable: true,
+                writable: true,
                 detectedFormat: 'Yamaha SFS',
                 summary: 'Yamaha SFS · 1 partition: PART A (1 volume)',
                 partitions: [{ index: 0, name: 'PART A', volumeCount: 1, volumeNames: ['VOL1'] }],
+                warnings: [],
             });
         await workflow.initialize();
         await workflow.activate('SCSI2SD XML');

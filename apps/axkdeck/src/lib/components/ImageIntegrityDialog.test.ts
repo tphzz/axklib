@@ -122,4 +122,42 @@ describe('ImageIntegrityDialog', () => {
         expect(screen.getByText('No blocking SFS allocation issue was found.')).toBeTruthy();
         expect(screen.getByText('The image has no reported validation issues.')).toBeTruthy();
     });
+
+    it('disables alteration for SFS container and out-of-range partition diagnostics', () => {
+        render(ImageIntegrityDialog, {
+            props: {
+                issues: [
+                    {
+                        code: 'SFS_CONTAINER_METADATA_INVALID',
+                        severity: 'ERROR',
+                        message:
+                            'SFS superblock declares 8388608 sectors (4294967296 bytes), exceeding the available media.',
+                        objectId: null,
+                        samplerPath: '',
+                    },
+                    {
+                        code: 'SFS_PARTITION_OUT_OF_RANGE',
+                        severity: 'ERROR',
+                        message:
+                            'partition 1 extends beyond the input image (ends at sector 4194304, media has 4194303 sectors)',
+                        objectId: null,
+                        samplerPath: 'partition 1',
+                    },
+                ],
+                loading: false,
+                error: '',
+                repairAvailable: false,
+                repairing: false,
+                repairLabel: '',
+                repairError: '',
+                onrepair: vi.fn(),
+                onclose: vi.fn(),
+            },
+        });
+
+        expect(screen.getByText('Alteration is disabled for this image')).toBeTruthy();
+        expect(screen.getByText('SFS_PARTITION_OUT_OF_RANGE')).toBeTruthy();
+        expect(screen.getByText('SFS_CONTAINER_METADATA_INVALID')).toBeTruthy();
+        expect(screen.getByText('partition 1')).toBeTruthy();
+    });
 });

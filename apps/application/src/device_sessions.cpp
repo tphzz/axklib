@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <string_view>
 
 #include "axklib/application/secure_random.hpp"
 #include "private_storage.hpp"
@@ -12,8 +13,17 @@ namespace axk::app {
 namespace {
 
 DeviceSessionSummary summary(const device_detail::Connection &connection) {
-    return {connection.id, connection.device.candidate, connection.device.targets,
-            !connection.authorized_target.empty(), connection.invalidated};
+    auto targets = connection.device.targets;
+    for (auto &target : targets) {
+        if (const auto blocked = connection.write_block_reasons.find(target.id);
+            blocked != connection.write_block_reasons.end() && !blocked->second.empty()) {
+            target.read_only = true;
+            if (std::ranges::find(target.notices, blocked->second) == target.notices.end())
+                target.notices.push_back(blocked->second);
+        }
+    }
+    return {connection.id, connection.device.candidate, std::move(targets), !connection.authorized_target.empty(),
+            connection.invalidated};
 }
 
 Result<void> require_target_geometry(const device_detail::Connection &connection,
@@ -248,6 +258,18 @@ Result<void> DeviceSessionManager::authorize_writes(std::string_view id, std::st
         return checked;
     if (!(*connection)->initialization_operation.empty())
         return std::unexpected(Error{"device_busy", "A device initialization owns this carrier"});
+    if (const auto blocked = (*connection)->write_block_reasons.find(target->id);
+        blocked != (*connection)->write_block_reasons.end() && !blocked->second.empty()) {
+        std::string_view detail = blocked->second;
+        constexpr std::string_view ro_prefix{"Read-only: "};
+        if (detail.starts_with(ro_prefix))
+            detail.remove_prefix(ro_prefix.size());
+        return std::unexpected(
+            Error{"device_read_only",
+                  std::format("Write access is unavailable for this target: {} Select Read only to inspect or export "
+                              "surviving partitions.",
+                              detail)});
+    }
     if (target->read_only || target->sector_size != 512U || !(*connection)->metadata_guards.contains(target->id) ||
         !(*connection)->logical_sizes.contains(target->id))
         return std::unexpected(Error{"device_read_only", "open a supported SFS target before authorizing writes"});
@@ -287,10 +309,15 @@ Result<OpenedDeviceSource> DeviceSessionManager::open_source(std::string_view id
         return std::unexpected(checked.error());
     if (!(*connection)->initialization_operation.empty())
         return std::unexpected(Error{"device_busy", "A device initialization owns this carrier"});
-    auto prepared = device_detail::prepare_source(*connection, *target, cancellation, true);
+    auto prepared = device_detail::prepare_source(*connection, *target, cancellation);
     if (!prepared)
         return std::unexpected(prepared.error());
-    auto source = std::move(*prepared);
+    if (prepared->write_block_reason && !prepared->write_block_reason->empty()) {
+        (*connection)->write_block_reasons[target->id] = *prepared->write_block_reason;
+        if ((*connection)->authorized_target == target->id)
+            (*connection)->authorized_target.clear();
+    }
+    auto source = std::move(prepared->source);
     return OpenedDeviceSource{
         source,
         [value = *connection, revision = (*connection)->revision]() -> Result<void> {
@@ -312,7 +339,14 @@ Result<OpenedDeviceSource> DeviceSessionManager::open_source(std::string_view id
         [source](const CancellationToken &seal_cancellation, ProgressSink *progress) {
             return source->seal(seal_cancellation, progress);
         },
-        std::format("{}:{}", id, (*connection)->revision)};
+        std::format("{}:{}", id, (*connection)->revision),
+        [value = *connection, target_id_copy = target->id](std::string reason) {
+            const std::scoped_lock guard_lock{value->io};
+            if (!reason.empty())
+                value->write_block_reasons[target_id_copy] = std::move(reason);
+            if (value->authorized_target == target_id_copy)
+                value->authorized_target.clear();
+        }};
 }
 
 Result<std::shared_ptr<MutationTarget>> DeviceSessionManager::begin_mutation(std::string_view id,
@@ -326,7 +360,8 @@ Result<std::shared_ptr<MutationTarget>> DeviceSessionManager::begin_mutation(std
     const auto *target = device_detail::find_target(**connection, target_id);
     if (auto checked = require_target(**connection, target); !checked)
         return std::unexpected(checked.error());
-    if (!writes_supported() || (*connection)->authorized_target != target_id || target->read_only)
+    if (!writes_supported() || (*connection)->authorized_target != target_id || target->read_only ||
+        (*connection)->write_block_reasons.contains(target->id))
         return std::unexpected(
             Error{"device_write_authorization_required", "authorize writes for this owned target first"});
     if ((*connection)->mutation_active || !(*connection)->initialization_operation.empty())

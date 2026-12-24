@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstring>
+#include <format>
 #include <memory>
 #include <optional>
 #include <set>
@@ -187,7 +188,8 @@ class Inspector {
         if (!opened || declared > size) {
             result.complete = false;
             add({"filesystem-signature", "Yamaha SFS (damaged or inconsistent)", {}, base, size, false});
-            warning("Yamaha SFS metadata is damaged or inconsistent");
+            warning(!opened ? std::format("Yamaha SFS metadata is damaged or inconsistent ({})", opened.error().message)
+                            : "Yamaha SFS metadata is damaged or inconsistent (declared extent exceeds target size)");
             return {};
         }
         add({"filesystem", "Yamaha SFS", {}, base, declared, true});

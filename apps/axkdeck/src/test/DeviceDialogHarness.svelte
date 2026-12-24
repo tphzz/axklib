@@ -15,6 +15,7 @@
     import WorkspaceShell from '../features/workspace/WorkspaceShell.svelte';
     import ImageSelector from '../features/workspace/ImageSelector.svelte';
     import ImageActions from '../lib/components/ImageActions.svelte';
+    import ImageIntegrityDialog from '../lib/components/ImageIntegrityDialog.svelte';
     import { AxklibApiError } from '../lib/httpErrors';
     import { deviceFormatInspection, deviceFormatSession } from './deviceFormatFixture';
     import { serverDirectoryLocation } from '../lib/storageLocations';
@@ -260,7 +261,7 @@
                     targets: [{ ...connection.targets[0]!, id: 'disk', sizeBytes: picked.sizeBytes }],
                 };
             }
-            if (mode === 'v6-inspect-damaged') {
+            if (mode === 'v6-inspect-damaged' || mode === 'v6-inspect-inconsistent' || mode === 'v6-rw-rejected') {
                 return {
                     ...connection,
                     sessionId: 'v6-inspect-session',
@@ -269,15 +270,21 @@
                             ...connection.targets[0]!,
                             id: '0',
                             label: 'SCSI ID 0',
-                            sizeBytes: 2_000_000_000,
-                            offsetBytes: 0,
+                            sizeBytes: 2_147_483_136,
+                            offsetBytes: 2_147_483_136,
+                            readOnly: v6RwRejectedMarkedReadOnly,
+                            notices: v6RwRejectedMarkedReadOnly
+                                ? [
+                                      'Read-only: SFS superblock declares 8388608 sectors (4294967296 bytes), exceeding the available media (4194303 sectors, 2147483136 bytes).',
+                                  ]
+                                : [],
                         },
                         {
                             ...connection.targets[0]!,
                             id: '2',
                             label: 'SCSI ID 2',
                             sizeBytes: 16_000_000_000,
-                            offsetBytes: 2_000_000_000,
+                            offsetBytes: 4_294_966_272,
                             scsi: { ...connection.targets[0]!.scsi!, id: 2 },
                         },
                     ],
@@ -292,10 +299,12 @@
                     sessionId,
                     targetId,
                     openable: false,
+                    writable: false,
                     detectedFormat: 'exFAT',
                     summary:
                         'Cannot open this 128.3 GB device: detected exFAT filesystem (not a supported Yamaha sampler disk) and no validated SFS extent up to 8 GiB.',
                     partitions: [],
+                    warnings: [],
                 };
             }
             if (mode === 'v6-inspect-damaged' && targetId === '2') {
@@ -303,25 +312,65 @@
                     sessionId,
                     targetId,
                     openable: false,
+                    writable: false,
                     detectedFormat: 'Damaged Yamaha SFS',
                     summary:
                         'Cannot open this 16.0 GB target: found a Yamaha SFS header, but its >8 GiB declaration or allocation metadata is damaged or inconsistent.',
                     partitions: [],
+                    warnings: [],
+                };
+            }
+            if (mode === 'v6-inspect-inconsistent' && targetId === '0') {
+                return {
+                    sessionId,
+                    targetId,
+                    openable: true,
+                    writable: false,
+                    detectedFormat: 'Yamaha SFS',
+                    summary: 'Yamaha SFS · 1 partition: New Partition (0 volumes)',
+                    partitions: [{ index: 0, name: 'New Partition', volumeCount: 0, volumeNames: [] }],
+                    warnings: [
+                        'SFS superblock declares 8388608 sectors (4294967296 bytes), exceeding the available media (4194303 sectors, 2147483136 bytes).',
+                        'Partition 1 extends beyond the input image (ends at sector 4194304, media has 4194303 sectors).',
+                    ],
                 };
             }
             return {
                 sessionId,
                 targetId,
                 openable: true,
+                writable: true,
                 detectedFormat: 'Yamaha SFS',
                 summary: 'Yamaha SFS · 2 partitions: PART A (3 volumes), PART B (1 volume)',
                 partitions: [
                     { index: 0, name: 'PART A', volumeCount: 3, volumeNames: ['New Volume', 'VOL_PIANO', 'VOL_DRUMS'] },
                     { index: 1, name: 'PART B', volumeCount: 1, volumeNames: ['VOL_BASS'] },
                 ],
+                warnings: [],
             };
         },
         status: async (sessionId) => {
+            if (mode === 'v6-rw-rejected') {
+                return {
+                    ...connection,
+                    sessionId: 'v6-inspect-session',
+                    targets: [
+                        {
+                            ...connection.targets[0]!,
+                            id: '0',
+                            label: 'SCSI ID 0',
+                            sizeBytes: 2_147_483_136,
+                            offsetBytes: 2_147_483_136,
+                            readOnly: v6RwRejectedMarkedReadOnly,
+                            notices: v6RwRejectedMarkedReadOnly
+                                ? [
+                                      'Read-only: SFS superblock declares 8388608 sectors (4294967296 bytes), exceeding the available media (4194303 sectors, 2147483136 bytes).',
+                                  ]
+                                : [],
+                        },
+                    ],
+                };
+            }
             if (mode === 'device-filtered') {
                 const picked =
                     filteredCandidates.find((entry) => `session-${entry.id}` === sessionId) ?? filteredCandidates[0]!;
@@ -332,7 +381,7 @@
                     targets: [{ ...connection.targets[0]!, id: 'disk', sizeBytes: picked.sizeBytes }],
                 };
             }
-            if (mode === 'live-usb-workspace') {
+            if (mode === 'live-usb-workspace' || mode === 'live-usb-ro-inconsistent') {
                 return {
                     ...connection,
                     sessionId: 'live-usb-1',
@@ -343,10 +392,17 @@
                             id: 'disk',
                             label: 'Whole disk',
                             sizeBytes: filteredCandidates[0]!.sizeBytes,
+                            readOnly: mode === 'live-usb-ro-inconsistent',
+                            notices:
+                                mode === 'live-usb-ro-inconsistent'
+                                    ? [
+                                          'Read-only: SFS superblock declares 8388608 sectors, exceeding this 4194303-sector target.',
+                                      ]
+                                    : [],
                         },
                     ],
                     writesSupported: true,
-                    writesAuthorized: liveWritesAuthorized,
+                    writesAuthorized: liveWritesAuthorized && mode !== 'live-usb-ro-inconsistent',
                 };
             }
             return { ...connection, targets: [{ ...connection.targets[0]!, id: '0' }] };
@@ -359,6 +415,14 @@
         authorize: async () => {
             calls += 'authorize ';
             if (mode === 'denied') throw new Error('Permission declined');
+            if (mode === 'v6-rw-rejected') {
+                v6RwRejectedMarkedReadOnly = true;
+                throw new AxklibApiError(
+                    'device_read_only',
+                    'Write access is unavailable for this target: SFS superblock declares 8388608 sectors (4294967296 bytes), exceeding the available media (4194303 sectors, 2147483136 bytes). Partition 1 extends beyond the input image (ends at sector 4194304, media has 4194303 sectors). Select Read only to inspect or export surviving partitions.',
+                    409,
+                );
+            }
             if (mode === 'live-usb-workspace') liveWritesAuthorized = true;
         },
         abandon: async (operationId) => {
@@ -403,6 +467,7 @@
         }),
     };
     let liveWritesAuthorized = $state(false);
+    let v6RwRejectedMarkedReadOnly = $state(false);
     const abandonedOps = new Set<string>();
     const liveLocation: ImageLocation = {
         kind: 'device',
@@ -447,7 +512,7 @@
     let opening = $state(true);
     onMount(() => {
         if (mode?.startsWith('create-')) void creation.show();
-        if (mode === 'live-usb-workspace') void workflow.live.sync(liveLocation);
+        if (mode === 'live-usb-workspace' || mode === 'live-usb-ro-inconsistent') void workflow.live.sync(liveLocation);
     });
     workflow.mode = mode === 'recovery' || mode === 'recovery-torn-abandon' ? 'recovery' : null;
     workflow.candidates = mode === 'empty' ? [] : [candidate];
@@ -519,7 +584,36 @@
 <output aria-label="Fixture calls" style="position:fixed;top:0;left:0;opacity:0;pointer-events:none;font-size:1px;"
     >{calls}</output
 >
-{#if mode === 'live-usb-workspace'}
+{#if mode === 'integrity-inconsistent'}
+    <ImageIntegrityDialog
+        issues={[
+            {
+                code: 'SFS_CONTAINER_METADATA_INVALID',
+                severity: 'error',
+                message:
+                    'SFS superblock declares 8388608 sectors (4294967296 bytes), exceeding the available media (4194303 sectors, 2147483136 bytes)',
+                samplerPath: '',
+                objectId: '',
+            },
+            {
+                code: 'SFS_PARTITION_OUT_OF_RANGE',
+                severity: 'error',
+                message:
+                    'partition 1 extends beyond the input image (ends at sector 4194304, media has 4194303 sectors)',
+                samplerPath: 'partition 1',
+                objectId: '',
+            },
+        ]}
+        loading={false}
+        error=""
+        repairAvailable={false}
+        repairing={false}
+        repairLabel=""
+        repairError=""
+        onrepair={() => {}}
+        onclose={() => {}}
+    />
+{:else if mode === 'live-usb-workspace' || mode === 'live-usb-ro-inconsistent'}
     <WorkspaceShell
         mode="device"
         presentation={{

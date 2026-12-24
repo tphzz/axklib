@@ -106,7 +106,7 @@ try {
                     await selectValue(device, 'fixture');
                     if (mode === 'v6-invalid') {
                         await dialog
-                            .getByRole('status')
+                            .getByRole('alert')
                             .filter({ hasText: 'No SCSI2SDv6 configuration found' })
                             .waitFor();
                         assert(await primary.isDisabled());
@@ -288,7 +288,7 @@ try {
             if (['device', 'xml', 'v6', 'readonly', 'denied'].includes(mode)) {
                 await primary.click();
                 if (mode === 'denied') {
-                    await dialog.getByRole('status').filter({ hasText: 'Permission declined' }).waitFor();
+                    await dialog.getByRole('alert').filter({ hasText: 'Permission declined' }).waitFor();
                     assert.equal(await page.getByLabel('Fixture calls').textContent(), 'list list authorize close ');
                     await page.screenshot({ path: resolve(output, `denied-error-${width}.png`) });
                     await dialog.getByRole('button', { name: 'Read only', exact: true }).click();

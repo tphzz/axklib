@@ -73,7 +73,7 @@ export class OpenSourceWorkflow {
             this.inspectionReady = false;
             this.inspectionResult = null;
             this.inspectionError = '';
-            if (this.statusIsError) this.setStatus('');
+            this.setStatus('');
         }
         this.deviceId = value;
     }
@@ -86,7 +86,7 @@ export class OpenSourceWorkflow {
             this.inspectionReady = false;
             this.inspectionResult = null;
             this.inspectionError = '';
-            if (this.statusIsError) this.setStatus('');
+            this.setStatus('');
         }
         this.xmlDeviceId = value;
     }
@@ -99,7 +99,7 @@ export class OpenSourceWorkflow {
             this.inspectionReady = false;
             this.inspectionResult = null;
             this.inspectionError = '';
-            if (this.statusIsError) this.setStatus('');
+            this.setStatus('');
         }
         this.xmlSelectedTargetId = value;
     }
@@ -115,7 +115,7 @@ export class OpenSourceWorkflow {
             ++this.inspectionGeneration;
             this.inspectionResult = null;
             this.inspectionError = '';
-            if (this.statusIsError) this.setStatus('');
+            this.setStatus('');
         }
         this.v6SelectedTargetId = value;
     }
@@ -130,6 +130,12 @@ export class OpenSourceWorkflow {
         if (this.selectedCandidate && this.selectedCandidate.sectorSize !== 512) return 'This target is read-only.';
         if (this.tab === 'SCSI2SD XML' && this.selectedTarget?.readOnly) return 'This configured target is read-only.';
         if (this.tab === 'SCSI2SDv6' && this.selectedTarget?.readOnly) return 'This configured target is read-only.';
+        if (this.inspectionResult && !this.inspectionResult.writable) {
+            if (!this.inspectionResult.openable) return 'This target cannot be opened.';
+            return this.inspectionResult.warnings.length > 0
+                ? 'This target has Yamaha SFS inconsistencies and can only be opened read-only.'
+                : `Detected ${this.inspectionResult.detectedFormat} media is read-only.`;
+        }
         return '';
     }
     get access(): DeviceAccess {
@@ -298,7 +304,13 @@ export class OpenSourceWorkflow {
                         if (this.disposed || generation !== this.inspectionGeneration) return;
                         this.inspectionResult = inspected;
                         this.setStatus(
-                            inspected.openable ? 'Target verified' : `Target inspected · ${inspected.detectedFormat}`,
+                            !inspected.openable
+                                ? `Target inspected · ${inspected.detectedFormat}`
+                                : inspected.warnings.length > 0
+                                  ? inspected.writable
+                                      ? 'Target inspected · warnings detected'
+                                      : 'Target inspected · read-only (SFS inconsistencies detected)'
+                                  : 'Target verified',
                         );
                     } catch (error) {
                         if (!this.disposed && generation === this.inspectionGeneration) {
@@ -333,9 +345,21 @@ export class OpenSourceWorkflow {
                     this.inspectionResult = inspected;
                     if (inspected.openable) {
                         this.inspectionReady = true;
-                        this.setStatus(tab === 'SCSI2SD XML' ? 'Target verified' : '');
+                        this.setStatus(
+                            inspected.warnings.length > 0
+                                ? inspected.writable
+                                    ? 'Target inspected · warnings detected'
+                                    : 'Target inspected · read-only (SFS inconsistencies detected)'
+                                : tab === 'SCSI2SD XML'
+                                  ? 'Target verified'
+                                  : '',
+                        );
                     } else if (await this.release()) {
-                        this.setStatus(tab === 'SCSI2SD XML' ? `Target inspected · ${inspected.detectedFormat}` : '');
+                        this.setStatus(
+                            tab === 'SCSI2SD XML'
+                                ? `Target inspected · ${inspected.detectedFormat}`
+                                : `Device inspected · ${inspected.detectedFormat}`,
+                        );
                     }
                 } catch (error) {
                     if (!this.disposed && generation === this.inspectionGeneration) {
@@ -364,9 +388,9 @@ export class OpenSourceWorkflow {
             (this.tab === 'SCSI2SD XML' && !this.xml)
         )
             return;
+        this.inspectionResult = null;
+        this.inspectionError = '';
         if (this.inspectionReady && this.connection) {
-            this.inspectionResult = null;
-            this.inspectionError = '';
             if (!(await this.release())) return;
         }
         const generation = ++this.listGeneration;
@@ -469,9 +493,9 @@ export class OpenSourceWorkflow {
     }
     async loadXml(file: XmlFile) {
         if (this.disposed || this.busy || this.connectionBlocksControls || !this.service || !this.available) return;
+        this.inspectionResult = null;
+        this.inspectionError = '';
         if (this.inspectionReady && this.connection) {
-            this.inspectionResult = null;
-            this.inspectionError = '';
             if (!(await this.release())) return;
         }
         this.acknowledged = false;
@@ -576,7 +600,23 @@ export class OpenSourceWorkflow {
             if (!this.disposed) this.setStatus(userFacingMessage(error), true);
             return false;
         } finally {
-            if (!transferred) await this.release();
+            if (!transferred) {
+                let retained = false;
+                if (v6Mode && this.connection && !this.connection.invalidated && !this.disposed) {
+                    try {
+                        await this.cleanupImage();
+                        const refreshed = await this.service.status(this.connection.sessionId);
+                        if (!this.disposed && !refreshed.invalidated) {
+                            this.connection = refreshed;
+                            this.configurationReady = true;
+                            retained = true;
+                        }
+                    } catch {
+                        // Fall through to full release below.
+                    }
+                }
+                if (!retained) await this.release();
+            }
             this.busy = false;
         }
     }

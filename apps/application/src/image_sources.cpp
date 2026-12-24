@@ -1,16 +1,21 @@
 #include "image_sources.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <format>
+#include <functional>
 #include <limits>
 #include <ranges>
 #include <span>
 #include <unordered_map>
 #include <utility>
+#include <variant>
 
 #include "device_content_inspection.hpp"
+#include "device_sfs_validation.hpp"
 #include "image_filesystem_internal.hpp"
 #include "image_sessions_internal.hpp"
 #include "source_verification_test_access.hpp"
@@ -228,6 +233,7 @@ Result<AdmittedImageSources> admit_image_sources(const Sandbox &sandbox, PathRes
                 return std::unexpected(opened.error());
         } else {
             std::function<Result<void>()> identity_check;
+            std::function<void(std::string)> mark_read_only;
             if (reference.kind == ImageSourceKind::device) {
                 if (!devices)
                     return std::unexpected(Error{"devices_unavailable", "Device sources are unavailable"});
@@ -239,6 +245,7 @@ Result<AdmittedImageSources> admit_image_sources(const Sandbox &sandbox, PathRes
                 member->revision = std::move(opened->revision);
                 identity_check = std::move(opened->verify_unchanged);
                 member->seal = std::move(opened->seal);
+                mark_read_only = std::move(opened->mark_read_only);
             } else {
                 auto opened = sandbox.open_file({reference.root_id, reference.relative_path});
                 if (!opened)
@@ -259,9 +266,25 @@ Result<AdmittedImageSources> admit_image_sources(const Sandbox &sandbox, PathRes
                 return std::unexpected(Error{"source_byte_limit", "Source exceeds its admission byte limit"});
             auto media = open_media(member->reader, member->canonical_path, cancellation, progress, diagnostics);
             if (media) {
+                if (reference.kind == ImageSourceKind::device && media->kind() == MediaKind::sfs && mark_read_only) {
+                    const auto consistency =
+                        device_detail::inspect_sfs_consistency(std::get<Container>(media->storage()));
+                    if (!consistency.writable())
+                        mark_read_only(device_detail::format_sfs_write_block_reason(consistency));
+                }
                 member->format = media_kind_name(media->kind());
                 member->media = std::make_shared<MediaContainer>(std::move(*media));
             } else if (reference.kind == ImageSourceKind::device) {
+                if (media.error().code == ErrorCode::container_invalid_geometry && member->reader->size() >= 11U) {
+                    std::array<std::byte, 11U> head{};
+                    if (member->reader->read_exact_at(0U, head) && std::memcmp(head.data(), "YAMAHA_dev3", 11U) == 0) {
+                        return std::unexpected(
+                            Error{"device_sfs_damaged",
+                                  std::format("Cannot open this device: Yamaha SFS header was detected, but its "
+                                              "metadata is damaged or inconsistent ({}).",
+                                              media.error().message)});
+                    }
+                }
                 if (media.error().code == ErrorCode::container_unrecognized ||
                     media.error().code == ErrorCode::unsupported_profile ||
                     media.error().code == ErrorCode::container_invalid_geometry) {

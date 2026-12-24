@@ -11,6 +11,7 @@
 #include <format>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 
 #include "axklib/bytes.hpp"
@@ -35,14 +36,13 @@ std::optional<std::uint64_t> declared_prefix(std::span<const std::byte> bytes, s
 }
 } // namespace
 
-Result<std::shared_ptr<Source>> prepare_source(const std::shared_ptr<Connection> &connection,
-                                               const DeviceTargetDescription &target,
-                                               const CancellationToken &cancellation, bool allow_target_mutation) {
+Result<PreparedSource> prepare_source(const std::shared_ptr<Connection> &connection,
+                                      const DeviceTargetDescription &target, const CancellationToken &cancellation) {
     if (const auto active = cancellation.check(); !active)
         return std::unexpected(Error{"operation_cancelled", active.error().message});
     auto full = std::make_shared<Source>(connection, target);
     if (target.size_bytes <= maximum_hds_size)
-        return full;
+        return PreparedSource{std::move(full), std::nullopt};
     std::array<std::byte, 1024U> headers{};
     if (auto read = full->read_exact_at(0U, headers); !read)
         return std::unexpected(Error{"device_read_failed", read.error().message});
@@ -51,6 +51,7 @@ Result<std::shared_ptr<Source>> prepare_source(const std::shared_ptr<Connection>
     const bool saw_sfs_magic = has_sfs_magic(primary) || has_sfs_magic(backup);
     const auto first = declared_prefix(primary, target.size_bytes);
     const auto second = declared_prefix(backup, target.size_bytes);
+    std::optional<std::string> write_block_reason;
     if (first || second) {
         if (first && first == second && *first >= minimum_hds_size && *first <= maximum_hds_size &&
             std::equal(primary.begin(), primary.end(), backup.begin())) {
@@ -65,19 +66,9 @@ Result<std::shared_ptr<Source>> prepare_source(const std::shared_ptr<Connection>
             if (!opened && opened.error().category == ErrorCategory::io)
                 return std::unexpected(Error{"device_read_failed", opened.error().message});
             if (opened && valid_sfs_envelope(*opened, *first))
-                return bounded;
+                return PreparedSource{std::move(bounded), std::nullopt};
         }
-        if (allow_target_mutation) {
-            constexpr std::string_view damaged_notice{
-                "Read-only: the smaller SFS declaration is damaged or inconsistent."};
-            for (auto &selected : connection->device.targets) {
-                if (selected.id == target.id) {
-                    selected.read_only = true;
-                    if (std::ranges::find(selected.notices, damaged_notice) == selected.notices.end())
-                        selected.notices.emplace_back(damaged_notice);
-                }
-            }
-        }
+        write_block_reason = "Read-only: the smaller SFS declaration is damaged or inconsistent.";
     }
     if (target.size_bytes > maximum_sampler_device_bytes) {
         const double gb = static_cast<double>(target.size_bytes) / 1'000'000'000.0;
@@ -101,6 +92,6 @@ Result<std::shared_ptr<Source>> prepare_source(const std::shared_ptr<Connection>
                               "than 8 GiB require a validated SFS extent up to 8 GiB).",
                               gb)});
     }
-    return full;
+    return PreparedSource{std::move(full), std::move(write_block_reason)};
 }
 } // namespace axk::app::device_detail

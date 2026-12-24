@@ -1196,7 +1196,9 @@ TEST_F(DeviceSessions, ListRoundTripsRemovableAndHostVolumesAndContentInspection
         registry.invoke("devices.contents.inspect", {{"sessionId", session_id}, {"targetId", "disk"}}, context);
     ASSERT_TRUE(inspected) << inspected.error().message;
     EXPECT_TRUE(inspected->at("openable").get<bool>());
+    EXPECT_TRUE(inspected->at("writable").get<bool>());
     EXPECT_EQ(inspected->at("detectedFormat"), "Yamaha SFS");
+    EXPECT_TRUE(inspected->at("warnings").empty());
     EXPECT_NE(inspected->at("summary").get<std::string>().find("Yamaha SFS"), std::string::npos);
     ASSERT_EQ(inspected->at("partitions").size(), 1U);
     EXPECT_EQ(inspected->at("partitions").at(0).at("index").get<std::uint32_t>(), 0U);
@@ -1219,6 +1221,7 @@ TEST_F(DeviceSessions, ContentInspectionAndOpenRejectExFatDeviceWithClearMessage
     const auto inspected = devices.inspect_target_contents(id, "disk", "owner");
     ASSERT_TRUE(inspected) << inspected.error().message;
     EXPECT_FALSE(inspected->openable);
+    EXPECT_FALSE(inspected->writable);
     EXPECT_EQ(inspected->detected_format, "exFAT");
     EXPECT_NE(inspected->summary.find("exFAT"), std::string::npos);
     EXPECT_TRUE(inspected->partitions.empty());
@@ -1434,5 +1437,109 @@ TEST_F(DeviceSessions, AbandonReturnsBusyWhileRecoveryIsInProgressAndOperationsR
     ASSERT_EQ(corrupt_events.size(), 1U);
     EXPECT_EQ(corrupt_events.front().first, "corrupt-dir-check");
     EXPECT_FALSE(corrupt_events.front().second.empty());
+}
+
+TEST_F(DeviceSessions, ShrunkSfsTargetWarnsInInspectAndBlocksWriteAuthorizationBeforeElevation) {
+    // Build a 2-partition 4 MiB HDS image and truncate it so partition 0 fits while partition 1 extends past EOF.
+    const auto full_image = directory / "two-partition.hds";
+    axk::HdsBuildManifest manifest{std::string{axk::build_manifest_schema_version},
+                                   4U * 1024U * 1024U,
+                                   {{"New Partition", {}}, {"New Partition 1", {}}}};
+    ASSERT_TRUE(axk::write_hds_image(manifest, full_image));
+    const auto full_reader = axk::FileReader::open(full_image);
+    ASSERT_TRUE(full_reader);
+    const std::size_t truncated_bytes = static_cast<std::size_t>((*full_reader)->size() - 512U);
+    provider->storage->bytes.resize(truncated_bytes);
+    ASSERT_TRUE((*full_reader)->read_exact_at(0U, provider->storage->bytes));
+
+    DeviceSessionManager devices{directory / "devices", true, true, provider};
+    const auto id = open(devices);
+
+    // Inspect reports surviving partition 0, openable=true, writable=false, and clear inconsistency warnings.
+    const auto inspected = devices.inspect_target_contents(id, "disk", "owner");
+    ASSERT_TRUE(inspected) << inspected.error().message;
+    EXPECT_TRUE(inspected->openable);
+    EXPECT_FALSE(inspected->writable);
+    EXPECT_EQ(inspected->detected_format, "Yamaha SFS");
+    ASSERT_EQ(inspected->partitions.size(), 1U);
+    EXPECT_EQ(inspected->partitions.front().name, "New Partition");
+    EXPECT_TRUE(std::ranges::any_of(inspected->warnings, [](const std::string &w) {
+        return w.find("SFS superblock declares") != std::string::npos;
+    }));
+    EXPECT_TRUE(std::ranges::any_of(inspected->warnings, [](const std::string &w) {
+        return w.find("Partition 1 extends beyond") != std::string::npos;
+    }));
+    EXPECT_EQ(provider->storage->writes, 0U);
+    EXPECT_EQ(provider->storage->upgrades, 0U);
+
+    // Opening in an image session succeeds read-only for salvage, marks target read-only, and blocks write
+    // authorization BEFORE triggering OS write elevation.
+    const auto sandbox = Sandbox::create({});
+    ASSERT_TRUE(sandbox);
+    ImageSessionManager images{
+        *sandbox,           8U,  100U,    std::chrono::minutes{15}, std::chrono::steady_clock::now, nullptr,
+        8U * 1024U * 1024U, 16U, &devices};
+    ImageSourceRef source;
+    source.kind = ImageSourceKind::device;
+    source.device_session_id = id;
+    source.device_target_id = "disk";
+    const auto opened = images.open({{source}, {}}, "owner");
+    ASSERT_TRUE(opened) << opened.error().message;
+    ASSERT_FALSE(opened->documents.empty());
+    EXPECT_GT(opened->documents.front().validation.error_count, 0U);
+    EXPECT_EQ(std::ranges::find(opened->documents.front().available_operations, "images.alter.volumes"),
+              opened->documents.front().available_operations.end());
+    EXPECT_EQ(std::ranges::find(opened->documents.front().available_operations, "images.alter.objects"),
+              opened->documents.front().available_operations.end());
+    const auto alter_attempt = images.begin_mutation({opened->image_id, opened->documents.front().id}, "owner",
+                                                     opened->revision, "op-alter-shrunk");
+    ASSERT_FALSE(alter_attempt);
+    EXPECT_EQ(alter_attempt.error().code, "image_integrity_unsafe");
+    const auto fs_attempt =
+        images.begin_filesystem_mutation({opened->image_id, opened->documents.front().source_member_ids.front()},
+                                         "owner", opened->revision, axk::PartitionIndex{0U}, "op-fs-shrunk");
+    ASSERT_FALSE(fs_attempt);
+    EXPECT_EQ(fs_attempt.error().code, "image_integrity_unsafe");
+
+    const auto status = devices.status(id, "owner");
+    ASSERT_TRUE(status) << status.error().message;
+    EXPECT_TRUE(status->targets.front().read_only);
+    EXPECT_TRUE(std::ranges::any_of(status->targets.front().notices,
+                                    [](const std::string &notice) { return notice.starts_with("Read-only:"); }));
+
+    const auto authorized = devices.authorize_writes(id, "disk", "owner", true);
+    ASSERT_FALSE(authorized);
+    EXPECT_EQ(authorized.error().code, "device_read_only");
+    EXPECT_NE(authorized.error().message.find("Write access is unavailable for this target"), std::string::npos);
+    EXPECT_EQ(provider->storage->upgrades, 0U);
+    EXPECT_EQ(provider->storage->writes, 0U);
+
+    // File-backed shrunk image must also omit mutation capabilities and reject alteration & raw filesystem edits.
+    const auto truncated_file = directory / "shrunk-file.hds";
+    {
+        std::ofstream out{truncated_file, std::ios::binary | std::ios::trunc};
+        out.write(reinterpret_cast<const char *>(provider->storage->bytes.data()),
+                  static_cast<std::streamsize>(provider->storage->bytes.size()));
+    }
+    const auto file_sandbox = Sandbox::create({RootDefinition{"root", "Root", directory, true}});
+    ASSERT_TRUE(file_sandbox);
+    ImageSessionManager file_images{*file_sandbox, 8U, 100U, std::chrono::minutes{15}, std::chrono::steady_clock::now};
+    ImageSourceRef file_source;
+    file_source.kind = ImageSourceKind::file;
+    file_source.root_id = "root";
+    file_source.relative_path = "shrunk-file.hds";
+    const auto file_opened = file_images.open({{file_source}, {}}, "owner");
+    ASSERT_TRUE(file_opened) << file_opened.error().message;
+    EXPECT_EQ(std::ranges::find(file_opened->documents.front().available_operations, "images.alter.volumes"),
+              file_opened->documents.front().available_operations.end());
+    const auto file_alter = file_images.begin_mutation({file_opened->image_id, file_opened->documents.front().id},
+                                                       "owner", file_opened->revision, "op-file-shrunk");
+    ASSERT_FALSE(file_alter);
+    EXPECT_EQ(file_alter.error().code, "image_integrity_unsafe");
+    const auto file_fs = file_images.begin_filesystem_mutation(
+        {file_opened->image_id, file_opened->documents.front().source_member_ids.front()}, "owner",
+        file_opened->revision, axk::PartitionIndex{0U}, "op-file-fs-shrunk");
+    ASSERT_FALSE(file_fs);
+    EXPECT_EQ(file_fs.error().code, "image_integrity_unsafe");
 }
 } // namespace

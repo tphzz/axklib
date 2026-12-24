@@ -1,4 +1,7 @@
+#include "device_sfs_validation.hpp"
 #include "image_sessions_internal.hpp"
+
+#include <format>
 
 axk::app::Result<axk::app::ImageSessionMutation>
 axk::app::ImageSessionManager::begin_mutation(const ImageDocumentRef &target, std::string_view owner_id,
@@ -62,6 +65,9 @@ axk::app::Result<axk::app::ImageSessionMutation> axk::app::ImageSessionManager::
             return std::unexpected(
                 session_error("image_mutation_unsupported", "raw filesystem editing requires SFS or supported FAT16"));
     } else if (filesystem_partition) {
+        if (const auto blocker = device_detail::sfs_container_fatal_blocker(*container))
+            return std::unexpected(session_error("image_integrity_unsafe",
+                                                 std::format("filesystem metadata is inconsistent ({})", *blocker)));
         const auto selected = std::ranges::find(container->partitions(), *filesystem_partition, &Partition::index);
         if (selected == container->partitions().end())
             return std::unexpected(
@@ -73,6 +79,13 @@ axk::app::Result<axk::app::ImageSessionMutation> axk::app::ImageSessionManager::
     } else {
         if (!container)
             return std::unexpected(session_error("image_media_unavailable", "SFS image media is unavailable", true));
+        if (const auto blocker = device_detail::sfs_container_fatal_blocker(*container)) {
+            return std::unexpected(
+                session_error("image_integrity_unsafe",
+                              std::format("image filesystem metadata is inconsistent ({}); alteration is disabled to "
+                                          "avoid further damage",
+                                          *blocker)));
+        }
         if (container->superblock().sector_size_bytes != 512U ||
             !std::ranges::all_of(container->partitions(),
                                  [](const Partition &partition) { return partition.sectors_per_cluster == 2U; })) {

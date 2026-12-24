@@ -95,4 +95,113 @@ describe('ImageActions live USB hardware state', () => {
         expect(images.refresh).toHaveBeenCalledOnce();
         expect(view.queryByRole('button', { name: 'Enable Read & Write…' })).toBeNull();
     });
+
+    it('shows read-only inconsistency warning and hides Enable Read & Write when target is marked read-only', async () => {
+        const readOnlySession: DeviceSession = {
+            ...baseSession,
+            targets: [
+                {
+                    ...baseSession.targets[0]!,
+                    readOnly: true,
+                    notices: ['Read-only: Partition 1 extends beyond the input image.'],
+                },
+            ],
+        };
+        const service = {
+            available: vi.fn(async () => true),
+            inspectXml: vi.fn(),
+            list: vi.fn(),
+            connect: vi.fn(),
+            inspectContents: vi.fn(),
+            status: vi.fn(async () => readOnlySession),
+            close: vi.fn(async () => {}),
+            authorize: vi.fn(),
+            recover: vi.fn(),
+            operations: vi.fn(),
+        } satisfies DeviceService;
+        const location = {
+            kind: 'device' as const,
+            reference: { sessionId: 'usb-1', targetId: 'disk' },
+            displayName: 'Generic MassStorageClass (000000001210) · Whole disk',
+        };
+        const images = {
+            location,
+            imageFormat: 'sfs',
+            refresh: vi.fn(async () => {}),
+            setStatus: vi.fn(),
+        } as unknown as ImageSessionWorkflow;
+
+        let workflow: DeviceWorkflow | undefined;
+        const view = render(ImageActionsHarness, {
+            service,
+            images,
+            image: location,
+            onready: (value) => {
+                workflow = value;
+            },
+        });
+        await workflow!.live.sync(location);
+
+        expect(view.getByText('USB · READ-ONLY')).toBeTruthy();
+        expect(
+            view.getByText(
+                'Write access disabled: Partition 1 extends beyond the input image. Open Disk integrity for details.',
+            ),
+        ).toBeTruthy();
+        expect(view.queryByRole('button', { name: 'Enable Read & Write…' })).toBeNull();
+    });
+
+    it('omits Disk integrity prompt for non-SFS read-only layout notices when no integrity issues exist', async () => {
+        const layoutOnlySession: DeviceSession = {
+            ...baseSession,
+            targets: [
+                {
+                    ...baseSession.targets[0]!,
+                    id: '0',
+                    label: 'SCSI ID 0',
+                    readOnly: true,
+                    notices: ['Read-only: layout is not confirmed by the card’s primary V6 configuration.'],
+                },
+            ],
+        };
+        const service = {
+            available: vi.fn(async () => true),
+            inspectXml: vi.fn(),
+            list: vi.fn(),
+            connect: vi.fn(),
+            inspectContents: vi.fn(),
+            status: vi.fn(async () => layoutOnlySession),
+            close: vi.fn(async () => {}),
+            authorize: vi.fn(),
+            recover: vi.fn(),
+            operations: vi.fn(),
+        } satisfies DeviceService;
+        const location = {
+            kind: 'device' as const,
+            reference: { sessionId: 'usb-1', targetId: '0' },
+            displayName: 'Generic MassStorageClass (000000001210) · SCSI ID 0',
+        };
+        const images = {
+            location,
+            imageFormat: 'sfs',
+            integrityIssues: [],
+            refresh: vi.fn(async () => {}),
+            setStatus: vi.fn(),
+        } as unknown as ImageSessionWorkflow;
+        let workflow: DeviceWorkflow | undefined;
+        const view = render(ImageActionsHarness, {
+            service,
+            images,
+            image: location,
+            onready: (value) => {
+                workflow = value;
+            },
+        });
+        await workflow!.live.sync(location);
+
+        expect(
+            view.getByText('Write access disabled: layout is not confirmed by the card’s primary V6 configuration.'),
+        ).toBeTruthy();
+        expect(view.queryByText(/Open Disk integrity for details/)).toBeNull();
+    });
 });

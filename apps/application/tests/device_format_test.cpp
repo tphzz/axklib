@@ -451,4 +451,51 @@ TEST_F(DeviceFormat, WindowsPolicyBlocksOsFilesystemsAndActiveMbrAndAllowsBlankD
     EXPECT_FALSE(any_reason_contains(carrier_fat_reasons, "diskpart"));
     EXPECT_FALSE(any_reason_contains(carrier_fat_reasons, "Disk Management"));
 }
+
+TEST_F(DeviceFormat, SameConnectionReformatClearsContentWriteBlockWithoutPoisoningFormat) {
+    // Format once, reconnect fresh, then mark the target read-only via content-level SFS inconsistency on the fresh
+    // connection. Verify DeviceFormatService is NOT poisoned by content-level write blocks, can reformat on the same
+    // connection, and clears the stale write-block state on commit.
+    const auto initial_plan = review();
+    ASSERT_TRUE(initial_plan) << initial_plan.error().message;
+    const auto initial_input = consent(*initial_plan);
+    {
+        auto admitted = formats->admit(initial_input, context);
+        ASSERT_TRUE(admitted) << admitted.error().message;
+        const auto formatted = formats->execute(initial_input, context);
+        ASSERT_TRUE(formatted) << formatted.error().message;
+    }
+
+    connect();
+    {
+        auto opened = devices->open_source(session.session_id, "disk", context.owner_id);
+        ASSERT_TRUE(opened) << opened.error().message;
+        ASSERT_TRUE(opened->mark_read_only);
+        opened->mark_read_only("Read-only: Partition 0 has SFS allocation bitmap inconsistencies.");
+    }
+
+    const auto blocked_status = devices->status(session.session_id, context.owner_id);
+    ASSERT_TRUE(blocked_status) << blocked_status.error().message;
+    EXPECT_TRUE(blocked_status->targets.front().read_only);
+    EXPECT_FALSE(devices->authorize_writes(session.session_id, "disk", context.owner_id, true));
+
+    // Structural target.read_only is untouched, so formatting on the same connection is NOT poisoned.
+    auto second_context = context;
+    second_context.mutation_id = "format-op-2";
+    const auto reformat_plan = review();
+    ASSERT_TRUE(reformat_plan) << reformat_plan.error().message;
+    EXPECT_TRUE(reformat_plan->at("inspection").at("blockedReasons").empty());
+    const auto reformat_input = consent(*reformat_plan);
+    {
+        auto admitted = formats->admit(reformat_input, second_context);
+        ASSERT_TRUE(admitted) << admitted.error().message;
+        const auto formatted = formats->execute(reformat_input, second_context);
+        ASSERT_TRUE(formatted) << formatted.error().message;
+    }
+
+    const auto cleared_status = devices->status(session.session_id, context.owner_id);
+    ASSERT_TRUE(cleared_status) << cleared_status.error().message;
+    EXPECT_FALSE(cleared_status->targets.front().read_only);
+    EXPECT_TRUE(cleared_status->targets.front().notices.empty());
+}
 } // namespace device_format_test

@@ -13,6 +13,7 @@
 
 #include "axklib/bytes.hpp"
 #include "axklib/catalog.hpp"
+#include "axklib/filesystem_transaction.hpp"
 #include "axklib/io.hpp"
 #include "axklib/relationship.hpp"
 #include "axklib/semantic.hpp"
@@ -579,6 +580,11 @@ TEST(SfsReader, KeepsBackupDisagreementAsDiagnostic) {
     EXPECT_FALSE(result->backup_superblock_matches());
     ASSERT_FALSE(result->diagnostics().empty());
     EXPECT_EQ(result->diagnostics()[0].code, axk::ErrorCode::container_backup_mismatch);
+    const auto validation = axk::validate_semantics(*result, {}, {});
+    EXPECT_NE(std::ranges::find(validation.issues, "SFS_SUPERBLOCK_BACKUP_MISMATCH", &axk::ValidationIssue::code),
+              validation.issues.end());
+    EXPECT_EQ(std::ranges::find(validation.issues, "SFS_CONTAINER_METADATA_INVALID", &axk::ValidationIssue::code),
+              validation.issues.end());
 }
 
 TEST(SfsReader, InventoryReadsOnlyAnObjectPrefixNotWaveformPayload) {
@@ -1031,4 +1037,57 @@ TEST(SfsReader, RejectsNonSfsAndCancellationWithoutPartialContainer) {
     const auto cancelled = axk::open_image(valid, "fixture.hds", options);
     ASSERT_FALSE(cancelled);
     EXPECT_EQ(cancelled.error().code, axk::ErrorCode::operation_cancelled);
+}
+
+TEST(SfsReader, ReportsShrunkSuperblockOutOfRangeAndOverlappingPartitionsInDiagnosticsAndValidation) {
+    // Two-partition 4096-sector disk truncated by 1 sector so partition 0 fits and partition 1 extends past EOF.
+    constexpr std::uint64_t original_sectors = 4096U;
+    constexpr std::uint64_t truncated_sectors = 4095U;
+    auto full_sparse = sparse_geometry_fixture(original_sectors, 2U);
+    std::vector<std::byte> truncated(truncated_sectors * sector_size);
+    ASSERT_TRUE(full_sparse->read_exact_at(0U, truncated));
+
+    const auto truncated_reader = std::make_shared<axk::MemoryReader>(truncated);
+    const auto opened = axk::open_image(truncated_reader, "shrunk-target.hds");
+    ASSERT_TRUE(opened) << opened.error().message;
+    ASSERT_EQ(opened->partitions().size(), 1U);
+    EXPECT_EQ(opened->partitions().front().index.value, 0U);
+    EXPECT_TRUE(std::ranges::any_of(opened->diagnostics(), [](const axk::Error &error) {
+        return error.code == axk::ErrorCode::container_invalid_geometry &&
+               error.message.find("SFS superblock declares 4096 sectors") != std::string::npos;
+    }));
+    EXPECT_TRUE(std::ranges::any_of(opened->diagnostics(), [](const axk::Error &error) {
+        return error.code == axk::ErrorCode::container_partition_out_of_range && error.context.partition_index == 1U &&
+               error.message.find("partition 1 extends beyond the input image") != std::string::npos;
+    }));
+    // Raw SFS filesystem editing must also reject shrunk containers even for surviving partition 0.
+    const auto raw_shrunk = axk::detail::inspect_sfs_file_edit_support(*opened, axk::PartitionIndex{0U});
+    EXPECT_FALSE(raw_shrunk);
+
+    const auto validation = axk::validate_semantics(*opened, {}, {});
+    const auto out_of_range =
+        std::ranges::find(validation.issues, "SFS_PARTITION_OUT_OF_RANGE", &axk::ValidationIssue::code);
+    ASSERT_NE(out_of_range, validation.issues.end());
+    EXPECT_EQ(out_of_range->severity, axk::ValidationSeverity::error);
+    EXPECT_EQ(out_of_range->sampler_path, "partition 1");
+    EXPECT_NE(std::ranges::find(validation.issues, "SFS_CONTAINER_METADATA_INVALID", &axk::ValidationIssue::code),
+              validation.issues.end());
+
+    // Overlapping active partition entries in superblock must also be diagnosed and rejected for raw SFS editing.
+    auto overlapping = image_fixture();
+    axk::ByteWriter writer{overlapping};
+    for (const std::size_t sector : {0U, 1U}) {
+        const auto base = sector * sector_size;
+        ASSERT_TRUE(writer.write_be32(base + 0xb0U, 10U));
+        ASSERT_TRUE(writer.write_be32(base + 0xb4U, 100U));
+    }
+    const auto overlap_reader = std::make_shared<axk::MemoryReader>(std::move(overlapping));
+    const auto overlap_opened = axk::open_image(overlap_reader, "overlapping.hds");
+    ASSERT_TRUE(overlap_opened) << overlap_opened.error().message;
+    EXPECT_TRUE(std::ranges::any_of(overlap_opened->diagnostics(), [](const axk::Error &error) {
+        return error.code == axk::ErrorCode::container_invalid_geometry &&
+               error.message.find("overlaps partition 0") != std::string::npos;
+    }));
+    const auto raw_overlap = axk::detail::inspect_sfs_file_edit_support(*overlap_opened, axk::PartitionIndex{0U});
+    EXPECT_FALSE(raw_overlap);
 }

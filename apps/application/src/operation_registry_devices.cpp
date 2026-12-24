@@ -187,25 +187,29 @@ Result<void> bind_device_operations(OperationRegistry &registry, DeviceSessionMa
     const auto bind = [&](std::string_view id, OperationRegistry::Handler handler) {
         return registry.bind(id, std::move(handler));
     };
-    if (auto bound =
-            bind("devices.contents.inspect",
-                 [&devices](const Json &input, const OperationContext &context) -> Result<Json> {
-                     auto inspected = devices.inspect_target_contents(input.at("sessionId").get<std::string>(),
-                                                                      input.at("targetId").get<std::string>(),
-                                                                      context.owner_id, context.cancellation);
-                     if (!inspected)
-                         return std::unexpected(inspected.error());
-                     auto partitions = Json::array();
-                     for (const auto &partition : inspected->partitions) {
-                         partitions.push_back({{"index", partition.index},
-                                               {"name", partition.name},
-                                               {"volumeCount", partition.volume_count},
-                                               {"volumeNames", partition.volume_names}});
-                     }
-                     return Json{{"sessionId", inspected->session_id}, {"targetId", inspected->target_id},
-                                 {"openable", inspected->openable},    {"detectedFormat", inspected->detected_format},
-                                 {"summary", inspected->summary},      {"partitions", std::move(partitions)}};
-                 });
+    if (auto bound = bind("devices.contents.inspect",
+                          [&devices](const Json &input, const OperationContext &context) -> Result<Json> {
+                              auto inspected = devices.inspect_target_contents(input.at("sessionId").get<std::string>(),
+                                                                               input.at("targetId").get<std::string>(),
+                                                                               context.owner_id, context.cancellation);
+                              if (!inspected)
+                                  return std::unexpected(inspected.error());
+                              auto partitions = Json::array();
+                              for (const auto &partition : inspected->partitions) {
+                                  partitions.push_back({{"index", partition.index},
+                                                        {"name", partition.name},
+                                                        {"volumeCount", partition.volume_count},
+                                                        {"volumeNames", partition.volume_names}});
+                              }
+                              return Json{{"sessionId", inspected->session_id},
+                                          {"targetId", inspected->target_id},
+                                          {"openable", inspected->openable},
+                                          {"writable", inspected->writable},
+                                          {"detectedFormat", inspected->detected_format},
+                                          {"summary", inspected->summary},
+                                          {"partitions", std::move(partitions)},
+                                          {"warnings", inspected->warnings}};
+                          });
         !bound)
         return bound;
     if (auto bound = bind("devices.xml.inspect",

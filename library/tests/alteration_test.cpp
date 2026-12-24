@@ -1714,7 +1714,9 @@ TEST(Alteration, RejectsBitmapGeometryThatTargetsANeighboringPartitionWithoutPub
     const auto altered = axk::alter_hds(source, *manifest, output);
     ASSERT_FALSE(altered);
     EXPECT_EQ(altered.error().code, axk::ErrorCode::transaction_rejected);
-    EXPECT_EQ(altered.error().message, "source allocation geometry cannot safely support alteration");
+    EXPECT_NE(altered.error().message.find("source allocation geometry cannot safely support alteration: "),
+              std::string::npos);
+    EXPECT_NE(altered.error().message.find("bitmap/index regions overlap or exceed"), std::string::npos);
     EXPECT_EQ(bytes(source), original);
     EXPECT_FALSE(std::filesystem::exists(output));
     std::filesystem::remove_all(root, error);

@@ -16,6 +16,7 @@ export class LiveDeviceState {
     targetSizeBytes = $state(0);
     targetSectorSize = $state(0);
     canAuthorizeWrites = $state(false);
+    readOnlyReason = $state('');
     capabilityVersion = $state(0);
     upgradeModalOpen = $state(false);
     upgradeAcknowledged = $state(false);
@@ -32,6 +33,12 @@ export class LiveDeviceState {
 
     get isPhysicalDevice(): boolean {
         return this.access !== null;
+    }
+
+    get readOnlyHasIntegrityDetails(): boolean {
+        if (!this.readOnlyReason) return false;
+        if ((this.images.integrityIssues?.length ?? 0) > 0) return true;
+        return /\b(SFS|partition|allocation|superblock|root directory|geometry|cluster)\b/i.test(this.readOnlyReason);
     }
 
     get canSubmitUpgrade(): boolean {
@@ -88,6 +95,18 @@ export class LiveDeviceState {
             session.writesSupported &&
             formatSupportsWrites &&
             Boolean(target && !target.readOnly);
+        const readOnlyNotices =
+            !session.writesAuthorized && target?.readOnly
+                ? target.notices
+                      .map((notice) => notice.match(/^Read-only:\s*(.+)$/i)?.[1]?.trim() ?? '')
+                      .filter((body) => body.length > 0)
+                : [];
+        this.readOnlyReason =
+            readOnlyNotices.find((body) =>
+                /\b(SFS|partition|allocation|superblock|root directory|geometry|cluster)\b/i.test(body),
+            ) ??
+            readOnlyNotices[0] ??
+            '';
     }
 
     clear(): void {
@@ -102,6 +121,7 @@ export class LiveDeviceState {
         this.targetSizeBytes = 0;
         this.targetSectorSize = 0;
         this.canAuthorizeWrites = false;
+        this.readOnlyReason = '';
         this.upgradeModalOpen = false;
         this.upgradeAcknowledged = false;
         this.authorizing = false;

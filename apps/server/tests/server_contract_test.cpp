@@ -133,16 +133,24 @@ TEST(ServerContract, AcceptsLargePhysicalDeviceTargetsHostVolumesAndContentInspe
     EXPECT_FALSE(validator.validate("DeviceCandidate", missing_mounted));
 
     EXPECT_TRUE(validator.validate("DeviceContentInspectionRequest", {{"sessionId", "s1"}, {"targetId", "disk"}}));
-    EXPECT_TRUE(validator.validate(
-        "DeviceContentInspection",
-        {{"sessionId", "s1"},
-         {"targetId", "disk"},
-         {"openable", true},
-         {"detectedFormat", "Yamaha SFS"},
-         {"summary", "Yamaha SFS · 1 partition: PART A (2 volumes)"},
-         {"partitions",
-          nlohmann::json::array(
-              {{{"index", 0U}, {"name", "PART A"}, {"volumeCount", 2U}, {"volumeNames", {"VOL1", "VOL2"}}}})}}));
+    const nlohmann::json content_inspection{
+        {"sessionId", "s1"},
+        {"targetId", "disk"},
+        {"openable", true},
+        {"writable", true},
+        {"detectedFormat", "Yamaha SFS"},
+        {"summary", "Yamaha SFS · 1 partition: PART A (2 volumes)"},
+        {"partitions",
+         nlohmann::json::array(
+             {{{"index", 0U}, {"name", "PART A"}, {"volumeCount", 2U}, {"volumeNames", {"VOL1", "VOL2"}}}})},
+        {"warnings", nlohmann::json::array()}};
+    EXPECT_TRUE(validator.validate("DeviceContentInspection", content_inspection));
+    auto missing_writable = content_inspection;
+    missing_writable.erase("writable");
+    EXPECT_FALSE(validator.validate("DeviceContentInspection", missing_writable));
+    auto missing_warnings = content_inspection;
+    missing_warnings.erase("warnings");
+    EXPECT_FALSE(validator.validate("DeviceContentInspection", missing_warnings));
 
     const auto registry = axk::app::make_operation_registry();
     const auto *inspect_contents = registry.find("devices.contents.inspect");

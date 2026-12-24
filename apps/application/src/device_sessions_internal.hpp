@@ -30,6 +30,7 @@ struct Connection {
     std::uint64_t revision{1U};
     std::map<std::string, Guards, std::less<>> metadata_guards;
     std::map<std::string, std::uint64_t, std::less<>> logical_sizes;
+    std::map<std::string, std::string, std::less<>> write_block_reasons;
     mutable ReadCounters reads;
 };
 
@@ -110,10 +111,14 @@ class Mutation final : public MutationTarget {
 [[nodiscard]] Result<std::vector<AlterationJournalPatch>>
 align_patches(const std::shared_ptr<MutationTarget> &target, std::span<const AlterationJournalPatch> patches);
 
-[[nodiscard]] Result<std::shared_ptr<Source>> prepare_source(const std::shared_ptr<Connection> &connection,
-                                                             const DeviceTargetDescription &target,
-                                                             const CancellationToken &cancellation = {},
-                                                             bool allow_target_mutation = true);
+struct PreparedSource {
+    std::shared_ptr<Source> source;
+    std::optional<std::string> write_block_reason;
+};
+
+[[nodiscard]] Result<PreparedSource> prepare_source(const std::shared_ptr<Connection> &connection,
+                                                    const DeviceTargetDescription &target,
+                                                    const CancellationToken &cancellation = {});
 [[nodiscard]] std::int64_t operation_timestamp_ms() noexcept;
 [[nodiscard]] bool is_ignored_host_metadata_entry(const std::filesystem::directory_entry &entry,
                                                   std::error_code &error);
