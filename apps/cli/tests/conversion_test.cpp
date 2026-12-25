@@ -1,8 +1,11 @@
 #include <algorithm>
+#include <atomic>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <random>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -15,9 +18,17 @@
 #include "axklib/writer.hpp"
 
 namespace {
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class ConversionCli : public testing::Test {
   protected:
-    std::filesystem::path root = std::filesystem::temp_directory_path() / "axk-conversion-cli-test";
+    std::filesystem::path root = unique_temp_path("axk-conversion-cli-test");
     std::string output;
 
     void SetUp() override {

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -7,6 +8,7 @@
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <random>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -27,9 +29,17 @@ namespace {
 using Json = nlohmann::json;
 using namespace axk::app;
 
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class ConversionOperations : public testing::Test {
   protected:
-    std::filesystem::path root = std::filesystem::temp_directory_path() / "axklib-conversion-operations-test";
+    std::filesystem::path root = unique_temp_path("axklib-conversion-operations-test");
     std::optional<Sandbox> sandbox;
     OperationRegistry registry = make_operation_registry();
     PathReservationCoordinator reservations;

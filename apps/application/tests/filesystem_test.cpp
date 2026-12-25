@@ -2,12 +2,15 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <random>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -47,11 +50,19 @@ class ThreadStopGuard {
     std::thread &thread_;
 };
 
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class SandboxTest : public testing::Test {
   protected:
     void SetUp() override {
-        root_ = std::filesystem::temp_directory_path() / "axklib-sandbox-test";
-        outside_ = std::filesystem::temp_directory_path() / "axklib-sandbox-outside-test";
+        root_ = unique_temp_path("axklib-sandbox-test");
+        outside_ = unique_temp_path("axklib-sandbox-outside-test");
         std::error_code error;
         std::filesystem::remove_all(root_, error);
         std::filesystem::remove_all(outside_, error);

@@ -11,24 +11,13 @@ permissions:
   contents: read
 
 jobs:
-  architecture:
-    name: Architecture
+  checks:
+    name: Checks
     runs-on: [self-hosted, Linux, X64, jammy, docker]
+    env:
+      AXK_TIMING_LOG: ${{ runner.temp }}/axklib-timings-${{ github.run_id }}-${{ github.run_attempt }}-checks.jsonl
     concurrency:
-      group: native-checks-${{ github.workflow }}-architecture-${{ github.ref }}-${{ inputs.debug && 'debug' || 'release' }}
-      cancel-in-progress: true
-    steps:
-      - name: Checkout axklib
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Enforce architecture budgets
-        run: cmake -DAXK_SOURCE_ROOT="${GITHUB_WORKSPACE}" -P cmake/ArchitectureCheck.cmake
-
-  release-tools:
-    name: Release tools
-    needs: architecture
-    runs-on: [self-hosted, Linux, X64, jammy, docker]
-    concurrency:
-      group: native-checks-${{ github.workflow }}-release-tools-${{ github.ref }}-${{ inputs.debug && 'debug' || 'release' }}
+      group: native-checks-${{ github.workflow }}-${{ github.ref }}-${{ inputs.debug && 'debug' || 'release' }}
       cancel-in-progress: true
     steps:
       - name: Checkout axklib
@@ -36,60 +25,87 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 0
+
+      - name: Enforce architecture budgets
+        shell: bash
+        run: >-
+          python3 tools/python/ci_timings.py run
+          --log "$AXK_TIMING_LOG" --phase "Architecture check"
+          -- cmake -DAXK_SOURCE_ROOT="${GITHUB_WORKSPACE}" -P cmake/ArchitectureCheck.cmake
+
       - uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
         with:
           version: "0.10.4"
           enable-cache: true
+
       - name: Validate release tools
+        shell: bash
         run: |
-          uv --project tools/python run ruff check tools/python
-          uv --project tools/python run mypy tools/python
-          uv --project tools/python run pytest tools/python/tests
+          set -euo pipefail
+          python3 tools/python/ci_timings.py run --log "$AXK_TIMING_LOG" --phase "Release tools (ruff)" \
+            -- uv --project tools/python run ruff check tools/python
+          python3 tools/python/ci_timings.py run --log "$AXK_TIMING_LOG" --phase "Release tools (mypy)" \
+            -- uv --project tools/python run mypy tools/python
+          python3 tools/python/ci_timings.py run --log "$AXK_TIMING_LOG" --phase "Release tools (pytest)" \
+            -- uv --project tools/python run pytest tools/python/tests
+
       - name: Validate selected release ref
+        shell: bash
         run: |
+          set -euo pipefail
           cmake -DAXK_VERSION_SOURCE_DIR="${GITHUB_WORKSPACE}" \
             -DAXK_VERSION_PROJECT_MODULE="${GITHUB_WORKSPACE}/library/cmake/AxkProjectVersion.cmake" \
             -DAXK_VERSION_OUTPUT_METADATA="${GITHUB_WORKSPACE}/build/version_metadata.json" \
             -P library/cmake/GenerateProjectVersion.cmake
-          python3 tools/python/release_metadata.py release-target \
-            --version-metadata-file build/version_metadata.json \
-            --ref-type "${GITHUB_REF_TYPE}" --ref-name "${GITHUB_REF_NAME}"
+          python3 tools/python/ci_timings.py run --log "$AXK_TIMING_LOG" --phase "Validate release ref" \
+            -- python3 tools/python/release_metadata.py release-target \
+              --version-metadata-file build/version_metadata.json \
+              --ref-type "${GITHUB_REF_TYPE}" --ref-name "${GITHUB_REF_NAME}"
 
-  desktop-static:
-    name: Desktop static checks
-    needs: architecture
-    runs-on: [self-hosted, Linux, X64, jammy, docker]
-    concurrency:
-      group: native-checks-${{ github.workflow }}-desktop-static-${{ github.ref }}-${{ inputs.debug && 'debug' || 'release' }}
-      cancel-in-progress: true
-    steps:
-      - name: Checkout axklib
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
+
       - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6
         with:
           version: 10.15.1
           standalone: true
           cache: true
           cache_dependency_path: apps/axkdeck/pnpm-lock.yaml
+
       - name: Install desktop dependencies
-        working-directory: apps/axkdeck
-        run: pnpm install --frozen-lockfile
+        shell: bash
+        run: >-
+          python3 tools/python/ci_timings.py run
+          --log "$AXK_TIMING_LOG" --phase "Desktop pnpm install"
+          -- pnpm --dir apps/axkdeck install --frozen-lockfile
+
       - name: Validate desktop sources
-        working-directory: apps/axkdeck
+        shell: bash
         run: |
-          pnpm version:check
-          pnpm version:test
-          pnpm contract:check
-          pnpm format:check
-          pnpm test
-          pnpm check
-          pnpm build
+          set -euo pipefail
+          for check in version:check version:test contract:check format:check test build; do
+            python3 tools/python/ci_timings.py run --log "$AXK_TIMING_LOG" --phase "Desktop $check" \
+              -- pnpm --dir apps/axkdeck "$check"
+          done
+
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
         with:
           toolchain: "1.85"
           components: rustfmt
+
       - name: Validate Rust formatting
-        run: cargo +1.85 fmt --manifest-path apps/axkdeck/src-tauri/Cargo.toml -- --check
+        shell: bash
+        run: >-
+          python3 tools/python/ci_timings.py run
+          --log "$AXK_TIMING_LOG" --phase "Rust fmt"
+          -- cargo +1.85 fmt --manifest-path apps/axkdeck/src-tauri/Cargo.toml -- --check
+
+      - name: Publish timing summary
+        if: always()
+        shell: bash
+        run: >-
+          python3 tools/python/ci_timings.py summary
+          --log "$AXK_TIMING_LOG"
+          --title "Prerequisite checks"
+          --github-step-summary "$GITHUB_STEP_SUMMARY"

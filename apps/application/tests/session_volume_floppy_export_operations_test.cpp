@@ -1,10 +1,14 @@
+#include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <random>
 #include <ranges>
 #include <set>
 #include <string>
+#include <string_view>
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -41,10 +45,18 @@ axk::VolumeSpec source_volume(const std::filesystem::path &audio_path, std::stri
     return volume;
 }
 
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class SessionVolumeFloppyExportOperationsTest : public testing::Test {
   protected:
     void SetUp() override {
-        root_ = std::filesystem::temp_directory_path() / "axklib-session-volume-floppy-export-test";
+        root_ = unique_temp_path("axklib-session-volume-floppy-export-test");
         std::error_code error;
         std::filesystem::remove_all(root_, error);
         std::filesystem::create_directories(root_);

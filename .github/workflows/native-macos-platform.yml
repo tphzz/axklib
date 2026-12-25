@@ -29,6 +29,7 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
       MACOSX_DEPLOYMENT_TARGET: "13.3"
+      AXK_TIMING_LOG: ${{ runner.temp }}/axklib-timings-${{ github.run_id }}-${{ github.run_attempt }}-macos-slices.jsonl
     steps:
       - name: Checkout axklib
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -81,12 +82,43 @@ jobs:
             python3 --version
           }
 
+      - name: Configure sccache
+        shell: bash
+        run: |
+          set -euo pipefail
+          sccache_exe="$(command -v sccache || true)"
+          if [ -z "$sccache_exe" ]; then
+            echo "sccache not found on PATH; continuing without compiler caching." >&2
+            exit 0
+          fi
+          cache_dir="${SCCACHE_DIR:-$HOME/Library/Caches/axklib-sccache}"
+          cache_size="${SCCACHE_CACHE_SIZE:-20G}"
+          mkdir -p "$cache_dir"
+          export SCCACHE_DIR="$cache_dir"
+          export SCCACHE_CACHE_SIZE="$cache_size"
+          export SCCACHE_IDLE_TIMEOUT=3600
+          "$sccache_exe" --version
+          "$sccache_exe" --stop-server >/dev/null 2>&1 || true
+          if ! "$sccache_exe" --start-server </dev/null >/dev/null 2>&1; then
+            echo "sccache server failed to start; continuing without compiler caching." >&2
+            exit 0
+          fi
+          "$sccache_exe" --zero-stats || true
+          {
+            printf 'SCCACHE_EXE=%s\n' "$sccache_exe"
+            printf 'SCCACHE_DIR=%s\n' "$cache_dir"
+            printf 'SCCACHE_CACHE_SIZE=%s\n' "$cache_size"
+            printf 'SCCACHE_IDLE_TIMEOUT=3600\n'
+            printf 'RUSTC_WRAPPER=%s\n' "$sccache_exe"
+            printf 'CARGO_INCREMENTAL=0\n'
+          } >> "$GITHUB_ENV"
+
       - name: Resolve macOS cache inputs
         id: macos-cache-inputs
         shell: bash
         run: |
           echo "vcpkg_revision=$(git rev-parse HEAD:external/vcpkg)" >> "$GITHUB_OUTPUT"
-          echo "dependency_fingerprint=${{ hashFiles('vcpkg.json', 'CMakeLists.txt', 'CMakePresets.json', 'library/CMakeLists.txt', 'library/cmake/triplets/**', 'library/cmake/toolchains/**', 'library/cmake/ports/**') }}" >> "$GITHUB_OUTPUT"
+          echo "dependency_fingerprint=${{ hashFiles('vcpkg.json', 'CMakeLists.txt', 'library/cmake/triplets/**', 'library/cmake/toolchains/**', 'library/cmake/ports/**') }}" >> "$GITHUB_OUTPUT"
 
       - name: Configure run-scoped macOS vcpkg binary cache
         shell: bash
@@ -106,13 +138,18 @@ jobs:
 
       - name: Bootstrap vcpkg
         shell: bash
-        run: ./external/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+        run: >-
+          python3 tools/python/ci_timings.py run
+          --log "$AXK_TIMING_LOG" --phase "Bootstrap vcpkg"
+          -- ./external/vcpkg/bootstrap-vcpkg.sh -disableMetrics
 
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - if: inputs.run_static_checks
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
 
-      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6
+      - if: inputs.run_static_checks
+        uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6
         with:
           version: 10.15.1
           standalone: true
@@ -136,8 +173,12 @@ jobs:
           key: axkdeck-cargo-downloads-v1-macos-${{ hashFiles('apps/axkdeck/src-tauri/Cargo.lock') }}
 
       - name: Install desktop dependencies
-        working-directory: apps/axkdeck
-        run: pnpm install --frozen-lockfile
+        if: inputs.run_static_checks
+        shell: bash
+        run: >-
+          python3 tools/python/ci_timings.py run
+          --log "$AXK_TIMING_LOG" --phase "Desktop pnpm install"
+          -- pnpm --dir apps/axkdeck install --frozen-lockfile
 
       - name: Set reproducible release timestamp
         shell: bash
@@ -148,13 +189,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          uv --project tools/python run ruff check tools/python
-          uv --project tools/python run mypy tools/python
-          uv --project tools/python run pytest tools/python/tests
-          for check in version:check version:test contract:check format:check test check build; do
-            pnpm --dir apps/axkdeck "$check"
+          python3 tools/python/ci_timings.py run --log "$AXK_TIMING_LOG" --phase "Release tools (ruff)" \
+            -- uv --project tools/python run ruff check tools/python
+          python3 tools/python/ci_timings.py run --log "$AXK_TIMING_LOG" --phase "Release tools (mypy)" \
+            -- uv --project tools/python run mypy tools/python
+          python3 tools/python/ci_timings.py run --log "$AXK_TIMING_LOG" --phase "Release tools (pytest)" \
+            -- uv --project tools/python run pytest tools/python/tests
+          for check in version:check version:test contract:check format:check test build; do
+            python3 tools/python/ci_timings.py run --log "$AXK_TIMING_LOG" --phase "Desktop $check" \
+              -- pnpm --dir apps/axkdeck "$check"
           done
-          cargo +1.85 fmt --manifest-path apps/axkdeck/src-tauri/Cargo.toml -- --check
+          python3 tools/python/ci_timings.py run --log "$AXK_TIMING_LOG" --phase "Rust fmt" \
+            -- cargo +1.85 fmt --manifest-path apps/axkdeck/src-tauri/Cargo.toml -- --check
 
       - name: Build, test, and package both macOS slices
         shell: bash
@@ -167,7 +213,8 @@ jobs:
             --sdk-path "$AXK_MACOS_SDK" \
             --deployment-target "$MACOSX_DEPLOYMENT_TARGET" \
             --ref-type "$GITHUB_REF_TYPE" \
-            --ref-name "$GITHUB_REF_NAME"
+            --ref-name "$GITHUB_REF_NAME" \
+            --timing-log "$AXK_TIMING_LOG"
 
       - name: Save macOS desktop Cargo download cache
         if: ${{ success() && steps.macos-desktop-cargo-cache.outputs.cache-hit != 'true' }}
@@ -210,6 +257,20 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      - name: Record sccache statistics
+        if: always()
+        shell: bash
+        run: python3 tools/python/ci_timings.py sccache --log "$AXK_TIMING_LOG"
+
+      - name: Publish timing summary
+        if: always()
+        shell: bash
+        run: >-
+          python3 tools/python/ci_timings.py summary
+          --log "$AXK_TIMING_LOG"
+          --title "macOS slices (${{ inputs.debug && 'Debug' || 'Release' }})"
+          --github-step-summary "$GITHUB_STEP_SUMMARY"
+
   macos-universal:
     name: macOS universal
     if: github.event_name == 'workflow_dispatch'
@@ -222,6 +283,7 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer
       MACOSX_DEPLOYMENT_TARGET: "13.3"
+      AXK_TIMING_LOG: ${{ runner.temp }}/axklib-timings-${{ github.run_id }}-${{ github.run_attempt }}-macos-universal.jsonl
     steps:
       - name: Checkout axklib
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -233,6 +295,37 @@ jobs:
         with:
           version: "0.10.4"
           enable-cache: true
+
+      - name: Configure sccache
+        shell: bash
+        run: |
+          set -euo pipefail
+          sccache_exe="$(command -v sccache || true)"
+          if [ -z "$sccache_exe" ]; then
+            echo "sccache not found on PATH; continuing without compiler caching." >&2
+            exit 0
+          fi
+          cache_dir="${SCCACHE_DIR:-$HOME/Library/Caches/axklib-sccache}"
+          cache_size="${SCCACHE_CACHE_SIZE:-20G}"
+          mkdir -p "$cache_dir"
+          export SCCACHE_DIR="$cache_dir"
+          export SCCACHE_CACHE_SIZE="$cache_size"
+          export SCCACHE_IDLE_TIMEOUT=3600
+          "$sccache_exe" --version
+          "$sccache_exe" --stop-server >/dev/null 2>&1 || true
+          if ! "$sccache_exe" --start-server </dev/null >/dev/null 2>&1; then
+            echo "sccache server failed to start; continuing without compiler caching." >&2
+            exit 0
+          fi
+          "$sccache_exe" --zero-stats || true
+          {
+            printf 'SCCACHE_EXE=%s\n' "$sccache_exe"
+            printf 'SCCACHE_DIR=%s\n' "$cache_dir"
+            printf 'SCCACHE_CACHE_SIZE=%s\n' "$cache_size"
+            printf 'SCCACHE_IDLE_TIMEOUT=3600\n'
+            printf 'RUSTC_WRAPPER=%s\n' "$sccache_exe"
+            printf 'CARGO_INCREMENTAL=0\n'
+          } >> "$GITHUB_ENV"
 
       - name: Download Intel slice
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
@@ -448,11 +541,16 @@ jobs:
           key: axkdeck-cargo-downloads-v1-macos-${{ hashFiles('apps/axkdeck/src-tauri/Cargo.lock') }}
 
       - name: Install desktop dependencies
-        working-directory: apps/axkdeck
-        run: pnpm install --frozen-lockfile
+        shell: bash
+        run: >-
+          python3 tools/python/ci_timings.py run
+          --log "$AXK_TIMING_LOG" --phase "Desktop pnpm install"
+          -- pnpm --dir apps/axkdeck install --frozen-lockfile
 
       - name: Generate universal desktop SBOM
+        shell: bash
         run: |
+          set -euo pipefail
           cargo +1.85 metadata --manifest-path apps/axkdeck/src-tauri/Cargo.toml \
             --locked --format-version 1 --filter-platform aarch64-apple-darwin \
             > build/tmp/axkdeck-cargo-arm64-metadata.json
@@ -461,36 +559,39 @@ jobs:
             > build/tmp/axkdeck-cargo-x64-metadata.json
           (cd apps/axkdeck && pnpm licenses list --prod --json) \
             > build/tmp/axkdeck-pnpm-licenses.json
-          uv --project tools/python run python tools/python/generate_sbom.py \
-            --axklib-root . \
-            --axkdeck-root apps/axkdeck \
-            --cargo-metadata-file build/tmp/axkdeck-cargo-arm64-metadata.json \
-            --cargo-metadata-file build/tmp/axkdeck-cargo-x64-metadata.json \
-            --pnpm-license-file build/tmp/axkdeck-pnpm-licenses.json \
-            --vcpkg-installed-root build/tmp/arm64/share/licenses \
-            --license-bundle apps/axkdeck/src-tauri/resources/THIRD-PARTY-LICENSES.txt \
-            --version-metadata-file build/tmp/macos-arm64-version-metadata.json \
-            --package-basename-file build/tmp/macos-arm64-package-basename.txt \
-            --profile server \
-            --output apps/axkdeck/src-tauri/resources/axkdeck.spdx.json
+          python3 tools/python/ci_timings.py run --log "$AXK_TIMING_LOG" --phase "Universal desktop SBOM" \
+            -- uv --project tools/python run python tools/python/generate_sbom.py \
+              --axklib-root . \
+              --axkdeck-root apps/axkdeck \
+              --cargo-metadata-file build/tmp/axkdeck-cargo-arm64-metadata.json \
+              --cargo-metadata-file build/tmp/axkdeck-cargo-x64-metadata.json \
+              --pnpm-license-file build/tmp/axkdeck-pnpm-licenses.json \
+              --vcpkg-installed-root build/tmp/arm64/share/licenses \
+              --license-bundle apps/axkdeck/src-tauri/resources/THIRD-PARTY-LICENSES.txt \
+              --version-metadata-file build/tmp/macos-arm64-version-metadata.json \
+              --package-basename-file build/tmp/macos-arm64-package-basename.txt \
+              --profile server \
+              --output apps/axkdeck/src-tauri/resources/axkdeck.spdx.json
 
       - name: Build signed universal macOS desktop DMG
-        working-directory: apps/axkdeck
+        shell: bash
         env:
           APPLE_SIGNING_IDENTITY: ${{ steps.signing.outputs.fingerprint }}
           AXKLIB_SERVER_BINARY: ${{ github.workspace }}/build/tmp/universal/bin/axklib-server
           AXKLIB_VERSION_METADATA_FILE: ${{ github.workspace }}/build/tmp/macos-arm64-version-metadata.json
           AXKLIB_PACKAGE_BASENAME_FILE: ${{ github.workspace }}/build/tmp/macos-arm64-package-basename.txt
           AXKDECK_BUILD_NUMBER: ${{ github.run_number }}
+          AXKDECK_FRONTEND_CHECKED: "1"
           CARGO_TARGET_DIR: ${{ github.workspace }}/build/tmp/macos-universal-cargo-${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
           test -n "$APPLE_SIGNING_IDENTITY"
           rm -rf "$CARGO_TARGET_DIR/universal-apple-darwin/release/bundle"
-          mkdir -p src-tauri/binaries
+          mkdir -p apps/axkdeck/src-tauri/binaries
           cp "$AXKLIB_SERVER_BINARY" \
-            src-tauri/binaries/axklib-server-universal-apple-darwin
-          pnpm desktop:build -- --target universal-apple-darwin
+            apps/axkdeck/src-tauri/binaries/axklib-server-universal-apple-darwin
+          python3 tools/python/ci_timings.py run --log "$AXK_TIMING_LOG" --phase "Desktop universal DMG build" \
+            -- pnpm --dir apps/axkdeck desktop:build -- --target universal-apple-darwin
 
       - name: Save universal desktop Cargo download cache
         if: ${{ success() && steps.universal-desktop-cargo-cache.outputs.cache-hit != 'true' }}
@@ -539,10 +640,11 @@ jobs:
           set -euo pipefail
           archive="build/artifacts/${{ steps.package.outputs.cli_artifact_stem }}.zip"
           test -f "$archive"
-          xcrun notarytool submit "$archive" \
-            --keychain-profile "$NOTARY_PROFILE" \
-            --keychain "$SIGNING_KEYCHAIN" \
-            --wait
+          python3 tools/python/ci_timings.py run --log "$AXK_TIMING_LOG" --phase "Notarize CLI archive" \
+            -- xcrun notarytool submit "$archive" \
+              --keychain-profile "$NOTARY_PROFILE" \
+              --keychain "$SIGNING_KEYCHAIN" \
+              --wait
 
       - name: Notarize and staple universal macOS desktop DMG
         if: inputs.notarize_macos
@@ -555,10 +657,11 @@ jobs:
           dmg=$(find build/artifacts/axkdeck-macos-universal \
             -type f -name '*.dmg' -print -quit)
           test -n "$dmg"
-          xcrun notarytool submit "$dmg" \
-            --keychain-profile "$NOTARY_PROFILE" \
-            --keychain "$SIGNING_KEYCHAIN" \
-            --wait
+          python3 tools/python/ci_timings.py run --log "$AXK_TIMING_LOG" --phase "Notarize DMG" \
+            -- xcrun notarytool submit "$dmg" \
+              --keychain-profile "$NOTARY_PROFILE" \
+              --keychain "$SIGNING_KEYCHAIN" \
+              --wait
           xcrun stapler staple "$dmg"
 
       - name: Verify staged universal macOS desktop DMG
@@ -643,3 +746,17 @@ jobs:
           name: macos-device-capabilities-${{ github.run_id }}
           path: build/logs/device-capabilities/**
           if-no-files-found: ignore
+
+      - name: Record sccache statistics
+        if: always()
+        shell: bash
+        run: python3 tools/python/ci_timings.py sccache --log "$AXK_TIMING_LOG"
+
+      - name: Publish timing summary
+        if: always()
+        shell: bash
+        run: >-
+          python3 tools/python/ci_timings.py summary
+          --log "$AXK_TIMING_LOG"
+          --title "macOS universal (${{ inputs.debug && 'Debug' || 'Release' }})"
+          --github-step-summary "$GITHUB_STEP_SUMMARY"

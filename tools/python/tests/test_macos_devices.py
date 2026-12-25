@@ -69,7 +69,7 @@ def test_macos_checks_packaged_device_capabilities_without_accessing_hardware() 
     static = next(step for step in slices if step.get("name") == "Validate macOS-only sources")
     assert static["if"] == "inputs.run_static_checks"
     assert "run pytest tools/python/tests" in static["run"]
-    assert "contract:check format:check test check build; do" in static["run"]
+    assert "version:check version:test contract:check format:check test build; do" in static["run"]
     assert 'pnpm --dir apps/axkdeck "$check"' in static["run"]
     universal = shared["jobs"]["macos-universal"]["steps"]
     verify = next(step for step in universal if step.get("name") == "Verify staged universal macOS desktop DMG")

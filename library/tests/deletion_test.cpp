@@ -1,10 +1,14 @@
 #include <algorithm>
+#include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <ranges>
 #include <span>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -82,9 +86,16 @@ struct Fixture {
     }
 };
 
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 Fixture make_fixture(bool add_program = false, bool orphan_wave_data = false) {
-    const auto root = std::filesystem::temp_directory_path() /
-                      (add_program ? "axklib-deletion-planner-program" : "axklib-deletion-planner");
+    const auto root = unique_temp_path(add_program ? "axklib-deletion-planner-program" : "axklib-deletion-planner");
     std::error_code error;
     std::filesystem::remove_all(root, error);
     std::filesystem::create_directories(root);
@@ -130,7 +141,7 @@ const axk::ObjectSnapshot &object(const Fixture &fixture, axk::ObjectType type) 
 } // namespace
 
 TEST(ObjectDeletion, PlansStandaloneSequenceDeletion) {
-    const auto root = std::filesystem::temp_directory_path() / "axklib-deletion-planner-sequence";
+    const auto root = unique_temp_path("axklib-deletion-planner-sequence");
     std::error_code error;
     std::filesystem::remove_all(root, error);
     std::filesystem::create_directories(root);

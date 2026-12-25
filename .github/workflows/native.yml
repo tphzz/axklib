@@ -177,3 +177,31 @@ jobs:
             --notes-file "$RELEASE_ROOT/release-notes.md" \
             --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT" \
             --github-output "$GITHUB_OUTPUT" --github-step-summary "$GITHUB_STEP_SUMMARY"
+
+  workflow-summary:
+    name: Workflow timing summary
+    if: ${{ !cancelled() }}
+    needs:
+      - checks
+      - native-windows-x64
+      - macos
+      - draft-release
+    runs-on: [self-hosted, Linux, X64, jammy, docker]
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout timing tool
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 1
+
+      - name: Publish workflow timing summary
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: >-
+          python3 tools/python/ci_timings.py workflow-summary
+          --repository "$GITHUB_REPOSITORY"
+          --run-id "$GITHUB_RUN_ID"
+          --github-step-summary "$GITHUB_STEP_SUMMARY"

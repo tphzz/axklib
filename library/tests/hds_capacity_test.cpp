@@ -1,11 +1,14 @@
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <span>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 
@@ -43,10 +46,18 @@ axk::HdsBuildManifest empty_manifest(std::uint64_t size_bytes, std::uint8_t part
     return manifest;
 }
 
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class HdsCapacity : public testing::Test {
   protected:
     void SetUp() override {
-        root = std::filesystem::temp_directory_path() / "axklib-hds-capacity-test";
+        root = unique_temp_path("axklib-hds-capacity-test");
         std::error_code error;
         std::filesystem::remove_all(root, error);
         std::filesystem::create_directories(root);

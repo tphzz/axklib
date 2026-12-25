@@ -18,6 +18,7 @@ class OracleOpenApiValidator {
     OracleOpenApiValidator &operator=(const OracleOpenApiValidator &) = delete;
 
     [[nodiscard]] bool validate(std::string_view schema_name, const nlohmann::json &value) const;
+    [[nodiscard]] bool validate_schema(const nlohmann::json &schema, const nlohmann::json &value) const;
 
   private:
     struct Impl;

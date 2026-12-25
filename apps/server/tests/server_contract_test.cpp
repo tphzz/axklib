@@ -1610,6 +1610,7 @@ TEST(ServerContract, SharedRouteSchemaAdmitsOnlyDeclaredOperationDiscriminators)
 TEST(ServerContract, EveryDomainOperationCarriesSchemaValidExamplesAndMediaTypes) {
     const auto registry = axk::app::make_operation_registry();
     const auto document = axk::server::build_openapi_document(axk::server::embedded_openapi(), registry);
+    const axk::server::OracleOpenApiValidator oracle{document};
     for (const auto &entry : registry.entries()) {
         const auto path = entry.descriptor.route.substr(std::string_view{"/api/v1"}.size());
         const auto method = entry.descriptor.method == axk::app::HttpMethod::get ? "get" : "post";
@@ -1617,22 +1618,20 @@ TEST(ServerContract, EveryDomainOperationCarriesSchemaValidExamplesAndMediaTypes
         if (entry.descriptor.method == axk::app::HttpMethod::post) {
             const auto &content = operation.at("requestBody").at("content").at("application/json");
             const auto &example = content.at("examples").at("default").at("value");
-            EXPECT_TRUE(axk::server::validate_openapi_schema(document, content.at("schema"), example))
-                << entry.descriptor.id << " request";
+            EXPECT_TRUE(oracle.validate_schema(content.at("schema"), example)) << entry.descriptor.id << " request";
         }
 
         const auto success_status = entry.descriptor.mode == axk::app::ExecutionMode::job ? "202" : "200";
         const auto &success = operation.at("responses").at(success_status).at("content").at("application/json");
         for (const auto example_name : {"success", "warning"}) {
             const auto &example = success.at("examples").at(example_name).at("value");
-            EXPECT_TRUE(axk::server::validate_openapi_schema(document, success.at("schema"), example))
+            EXPECT_TRUE(oracle.validate_schema(success.at("schema"), example))
                 << entry.descriptor.id << ' ' << example_name;
         }
         for (const auto status : {"400", "401", "403", "404", "409", "413", "422", "429", "500"}) {
             const auto &error = operation.at("responses").at(status).at("content").at("application/json");
             const auto &example = error.at("examples").at("default").at("value");
-            EXPECT_TRUE(axk::server::validate_openapi_schema(document, error.at("schema"), example))
-                << entry.descriptor.id << ' ' << status;
+            EXPECT_TRUE(oracle.validate_schema(error.at("schema"), example)) << entry.descriptor.id << ' ' << status;
         }
     }
 }

@@ -95,3 +95,7 @@ and may require ownership-checked deletion of only that draft by release ID.
 scoped retry when vcpkg reports a stale auxiliary-tool extraction directory.
 It preserves each failed manifest while leaving package archives and installed
 dependencies intact.
+
+`ci_timings.py` wraps CI workflow commands and CTest runs to record per-phase
+durations, top-N slowest CTest cases, `sccache` hit/miss statistics, and
+run-wide job/queue timing tables in `$GITHUB_STEP_SUMMARY`.

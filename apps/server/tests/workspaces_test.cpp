@@ -1,6 +1,11 @@
 #include <array>
+#include <atomic>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <random>
+#include <string>
+#include <string_view>
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -9,10 +14,18 @@
 
 namespace {
 
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class WorkspaceStoreTest : public testing::Test {
   protected:
     void SetUp() override {
-        base_ = std::filesystem::temp_directory_path() / "axklib-workspace-store-test";
+        base_ = unique_temp_path("axklib-workspace-store-test");
         std::error_code error;
         std::filesystem::remove_all(base_, error);
         std::filesystem::create_directories(base_ / "one" / "nested");

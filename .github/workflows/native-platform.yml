@@ -48,6 +48,7 @@ jobs:
     runs-on: ${{ fromJSON(inputs.runner_labels) }}
     env:
       AXK_PYTHON: ${{ inputs.desktop_platform == 'windows' && 'python' || 'python3' }}
+      AXK_TIMING_LOG: ${{ runner.temp }}/axklib-timings-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.artifact }}.jsonl
     concurrency:
       group: native-${{ github.workflow }}-${{ inputs.artifact }}-${{ github.ref }}-${{ inputs.debug && 'debug' || 'release' }}
       cancel-in-progress: true
@@ -132,7 +133,7 @@ jobs:
         shell: bash
         run: |
           echo "vcpkg_revision=$(git rev-parse HEAD:external/vcpkg)" >> "$GITHUB_OUTPUT"
-          echo "dependency_fingerprint=${{ hashFiles('vcpkg.json', 'CMakeLists.txt', 'CMakePresets.json', 'library/CMakeLists.txt', 'library/cmake/triplets/**', 'library/cmake/toolchains/**', 'library/cmake/ports/**') }}" >> "$GITHUB_OUTPUT"
+          echo "dependency_fingerprint=${{ hashFiles('vcpkg.json', 'CMakeLists.txt', 'library/cmake/triplets/**', 'library/cmake/toolchains/**', 'library/cmake/ports/**') }}" >> "$GITHUB_OUTPUT"
 
       - name: Configure isolated vcpkg state
         id: vcpkg-paths
@@ -208,43 +209,66 @@ jobs:
           Write-Host "Using $compiler"
           Write-Host "Using $linker for Rust target $cargoTarget"
 
-      - name: Fingerprint native toolchain
-        id: native-toolchain
+      - name: Configure sccache
         shell: bash
-        run: >-
-          "$AXK_PYTHON" tools/python/native_build_cache.py fingerprint
-          --triplet "${{ inputs.triplet }}"
-          --github-output "$GITHUB_OUTPUT"
-
-      - name: Restore native incremental build cache
-        id: native-build-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: |
-            build/native/${{ inputs.debug && 'debug' || 'release' }}
-            !build/native/${{ inputs.debug && 'debug' || 'release' }}/Testing/**
-            !build/native/${{ inputs.debug && 'debug' || 'release' }}/*.spdx.json
-          key: native-v3-${{ inputs.triplet }}-${{ inputs.debug && 'debug' || 'release' }}-${{ steps.native-toolchain.outputs.toolchain_fingerprint }}-${{ steps.cache-inputs.outputs.vcpkg_revision }}-${{ steps.cache-inputs.outputs.dependency_fingerprint }}-${{ github.sha }}
-          restore-keys: |
-            native-v3-${{ inputs.triplet }}-${{ inputs.debug && 'debug' || 'release' }}-${{ steps.native-toolchain.outputs.toolchain_fingerprint }}-${{ steps.cache-inputs.outputs.vcpkg_revision }}-${{ steps.cache-inputs.outputs.dependency_fingerprint }}-
-
-      - name: Prepare native incremental build cache
-        id: native-cache-state
-        shell: bash
-        run: >-
-          "$AXK_PYTHON" tools/python/native_build_cache.py prepare
-          --source-root "${{ github.workspace }}"
-          --build-directory "${{ github.workspace }}/build/native/${{ inputs.debug && 'debug' || 'release' }}"
-          --github-output "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = Windows ]; then
+            sccache_exe="$(command -v sccache.exe || command -v sccache || true)"
+            if [ -n "$sccache_exe" ] && [[ "$sccache_exe" != *.exe ]] && [ -f "${sccache_exe}.exe" ]; then
+              sccache_exe="${sccache_exe}.exe"
+            fi
+          else
+            sccache_exe="$(command -v sccache || true)"
+          fi
+          if [ -z "$sccache_exe" ]; then
+            echo "sccache not found on PATH; continuing without compiler caching." >&2
+            exit 0
+          fi
+          if [ "$RUNNER_OS" = Windows ]; then
+            sccache_exe="$(cygpath -m "$sccache_exe")"
+            default_cache_dir="${LOCALAPPDATA:-${ProgramData:-$RUNNER_TEMP}}/axklib-sccache"
+            cache_dir="${SCCACHE_DIR:-$default_cache_dir}"
+            cache_dir="$(cygpath -w "$cache_dir")"
+          else
+            cache_dir="${SCCACHE_DIR:-$HOME/.cache/axklib-sccache}"
+          fi
+          cache_size="${SCCACHE_CACHE_SIZE:-15G}"
+          cmake -E make_directory "$cache_dir"
+          export SCCACHE_DIR="$cache_dir"
+          export SCCACHE_CACHE_SIZE="$cache_size"
+          export SCCACHE_IDLE_TIMEOUT=3600
+          "$sccache_exe" --version
+          "$sccache_exe" --stop-server >/dev/null 2>&1 || true
+          if ! "$sccache_exe" --start-server </dev/null >/dev/null 2>&1; then
+            echo "sccache server failed to start; continuing without compiler caching." >&2
+            exit 0
+          fi
+          "$sccache_exe" --zero-stats || true
+          {
+            printf 'SCCACHE_EXE=%s\n' "$sccache_exe"
+            printf 'SCCACHE_DIR=%s\n' "$cache_dir"
+            printf 'SCCACHE_CACHE_SIZE=%s\n' "$cache_size"
+            printf 'SCCACHE_IDLE_TIMEOUT=3600\n'
+            printf 'RUSTC_WRAPPER=%s\n' "$sccache_exe"
+            printf 'CARGO_INCREMENTAL=0\n'
+          } >> "$GITHUB_ENV"
 
       - name: Bootstrap vcpkg
         if: runner.os != 'Windows'
-        run: ./external/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+        shell: bash
+        run: >-
+          "$AXK_PYTHON" tools/python/ci_timings.py run
+          --log "$AXK_TIMING_LOG" --phase "Bootstrap vcpkg"
+          -- ./external/vcpkg/bootstrap-vcpkg.sh -disableMetrics
 
       - name: Bootstrap vcpkg
         if: runner.os == 'Windows'
         shell: powershell
-        run: .\external\vcpkg\bootstrap-vcpkg.bat -disableMetrics
+        run: >-
+          python tools/python/ci_timings.py run
+          --log "$env:AXK_TIMING_LOG" --phase "Bootstrap vcpkg"
+          '--' cmd.exe /c .\external\vcpkg\bootstrap-vcpkg.bat -disableMetrics
 
       - name: Set reproducible release timestamp
         shell: bash
@@ -271,23 +295,40 @@ jobs:
             "-DVCPKG_OVERLAY_TRIPLETS=$workspace/library/cmake/triplets"
             "-DCMAKE_MAKE_PROGRAM=$NINJA_EXE"
           )
+          if [ -n "${SCCACHE_EXE:-}" ]; then
+            cmake_arguments+=(
+              "-DCMAKE_C_COMPILER_LAUNCHER=$SCCACHE_EXE"
+              "-DCMAKE_CXX_COMPILER_LAUNCHER=$SCCACHE_EXE"
+            )
+          fi
+          if [ "$RUNNER_OS" = Windows ] && [ "$configuration" = debug ]; then
+            cmake_arguments+=(
+              "-DCMAKE_POLICY_DEFAULT_CMP0141=NEW"
+              "-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded"
+            )
+          fi
           if [ "$RUNNER_OS" = Linux ]; then
             cmake_arguments+=(
               "-DVCPKG_CHAINLOAD_TOOLCHAIN_FILE=$workspace/library/cmake/toolchains/LinuxClang18Libcxx.cmake"
             )
           fi
-          "$AXK_PYTHON" tools/python/native_configure.py \
-            --runner-temp "$RUNNER_TEMP" \
-            --downloads-root "$VCPKG_DOWNLOADS" \
-            --manifest "$build_root/vcpkg-manifest-install.log" \
-            --diagnostics-directory "$workspace/build/logs/native-dependencies/${{ inputs.triplet }}" \
-            --triplet "${{ inputs.triplet }}" \
-            --github-step-summary "$GITHUB_STEP_SUMMARY" \
-            -- cmake --preset "$configuration" "${cmake_arguments[@]}"
+          "$AXK_PYTHON" tools/python/ci_timings.py run \
+            --log "$AXK_TIMING_LOG" --phase "Configure native" \
+            -- "$AXK_PYTHON" tools/python/native_configure.py \
+              --runner-temp "$RUNNER_TEMP" \
+              --downloads-root "$VCPKG_DOWNLOADS" \
+              --manifest "$build_root/vcpkg-manifest-install.log" \
+              --diagnostics-directory "$workspace/build/logs/native-dependencies/${{ inputs.triplet }}" \
+              --triplet "${{ inputs.triplet }}" \
+              --github-step-summary "$GITHUB_STEP_SUMMARY" \
+              -- cmake --preset "$configuration" "${cmake_arguments[@]}"
 
       - name: Build native targets
         shell: bash
-        run: cmake --build --preset ${{ inputs.debug && 'debug' || 'release' }}
+        run: >-
+          "$AXK_PYTHON" tools/python/ci_timings.py run
+          --log "$AXK_TIMING_LOG" --phase "Build native"
+          -- cmake --build --preset ${{ inputs.debug && 'debug' || 'release' }}
 
       - name: Verify source tree remains clean
         shell: bash
@@ -297,14 +338,6 @@ jobs:
             printf 'CI source tree is modified:\n%s\n' "$status" >&2
             exit 1
           fi
-
-      - name: Finalize native incremental build cache
-        id: finalize-native-cache
-        shell: bash
-        run: >-
-          "$AXK_PYTHON" tools/python/native_build_cache.py finalize
-          --source-root "${{ github.workspace }}"
-          --build-directory "${{ github.workspace }}/build/native/${{ inputs.debug && 'debug' || 'release' }}"
 
       - name: Resolve and verify build identity
         id: package
@@ -336,19 +369,31 @@ jobs:
         run: |
           set -euo pipefail
           root="build/native/${{ inputs.debug && 'debug' || 'release' }}"
-          uv --project tools/python run python tools/python/generate_sbom.py --axklib-root . \
-            --version-metadata-file "$root/version_metadata.json" \
-            --package-basename-file "$root/package_basename.txt" --profile cli \
-            --output "$root/axklib-cli.spdx.json"
-          uv --project tools/python run python tools/python/generate_sbom.py --axklib-root . \
-            --version-metadata-file "$root/version_metadata.json" \
-            --package-basename-file "$root/package_basename.txt" --profile server \
-            --output "$root/axklib-server.spdx.json"
+          "$AXK_PYTHON" tools/python/ci_timings.py run --log "$AXK_TIMING_LOG" --phase "Native SBOMs (cli)" \
+            -- uv --project tools/python run python tools/python/generate_sbom.py --axklib-root . \
+              --version-metadata-file "$root/version_metadata.json" \
+              --package-basename-file "$root/package_basename.txt" --profile cli \
+              --output "$root/axklib-cli.spdx.json"
+          "$AXK_PYTHON" tools/python/ci_timings.py run --log "$AXK_TIMING_LOG" --phase "Native SBOMs (server)" \
+            -- uv --project tools/python run python tools/python/generate_sbom.py --axklib-root . \
+              --version-metadata-file "$root/version_metadata.json" \
+              --package-basename-file "$root/package_basename.txt" --profile server \
+              --output "$root/axklib-server.spdx.json"
 
       - name: Test native targets
         if: inputs.run_tests
         shell: bash
-        run: ctest --preset ${{ inputs.debug && 'debug' || 'release' }} --label-exclude server-smoke
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = Windows ]; then
+            ctest_jobs="${NUMBER_OF_PROCESSORS:-4}"
+          else
+            ctest_jobs="$(nproc)"
+          fi
+          "$AXK_PYTHON" tools/python/ci_timings.py ctest \
+            --log "$AXK_TIMING_LOG" --phase "CTest native" \
+            -- ctest --preset ${{ inputs.debug && 'debug' || 'release' }} \
+              --parallel "$ctest_jobs" --output-on-failure --label-exclude server-smoke
 
       - name: Stage and inspect native components
         shell: bash
@@ -408,9 +453,11 @@ jobs:
           key: axkdeck-cargo-downloads-v1-${{ inputs.artifact }}-${{ hashFiles('apps/axkdeck/src-tauri/Cargo.lock') }}
 
       - name: Install desktop dependencies
-        working-directory: apps/axkdeck
         shell: bash
-        run: pnpm install --frozen-lockfile
+        run: >-
+          "$AXK_PYTHON" tools/python/ci_timings.py run
+          --log "$AXK_TIMING_LOG" --phase "Desktop pnpm install"
+          -- pnpm --dir apps/axkdeck install --frozen-lockfile
 
       - name: Select the tested native server for axkdeck
         shell: bash
@@ -436,14 +483,20 @@ jobs:
           inputs.artifact == 'linux-x64' ||
           inputs.artifact == 'windows-x64'
         shell: bash
-        run: cargo test --manifest-path apps/axkdeck/src-tauri/Cargo.toml
+        run: >-
+          "$AXK_PYTHON" tools/python/ci_timings.py run
+          --log "$AXK_TIMING_LOG" --phase "Desktop Cargo test"
+          -- cargo test --manifest-path apps/axkdeck/src-tauri/Cargo.toml
 
       - name: Lint desktop Rust integration
         if: inputs.artifact == 'linux-x64'
         shell: bash
         run: |
-          cargo clippy --manifest-path apps/axkdeck/src-tauri/Cargo.toml --all-targets -- -D warnings
-          cargo clippy --manifest-path apps/axkdeck/src-tauri/Cargo.toml --all-targets --release -- -D warnings
+          set -euo pipefail
+          "$AXK_PYTHON" tools/python/ci_timings.py run --log "$AXK_TIMING_LOG" --phase "Desktop Cargo clippy (debug)" \
+            -- cargo clippy --manifest-path apps/axkdeck/src-tauri/Cargo.toml --all-targets -- -D warnings
+          "$AXK_PYTHON" tools/python/ci_timings.py run --log "$AXK_TIMING_LOG" --phase "Desktop Cargo clippy (release)" \
+            -- cargo clippy --manifest-path apps/axkdeck/src-tauri/Cargo.toml --all-targets --release -- -D warnings
 
       - name: Generate desktop SBOM from the tested native server
         shell: bash
@@ -456,17 +509,18 @@ jobs:
             > "$root/axkdeck-cargo-metadata.json"
           (cd apps/axkdeck && pnpm licenses list --prod --json) \
             > "$root/axkdeck-pnpm-licenses.json"
-          uv --project tools/python run python tools/python/generate_sbom.py \
-            --axklib-root . \
-            --axkdeck-root apps/axkdeck \
-            --cargo-metadata-file "$root/axkdeck-cargo-metadata.json" \
-            --pnpm-license-file "$root/axkdeck-pnpm-licenses.json" \
-            --vcpkg-installed-root "$root/vcpkg_installed/${{ inputs.triplet }}" \
-            --license-bundle apps/axkdeck/src-tauri/resources/THIRD-PARTY-LICENSES.txt \
-            --version-metadata-file "$root/version_metadata.json" \
-            --package-basename-file "$root/package_basename.txt" \
-            --profile server \
-            --output apps/axkdeck/src-tauri/resources/axkdeck.spdx.json
+          "$AXK_PYTHON" tools/python/ci_timings.py run --log "$AXK_TIMING_LOG" --phase "Desktop SBOM" \
+            -- uv --project tools/python run python tools/python/generate_sbom.py \
+              --axklib-root . \
+              --axkdeck-root apps/axkdeck \
+              --cargo-metadata-file "$root/axkdeck-cargo-metadata.json" \
+              --pnpm-license-file "$root/axkdeck-pnpm-licenses.json" \
+              --vcpkg-installed-root "$root/vcpkg_installed/${{ inputs.triplet }}" \
+              --license-bundle apps/axkdeck/src-tauri/resources/THIRD-PARTY-LICENSES.txt \
+              --version-metadata-file "$root/version_metadata.json" \
+              --package-basename-file "$root/package_basename.txt" \
+              --profile server \
+              --output apps/axkdeck/src-tauri/resources/axkdeck.spdx.json
 
       - name: Remove cached desktop bundles
         shell: bash
@@ -474,15 +528,23 @@ jobs:
 
       - name: Build Linux desktop packages
         if: runner.os == 'Linux'
-        working-directory: apps/axkdeck
         shell: bash
-        run: pnpm desktop:build
+        env:
+          AXKDECK_FRONTEND_CHECKED: "1"
+        run: >-
+          "$AXK_PYTHON" tools/python/ci_timings.py run
+          --log "$AXK_TIMING_LOG" --phase "Desktop build"
+          -- pnpm --dir apps/axkdeck desktop:build
 
       - name: Build Windows desktop package
         if: runner.os == 'Windows'
-        working-directory: apps/axkdeck
         shell: bash
-        run: pnpm desktop:build
+        env:
+          AXKDECK_FRONTEND_CHECKED: "1"
+        run: >-
+          "$AXK_PYTHON" tools/python/ci_timings.py run
+          --log "$AXK_TIMING_LOG" --phase "Desktop build"
+          -- pnpm --dir apps/axkdeck desktop:build
 
       - name: Save desktop Cargo download cache
         if: ${{ success() && steps.desktop-cargo-cache.outputs.cache-hit != 'true' }}
@@ -756,13 +818,18 @@ jobs:
           path: build/artifacts/${{ steps.package.outputs.cli_artifact_stem }}.*
           if-no-files-found: error
 
-      - name: Save native incremental build cache after failure
-        if: ${{ failure() && steps.finalize-native-cache.outcome == 'success' && steps.native-build-cache.outputs.cache-hit != 'true' }}
-        continue-on-error: true
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: |
-            build/native/${{ inputs.debug && 'debug' || 'release' }}
-            !build/native/${{ inputs.debug && 'debug' || 'release' }}/Testing/**
-            !build/native/${{ inputs.debug && 'debug' || 'release' }}/*.spdx.json
-          key: native-v3-${{ inputs.triplet }}-${{ inputs.debug && 'debug' || 'release' }}-${{ steps.native-toolchain.outputs.toolchain_fingerprint }}-${{ steps.cache-inputs.outputs.vcpkg_revision }}-${{ steps.cache-inputs.outputs.dependency_fingerprint }}-${{ github.sha }}
+      - name: Record sccache statistics
+        if: always()
+        shell: bash
+        run: >-
+          "$AXK_PYTHON" tools/python/ci_timings.py sccache
+          --log "$AXK_TIMING_LOG"
+
+      - name: Publish timing summary
+        if: always()
+        shell: bash
+        run: >-
+          "$AXK_PYTHON" tools/python/ci_timings.py summary
+          --log "$AXK_TIMING_LOG"
+          --title "${{ inputs.name }} (${{ inputs.debug && 'Debug' || 'Release' }})"
+          --github-step-summary "$GITHUB_STEP_SUMMARY"

@@ -1,14 +1,18 @@
 #include "conversion_sources.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <random>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -19,9 +23,17 @@
 namespace {
 using namespace axk::app;
 
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class ConversionUploadVerification : public testing::TestWithParam<int> {
   protected:
-    std::filesystem::path root = std::filesystem::temp_directory_path() / "axk-conversion-upload-verification";
+    std::filesystem::path root = unique_temp_path("axk-conversion-upload-verification");
     std::optional<Sandbox> sandbox;
     std::unique_ptr<UploadStore> uploads;
     std::unique_ptr<ImageSessionManager> images;

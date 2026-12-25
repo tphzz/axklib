@@ -53,8 +53,8 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [profile.release]
-codegen-units = 1
-lto = true
+codegen-units = 4
+lto = "thin"
 opt-level = "s"
 panic = "abort"
 strip = true

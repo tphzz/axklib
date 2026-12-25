@@ -1,6 +1,7 @@
 #include "axklib/application/formats/a_series/session_read.hpp"
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -9,6 +10,7 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <random>
 #include <ranges>
 #include <span>
 #include <string>
@@ -350,10 +352,18 @@ void write_split_object_directory(const std::filesystem::path &source, const std
     write_file(destination / "DISK2" / "SMP_TEST.001", second_segment);
 }
 
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class PackageOperationsTest : public testing::Test {
   protected:
     void SetUp() override {
-        root_ = std::filesystem::temp_directory_path() / "axklib-package-operations-test";
+        root_ = unique_temp_path("axklib-package-operations-test");
         std::error_code error;
         std::filesystem::remove_all(root_, error);
         std::filesystem::create_directories(root_);

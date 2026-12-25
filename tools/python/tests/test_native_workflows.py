@@ -111,19 +111,17 @@ def test_native_and_standalone_runs_share_complete_prerequisites() -> None:
     checks = workflow("native-checks.yml")
     assert set(checks["on"]) == {"workflow_call"}
     assert checks["permissions"] == {"contents": "read"}
-    assert set(checks["jobs"]) == {"architecture", "release-tools", "desktop-static"}
-    architecture = checks["jobs"]["architecture"]
-    assert "needs" not in architecture
-    assert any("ArchitectureCheck.cmake" in step.get("run", "") for step in architecture["steps"])
-    for name in ("release-tools", "desktop-static"):
-        assert checks["jobs"][name]["needs"] == "architecture"
-    tools = "\n".join(step.get("run", "") for step in checks["jobs"]["release-tools"]["steps"])
+    assert set(checks["jobs"]) == {"checks"}
+    checks_job = checks["jobs"]["checks"]
+    assert "needs" not in checks_job
+    combined = "\n".join(step.get("run", "") for step in checks_job["steps"])
+    assert "ArchitectureCheck.cmake" in combined
     for gate in ("ruff check", "mypy", "pytest", "release-target"):
-        assert gate in tools
-    desktop = "\n".join(step.get("run", "") for step in checks["jobs"]["desktop-static"]["steps"])
-    for gate in ("version:check", "version:test", "contract:check", "format:check", "test", "check", "build"):
-        assert f"pnpm {gate}\n" in desktop + "\n"
-    assert "cargo +1.85 fmt" in desktop
+        assert gate in combined
+    assert "version:check version:test contract:check format:check test build; do" in combined
+    assert 'pnpm --dir apps/axkdeck "$check"' in combined
+    assert "cargo +1.85 fmt" in combined
+    assert "tools/python/ci_timings.py summary" in combined
 
 
 @pytest.mark.parametrize("target", (*TARGETS, "macos"))

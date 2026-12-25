@@ -27,6 +27,7 @@ dev = [
 py-modules = [
   "architecture_check",
   "check_benchmark",
+  "ci_timings",
   "desktop_release",
   "generate_current_effects",
   "generate_current_fields",
@@ -34,7 +35,6 @@ py-modules = [
   "generate_sbom",
   "inspect_package",
   "macos_signing",
-  "native_build_cache",
   "native_configure",
   "prepare_release",
   "release_github",

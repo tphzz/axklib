@@ -1,12 +1,15 @@
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <string>
+#include <string_view>
 
 #include <gtest/gtest.h>
 
@@ -16,10 +19,18 @@
 
 namespace {
 
+std::filesystem::path unique_temp_path(std::string_view prefix, std::string_view suffix = {}) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)) + std::string{suffix});
+}
+
 class TemporaryConfigFile {
   public:
     explicit TemporaryConfigFile(std::string_view document)
-        : path_(std::filesystem::temp_directory_path() / "axklib-server-config-test.json") {
+        : path_(unique_temp_path("axklib-server-config-test", ".json")) {
         std::ofstream output{path_, std::ios::binary | std::ios::trunc};
         output << document;
     }
@@ -475,7 +486,7 @@ TEST(ServerConfig, RejectsInsecureRemoteOverrideInSidecarMode) {
 TEST(ServerConfig, RejectsPersistentMetadataInsideDisposableDownloadCache) {
     axk::server::Config config;
     config.bearer_token = "0123456789abcdef";
-    config.state_directory = std::filesystem::temp_directory_path() / "axklib-cache-overlap-test";
+    config.state_directory = unique_temp_path("axklib-cache-overlap-test");
     config.workspace_store = config.state_directory / "download-archives/workspaces.json";
 
     const auto rejected = axk::server::validate_config(config);
@@ -486,7 +497,7 @@ TEST(ServerConfig, RejectsPersistentMetadataInsideDisposableDownloadCache) {
 TEST(ServerConfig, RejectsConnectionMetadataInsideDisposableDownloadCache) {
     axk::server::Config config;
     config.bearer_token = "0123456789abcdef";
-    config.state_directory = std::filesystem::temp_directory_path() / "axklib-cache-overlap-test";
+    config.state_directory = unique_temp_path("axklib-cache-overlap-test");
     config.connection_file = config.state_directory / "download-archives/connection.json";
 
     const auto rejected = axk::server::validate_config(config);
@@ -497,8 +508,7 @@ TEST(ServerConfig, RejectsConnectionMetadataInsideDisposableDownloadCache) {
 class DownloadCacheConfigTest : public testing::Test {
   protected:
     void SetUp() override {
-        root_ = std::filesystem::temp_directory_path() /
-                ("axklib-cache-paths-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        root_ = unique_temp_path("axklib-cache-paths");
         std::filesystem::create_directories(root_ / "state/download-archives");
         config_.bearer_token = "0123456789abcdef";
         config_.state_directory = root_ / "state";

@@ -162,3 +162,20 @@ test('prerelease state and strict SemVer syntax are validated', () => {
         /leading zero/,
     );
 });
+
+test('frontendChecked option swaps Tauri beforeBuildCommand to build:bundle without affecting defaults', () => {
+    const identity = fixture(metadataFixture());
+
+    assert.deepEqual(tauriVersionConfig(identity, 'linux', '12', { frontendChecked: false }), {
+        version: '0.0.0',
+    });
+    assert.deepEqual(tauriVersionConfig(identity, 'linux', '12', { frontendChecked: true }), {
+        version: '0.0.0',
+        build: { beforeBuildCommand: 'corepack pnpm build:bundle' },
+    });
+    assert.deepEqual(tauriVersionConfig(identity, 'darwin', '42', { frontendChecked: true }), {
+        version: '0.0.0',
+        bundle: { macOS: { bundleVersion: '42' } },
+        build: { beforeBuildCommand: 'corepack pnpm build:bundle' },
+    });
+});
