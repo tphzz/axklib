@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 from typing import Any
 
@@ -200,3 +201,53 @@ def test_all_extended_queues_use_valid_non_cancelling_concurrency() -> None:
                 assert concurrency["queue"] == "max"
                 assert concurrency["cancel-in-progress"] == "false"
                 assert set(concurrency) == {"group", "cancel-in-progress", "queue"}
+
+
+def test_workflow_expressions_respect_github_actions_context_availability() -> None:
+    expr = re.compile(r"\$\{\{(.*?)\}\}", re.S)
+    ident = re.compile(
+        r"\b(github|needs|strategy|matrix|vars|inputs|secrets|job|runner|env|steps)\."
+    )
+    allowed_contexts = {
+        "workflow_env": {"github", "vars"},
+        "job_env": {"github", "needs", "strategy", "matrix", "vars", "inputs", "secrets"},
+        "job_if": {"github", "needs", "vars", "inputs", "strategy", "matrix"},
+        "concurrency": {"github", "needs", "strategy", "matrix", "vars", "inputs"},
+    }
+    for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        doc = workflow(path.name)
+        for key, raw in (doc.get("env") or {}).items():
+            for match in expr.finditer(str(raw)):
+                for ctx in ident.findall(match.group(1)):
+                    assert ctx in allowed_contexts["workflow_env"], (path.name, "env", key, ctx)
+        for job_name, job in (doc.get("jobs") or {}).items():
+            for key, raw in (job.get("env") or {}).items():
+                for match in expr.finditer(str(raw)):
+                    for ctx in ident.findall(match.group(1)):
+                        assert ctx in allowed_contexts["job_env"], (
+                            path.name,
+                            job_name,
+                            "env",
+                            key,
+                            ctx,
+                        )
+            if "if" in job:
+                for match in expr.finditer(str(job["if"])):
+                    for ctx in ident.findall(match.group(1)):
+                        assert ctx in allowed_contexts["job_if"], (path.name, job_name, "if", ctx)
+            for key, raw in (job.get("concurrency") or {}).items():
+                for match in expr.finditer(str(raw)):
+                    for ctx in ident.findall(match.group(1)):
+                        assert ctx in allowed_contexts["concurrency"], (
+                            path.name,
+                            job_name,
+                            "concurrency",
+                            key,
+                            ctx,
+                        )
+            for step in job.get("steps", []):
+                step_if = step.get("if")
+                if step_if:
+                    for match in expr.finditer(str(step_if)):
+                        for ctx in ident.findall(match.group(1)):
+                            assert ctx != "secrets", (path.name, job_name, step.get("name"), ctx)

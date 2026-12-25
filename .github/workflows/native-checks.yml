@@ -14,8 +14,6 @@ jobs:
   checks:
     name: Checks
     runs-on: [self-hosted, Linux, X64, jammy, docker]
-    env:
-      AXK_TIMING_LOG: ${{ runner.temp }}/axklib-timings-${{ github.run_id }}-${{ github.run_attempt }}-checks.jsonl
     concurrency:
       group: native-checks-${{ github.workflow }}-${{ github.ref }}-${{ inputs.debug && 'debug' || 'release' }}
       cancel-in-progress: true
@@ -25,6 +23,13 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 0
+
+      - name: Configure timing log
+        shell: bash
+        run: >-
+          printf 'AXK_TIMING_LOG=%s\n'
+          "$RUNNER_TEMP/axklib-timings-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-checks.jsonl"
+          >> "$GITHUB_ENV"
 
       - name: Enforce architecture budgets
         shell: bash

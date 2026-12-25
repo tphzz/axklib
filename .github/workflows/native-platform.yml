@@ -48,7 +48,6 @@ jobs:
     runs-on: ${{ fromJSON(inputs.runner_labels) }}
     env:
       AXK_PYTHON: ${{ inputs.desktop_platform == 'windows' && 'python' || 'python3' }}
-      AXK_TIMING_LOG: ${{ runner.temp }}/axklib-timings-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.artifact }}.jsonl
     concurrency:
       group: native-${{ github.workflow }}-${{ inputs.artifact }}-${{ github.ref }}-${{ inputs.debug && 'debug' || 'release' }}
       cancel-in-progress: true
@@ -69,6 +68,18 @@ jobs:
           $bash = (Get-Item (Join-Path $gitRoot 'bin\bash.exe') -ErrorAction Stop).FullName
           Split-Path $bash -Parent | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
           & $bash --version
+
+      - name: Configure timing log
+        shell: bash
+        run: |
+          set -euo pipefail
+          timing_root="$RUNNER_TEMP"
+          if [ "$RUNNER_OS" = Windows ]; then
+            timing_root="$(cygpath -m "$RUNNER_TEMP")"
+          fi
+          printf 'AXK_TIMING_LOG=%s\n' \
+            "$timing_root/axklib-timings-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${{ inputs.artifact }}.jsonl" \
+            >> "$GITHUB_ENV"
 
       - uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
         with:
