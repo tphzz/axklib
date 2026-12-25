@@ -1,5 +1,5 @@
 import type { components } from './generated/axklibApiV1';
-import type { DirectoryLocation, FileRef, InputFileLocation } from './storageLocations';
+import type { DirectoryLocation, DirectoryRef, FileRef, InputFileLocation } from './storageLocations';
 import type { CapacityPolicy } from './importCapacity';
 import type { JobState, RetainedDownload } from './transport';
 
@@ -29,7 +29,7 @@ export type ConversionInput = {
     fidelity: ConversionFidelity;
 } & (
     | { destinationSessionId: number; selection: Record<string, unknown>; capacityPolicy: CapacityPolicy }
-    | { destination: { kind: 'NEW_IMAGE'; file?: FileRef } }
+    | { destination: { kind: 'NEW_IMAGE'; file?: FileRef } | { kind: 'NEW_IMAGE_SET'; directory?: DirectoryRef } }
 );
 export interface ConversionInspectionInput {
     source: ConversionSource;

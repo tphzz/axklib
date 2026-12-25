@@ -94,6 +94,25 @@ describe('retained conversion transport', () => {
         expect(client.invoke.mock.calls[0][1].destination).toEqual({ kind: 'NEW_IMAGE' });
         expect(client.invoke.mock.calls[0][1]).not.toHaveProperty('capacityPolicy');
     });
+    it('prepares a new image set with optional server directory without obtaining a writable session', async () => {
+        const { client, jobs, sessions, transport } = fixture();
+        const prepared = plan();
+        const directory = { rootId: 'exports', relativePath: 'TX16W-Set' };
+        prepared.report!.destination = { kind: 'NEW_IMAGE_SET', directory, members: [] };
+        prepared.report!.capacity = null;
+        prepared.report!.actionCount = 1;
+        jobs.wait.mockResolvedValue({ status: 'completed', result: prepared });
+        await transport.prepareConversion({
+            profileId: 'fixture.new-image-set',
+            source: { kind: 'SOURCES', sources: [serverFileLocation({ rootId: 'root', relativePath: 'source.img' })] },
+            destination: { kind: 'NEW_IMAGE_SET', directory },
+            options: {},
+            fidelity: 'BEST',
+        });
+        expect(sessions.get).not.toHaveBeenCalled();
+        expect(client.invoke.mock.calls[0][1].destination).toEqual({ kind: 'NEW_IMAGE_SET', directory });
+        expect(client.invoke.mock.calls[0][1]).not.toHaveProperty('capacityPolicy');
+    });
     it('resolves workspace companions as a cancellable read job without exposing client paths', async () => {
         const { client, jobs, transport } = fixture();
         const result = {

@@ -19,10 +19,14 @@ The Yamaha Wave-disk exporter does not author Typhoon disks.
 
 In **axkdeck**, open an A-series image and choose **Image options (...) > Convert...**
 for the whole image, or **Convert...** from a volume's context menu for just that
-volume. Select the Waves to export, choose a new server file or a download, review
-the output, and choose **Create disk image**. This screen writes a single Yamaha
-Wave disk. Larger Wave disk sets and fresh A-series media are available through
-the converter API and file clients, not as additional destinations in this screen.
+volume. Select the Waves to export, review the immediate preview, choose a
+server file/folder or a download, and choose **Create disk image** (or **Create
+disk set**). When the selected Waves exceed a single 720 KiB floppy (713 data
+clusters) and single-disk mode has not been explicitly pinned in **Target
+format**, **axkdeck** automatically switches to **TX16W · Yamaha Wave disk set**
+and packs the Waves across numbered `DISK01.IMG`… floppies in selection order.
+Fresh A-series media routes remain available through the converter API and file
+clients.
 
 The built-in profile list is the same for the file SDK and server. Each
 descriptor (including its options schema and `outputKind`) comes from the registration used
@@ -149,12 +153,17 @@ document ID and Wave IDs from the source session in `options.documentId`
 and `options.waveIds`. Use the same document and its current revision in
 `source`. File-client IDs are not substitutes for session IDs.
 
-For a `NEW_IMAGE_SET` route, pass `"destination": {"kind": "NEW_IMAGE_SET"}`.
-Review returns an ordered `destination.members` array: each entry has
-`filename`, `sizeBytes` and `sha256`. Execution publishes **one** owner-scoped
-TAR download, not independent downloads. Its root contains the reviewed
-images and `manifest.json` with the same ordered `members` and `profileId`.
-Read disk order from the manifest, not the archive entry or directory order.
+For a `NEW_IMAGE_SET` route, pass `"destination": {"kind": "NEW_IMAGE_SET"}`,
+or include `"directory"` (a writable-root `DirectoryRef`) to publish the numbered
+floppy images and `manifest.json` directly into a server folder. Existing
+non-empty directories are never replaced (an existing empty directory may be
+populated atomically, matching other server directory exports). Review returns
+an ordered `destination.members` array: each entry has `filename`, `sizeBytes`
+and `sha256` (plus `directory` when server-folder publication was requested).
+Without `directory`, execution publishes **one** owner-scoped TAR download, not
+independent downloads. Its root contains the reviewed images and `manifest.json`
+with the same ordered `members` and `profileId`. Read disk order from the
+manifest, not the archive entry or directory order.
 
 The preparation job result contains the plan ID and first report page. Fetch
 remaining pages using `actionCount`, `issueCount` and, when a selectable source
@@ -463,9 +472,18 @@ unsupported characters become underscores. Review shows both names.
 
 An unlooped forward or forward one-shot Wave maps to 33,333 Hz. A Wave-only
 disk cannot store the distinction between gated and one-shot playback; for
-a gated source, the review reports loss of note-off behavior. A forward loop uses the nearer of
-33,333 and 50,000 Hz and must end at the playback boundary. Attack and repeat
-must each fit 64 through 131,071 frames. A one-shot still uses two native
+a gated source, the review reports loss of note-off behavior. A forward loop
+(`- -> O`) uses the nearer of 33,333 and 50,000 Hz, falling back to 33,333 Hz
+if 50,000 Hz would exceed TX16W's 131,071-frame per-part limit. Because
+A-series hardware never plays frames after a standard forward loop end, unplayed
+post-loop tail frames are trimmed automatically and reported as a representation
+note (`tx16w.post-loop-tail`). Loop-to-release Waves (`-> O ->`), where frames
+after the loop end are played on key release, remain blocked because TX16W
+cannot represent a post-loop release tail. When a looped Wave has an attack
+shorter than 64 destination frames or a repeat shorter than 64 destination frames,
+the converter unrolls whole loop cycles into the attack and/or repeat part
+(`tx16w.loop-unroll`) so both parts fit within 64 through 131,071 frames while
+preserving exact loop periodicity. A one-shot still uses two native
 parts, without looping. Pitch metadata is reported as a loss: a Wave-only
 disk does not store the source root key or fine tune. On conversion, signed
 audio is rounded to the nearest 12-bit level (ties away from zero) and

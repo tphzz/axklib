@@ -2304,7 +2304,15 @@
           "destination": {
             "oneOf": [
               { "$ref": "#/components/schemas/ConversionNewImageDestination" },
-              { "type": "object", "additionalProperties": false, "required": ["kind"], "properties": { "kind": { "const": "NEW_IMAGE_SET" } } },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind"],
+                "properties": {
+                  "kind": { "const": "NEW_IMAGE_SET" },
+                  "directory": { "$ref": "#/components/schemas/DirectoryRef" }
+                }
+              },
               { "$ref": "#/components/schemas/ConversionSessionDestination" }
             ]
           },
@@ -2510,6 +2518,7 @@
                 "type": "object", "additionalProperties": false, "required": ["kind", "members"],
                 "properties": {
                   "kind": { "const": "NEW_IMAGE_SET" },
+                  "directory": { "$ref": "#/components/schemas/DirectoryRef" },
                   "members": {
                     "type": "array", "maxItems": 64,
                     "items": {
@@ -2600,6 +2609,15 @@
             "properties": {
               "planId": { "type": "string", "minLength": 1 },
               "file": { "$ref": "#/components/schemas/FileRef" },
+              "warnings": { "type": "array", "items": { "$ref": "#/components/schemas/Warning" } }
+            }
+          },
+          {
+            "type": "object", "additionalProperties": false,
+            "required": ["planId", "directory"],
+            "properties": {
+              "planId": { "type": "string", "minLength": 1 },
+              "directory": { "$ref": "#/components/schemas/DirectoryRef" },
               "warnings": { "type": "array", "items": { "$ref": "#/components/schemas/Warning" } }
             }
           },

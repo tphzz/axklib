@@ -29,7 +29,9 @@ struct ImageDelivery {
     std::string digest;
     std::optional<SandboxOutputFile> file{};
 };
-struct ImageSetDelivery {};
+struct ImageSetDelivery {
+    std::optional<DirectoryRef> directory{};
+};
 struct Payload {
     std::shared_ptr<const conversion::PreparedPlan> prepared;
     std::variant<EditTarget, ImageDelivery, ImageSetDelivery> target;

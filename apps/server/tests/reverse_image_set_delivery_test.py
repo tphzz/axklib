@@ -96,6 +96,22 @@ def exercise(server, cli, root):
             "kind": "NEW_IMAGE_SET",
             "members": members,
         }
+        # Read-only workspace must reject server-folder delivery for NEW_IMAGE_SET at prepare time.
+        job(
+            "/api/v1/conversion-plans",
+            {
+                "profileId": profile,
+                "source": ref,
+                "destination": {
+                    "kind": "NEW_IMAGE_SET",
+                    "directory": {"rootId": "workspace", "relativePath": "ro-set"},
+                },
+                "fidelity": "BEST",
+                "options": {"documentId": doc["id"], "waveIds": select(rows)},
+            },
+            "prepare-ro-dir",
+            "FAILED",
+        )
         done = job(
             "/api/v1/conversion-plans/" + plan["planId"] + "/executions",
             {"acknowledgedIssueIds": []},
@@ -108,6 +124,117 @@ def exercise(server, cli, root):
             for name in expected:
                 assert archive.extractfile(name).read() == (out / name).read_bytes()
     assert list(workspace.iterdir()) == [source] and digest(source) == original
+    # Also verify writable workspace server-folder delivery for NEW_IMAGE_SET.
+    with service(server, root, workspace, writable=True) as (get, job):
+        obj = job("/api/v1/images", {"sources": [file_ref(source.name)]}, "open-w")
+        (doc,) = obj["documents"]
+        ref = {
+            "kind": "DOCUMENT",
+            "imageId": obj["imageId"],
+            "documentId": doc["id"],
+            "expectedRevision": obj["revision"],
+        }
+        rows = get(
+            "/api/v1/images/" + obj["imageId"] + "/documents/" + doc["id"] + "/objects"
+        )["items"]
+        dir_ref = {"rootId": "workspace", "relativePath": "tx16w-set"}
+        plan = job(
+            "/api/v1/conversion-plans",
+            {
+                "profileId": profile,
+                "source": ref,
+                "destination": {"kind": "NEW_IMAGE_SET", "directory": dir_ref},
+                "fidelity": "BEST",
+                "options": {"documentId": doc["id"], "waveIds": select(rows)},
+            },
+            "prepare-dir",
+        )
+        assert plan["report"]["destination"] == {
+            "kind": "NEW_IMAGE_SET",
+            "directory": dir_ref,
+            "members": members,
+        }
+        published_dir = workspace / "tx16w-set"
+        assert not published_dir.exists()
+        done = job(
+            "/api/v1/conversion-plans/" + plan["planId"] + "/executions",
+            {"acknowledgedIssueIds": []},
+            "apply-dir",
+        )
+        assert done == {"planId": plan["planId"], "directory": dir_ref}
+        assert {f.name for f in published_dir.iterdir()} == expected
+        for name in expected:
+            assert (published_dir / name).read_bytes() == (out / name).read_bytes()
+        # Existing non-empty directory must be rejected at prepare time.
+        job(
+            "/api/v1/conversion-plans",
+            {
+                "profileId": profile,
+                "source": ref,
+                "destination": {"kind": "NEW_IMAGE_SET", "directory": dir_ref},
+                "fidelity": "BEST",
+                "options": {"documentId": doc["id"], "waveIds": select(rows)},
+            },
+            "prepare-dir-occupied",
+            "FAILED",
+        )
+        # Directory becoming non-empty between prepare and apply must fail without overwriting.
+        race_ref = {"rootId": "workspace", "relativePath": "race-set"}
+        race_plan = job(
+            "/api/v1/conversion-plans",
+            {
+                "profileId": profile,
+                "source": ref,
+                "destination": {"kind": "NEW_IMAGE_SET", "directory": race_ref},
+                "fidelity": "BEST",
+                "options": {"documentId": doc["id"], "waveIds": select(rows)},
+            },
+            "prepare-race-dir",
+        )
+        race_dir = workspace / "race-set"
+        race_dir.mkdir()
+        sentinel = race_dir / "keep.txt"
+        sentinel.write_text("keep", encoding="utf-8")
+        job(
+            "/api/v1/conversion-plans/" + race_plan["planId"] + "/executions",
+            {"acknowledgedIssueIds": []},
+            "apply-race-dir",
+            "FAILED",
+        )
+        assert sentinel.read_text(encoding="utf-8") == "keep"
+        assert [p.name for p in race_dir.iterdir()] == ["keep.txt"]
+        # Cross-kind destination references must be rejected synchronously by OpenAPI validation.
+        job(
+            "/api/v1/conversion-plans",
+            {
+                "profileId": profile,
+                "source": ref,
+                "destination": {
+                    "kind": "NEW_IMAGE_SET",
+                    "file": {"rootId": "workspace", "relativePath": "wrong.img"},
+                },
+                "fidelity": "BEST",
+                "options": {"documentId": doc["id"], "waveIds": select(rows)},
+            },
+            "prepare-set-with-file",
+            expected_status=400,
+        )
+        job(
+            "/api/v1/conversion-plans",
+            {
+                "profileId": PROFILE,
+                "source": ref,
+                "destination": {
+                    "kind": "NEW_IMAGE",
+                    "directory": {"rootId": "workspace", "relativePath": "wrong-dir"},
+                },
+                "fidelity": "BEST",
+                "options": {"documentId": doc["id"], "waveIds": select(rows)[:1]},
+            },
+            "prepare-single-with-dir",
+            expected_status=400,
+        )
+    assert digest(source) == original
 
 
 if __name__ == "__main__":

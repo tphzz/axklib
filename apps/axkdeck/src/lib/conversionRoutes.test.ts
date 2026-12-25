@@ -56,4 +56,26 @@ describe('converter registry', () => {
             preferredConversionRoute(conversionRoutes([profile, { ...profile, id: 'other' }], scoped)),
         ).toThrow(/same priority/);
     });
+    it('recognizes new-image-set as a supported interactive panel', () => {
+        const setProfile: ConversionProfile = {
+            ...profile,
+            id: 'test-set',
+            outputKind: 'NEW_IMAGE_SET',
+            route: {
+                ...profile.route!,
+                medium: 'floppy-set',
+                editorCapabilities: ['ordered-wave-selection', 'new-image-set'],
+                priority: 1,
+            },
+        };
+        const matches = conversionRoutes([setProfile], {
+            sourceFormat: 'source',
+            intent: 'WAVE_DATA',
+            outputKind: 'NEW_IMAGE_SET',
+            medium: 'floppy-set',
+            editorPanels: ['ordered-wave-selection', 'new-image-set'],
+        });
+        expect(matches).toHaveLength(1);
+        expect(matches[0]).toMatchObject({ supported: true, missingCapabilities: [] });
+    });
 });

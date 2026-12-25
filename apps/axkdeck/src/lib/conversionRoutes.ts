@@ -6,6 +6,7 @@ const supportedPanels = new Set([
     'a-series-load-target',
     'ordered-wave-selection',
     'new-image-file',
+    'new-image-set',
 ]);
 
 interface RouteQuery {

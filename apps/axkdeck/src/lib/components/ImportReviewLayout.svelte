@@ -13,6 +13,7 @@
         reviewToolbar,
         contentsSummary = '',
         reviewSummary = '',
+        reviewSummaryDanger = false,
         reviewNotice = '',
         active = $bindable<'contents' | 'review'>('contents'),
     }: {
@@ -27,6 +28,7 @@
         reviewToolbar?: Snippet;
         contentsSummary?: string;
         reviewSummary?: string;
+        reviewSummaryDanger?: boolean;
         reviewNotice?: string;
         active?: 'contents' | 'review';
     } = $props();
@@ -109,7 +111,7 @@
             >
                 <header class="pane-heading">
                     <h3>{pane === 'contents' ? 'Contents' : 'Review'}</h3>
-                    <span
+                    <span class:danger={pane === 'review' && reviewSummaryDanger}
                         >{pane === 'contents' ? (showingSource ? sourceSummary : contentsSummary) : reviewSummary}</span
                     >
                 </header>
@@ -188,6 +190,9 @@
         font-size: var(--dialog-metadata-font-size);
         text-align: right;
         overflow-wrap: anywhere;
+    }
+    .pane-heading span.danger {
+        color: var(--color-danger);
     }
     .pane-columns {
         flex: none;

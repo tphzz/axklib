@@ -136,10 +136,13 @@ Json record_json(const Record &record, std::size_t offset, std::size_t limit) {
         out["destination"] = {{"imageId", edit->destination.image_id},
                               {"documentId", edit->destination.document_id},
                               {"expectedRevision", edit->revision}};
-    } else if (std::holds_alternative<ImageSetDelivery>(payload.target)) {
+    } else if (const auto *set_delivery = std::get_if<ImageSetDelivery>(&payload.target)) {
         out["capacity"] = nullptr;
         out["destination"] = std::get<conversion::NewImageSetReview>(report.destination);
         out["destination"]["kind"] = "NEW_IMAGE_SET";
+        if (set_delivery->directory)
+            out["destination"]["directory"] = {{"rootId", set_delivery->directory->root_id},
+                                               {"relativePath", set_delivery->directory->relative_path}};
     } else {
         const auto &digest = std::get<ImageDelivery>(payload.target).digest;
         out["capacity"] = nullptr;
@@ -188,6 +191,7 @@ struct ConversionService::Implementation {
             const auto &destination = input.at("destination");
             const bool new_image = profile->output_kind != conversion::OutputKind::existing_image;
             std::optional<SandboxOutputFile> output_file;
+            std::optional<DirectoryRef> output_directory;
             if (profile->output_kind == conversion::OutputKind::new_image && destination.contains("file")) {
                 const auto &file = destination.at("file");
                 if (!file.is_object() || file.size() != 2U)
@@ -197,10 +201,20 @@ struct ConversionService::Implementation {
                 if (!bound)
                     return std::unexpected(bound.error());
                 output_file = std::move(*bound);
+            } else if (profile->output_kind == conversion::OutputKind::new_image_set &&
+                       destination.contains("directory")) {
+                const auto &dir = destination.at("directory");
+                if (!dir.is_object() || dir.size() != 2U)
+                    return std::unexpected(Error{"invalid_request", "Expected an output directory reference"});
+                DirectoryRef reference{dir.at("rootId").get<std::string>(), dir.at("relativePath").get<std::string>()};
+                if (auto checked = sandbox.resolve_output_directory(reference, false); !checked)
+                    return std::unexpected(checked.error());
+                output_directory = std::move(reference);
             }
             if (new_image
                     ? (destination.value("kind", std::string{}) != conversion::output_kind_name(profile->output_kind) ||
-                       destination.size() != (output_file ? 2U : 1U) || input.contains("capacityPolicy"))
+                       destination.size() != ((output_file || output_directory) ? 2U : 1U) ||
+                       input.contains("capacityPolicy"))
                     : destination.size() != 4U)
                 return std::unexpected(
                     Error{"invalid_request", "Destination or capacity policy does not match this conversion profile"});
@@ -263,7 +277,7 @@ struct ConversionService::Implementation {
                 if (auto verified = held->verify_source_unchanged(); !verified)
                     return std::unexpected(verified.error());
             } else if (std::holds_alternative<conversion::NewImageSet>((*prepared)->output())) {
-                payload->target = ImageSetDelivery{};
+                payload->target = ImageSetDelivery{std::move(output_directory)};
             } else {
                 ImageDelivery delivery;
                 delivery.file = std::move(output_file);
@@ -323,6 +337,31 @@ struct ConversionService::Implementation {
                     result["warnings"].push_back(
                         {{"code", warning.code}, {"message", warning.message}, {"context", Json::object()}});
                 return result;
+            }
+            if (const auto *set_delivery = std::get_if<ImageSetDelivery>(&payload.target);
+                set_delivery && set_delivery->directory) {
+                auto stage = sandbox.create_staging_directory("axklib-conversion-set");
+                if (!stage)
+                    return std::unexpected(stage.error());
+                file_operations_internal::DirectoryCleanup cleanup{*stage};
+                if (auto written =
+                        conversion::stage_image_set(*payload.prepared, *stage, context.cancellation, context.progress);
+                    !written)
+                    return std::unexpected(failed(written.error()));
+                if (auto current = payload.sources->verify(context.cancellation); !current)
+                    return std::unexpected(failed(current.error()));
+                if (payload.verify_workspace) {
+                    if (auto current = payload.verify_workspace(context.cancellation); !current)
+                        return std::unexpected(current.error());
+                }
+                if (auto published =
+                        sandbox.publish_directory(*set_delivery->directory, false, *stage, context.cancellation);
+                    !published)
+                    return std::unexpected(published.error());
+                return Json{{"planId", id},
+                            {"directory",
+                             {{"rootId", set_delivery->directory->root_id},
+                              {"relativePath", set_delivery->directory->relative_path}}}};
             }
             auto file = [&]() -> Result<DownloadArchiveSnapshot> {
                 if (delivery) {

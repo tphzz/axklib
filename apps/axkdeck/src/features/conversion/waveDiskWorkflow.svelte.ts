@@ -8,14 +8,25 @@ import {
     type ConversionResult,
     type ConversionSource,
 } from '../../lib/conversions';
-import type { FileLocation } from '../../lib/storageLocations';
+import type { DirectoryLocation, FileLocation } from '../../lib/storageLocations';
 import type { ImageTransport, RetainedDownload } from '../../lib/transport';
 import { userFacingMessage } from '../../lib/userFacingMessage';
 import type { WaveSourceScope } from './waveSourceScope';
 import { collectPages } from '../../lib/pagination';
+import {
+    deriveFolderName,
+    extractBlockedReasons,
+    extractPlannedDisks,
+    filenameError,
+    folderNameError,
+    hasDiskSpaceOverflow,
+    isDiskSetProfile,
+} from './waveDiskHelpers';
+
+export { filenameError, folderNameError };
 
 type DocumentSource = Extract<ConversionSource, { kind: 'DOCUMENT' }>;
-export type WaveRow = ConversionInspection['items'][number] & { location?: string };
+export type WaveRow = ConversionInspection['items'][number] & { location?: string; summary?: string };
 type Transport = Pick<
     ImageTransport,
     | 'conversionProfiles'
@@ -27,16 +38,24 @@ type Transport = Pick<
     | 'releaseConversion'
     | 'deleteRetainedPackage'
 >;
-type Delivery = { kind: 'server'; file: FileLocation | null } | { kind: 'download'; filename: string };
+export type WaveDiskDelivery =
+    | { kind: 'server'; file: FileLocation | null; directory: DirectoryLocation | null }
+    | { kind: 'download'; filename: string; folderName: string };
+export type WaveDiskDeliveryInput =
+    | { kind: 'server'; file?: FileLocation | null; directory?: DirectoryLocation | null }
+    | { kind: 'download'; filename?: string; folderName?: string };
 export type WaveDiskRequest = {
     source: DocumentSource;
     sourceName: string;
     scopeKind: WaveSourceScope['kind'];
+    routes: ConversionProfile[];
     profile?: ConversionProfile;
     rows: WaveRow[];
     selected: string[];
     fidelity: ConversionFidelity;
-    delivery: Delivery;
+    delivery: WaveDiskDelivery;
+    autoSwitchedToSet: boolean;
+    routePinnedByUser: boolean;
     phase: 'inspecting' | 'idle' | 'preparing' | 'ready' | 'executing' | 'unconfirmed' | 'save-again';
     error: string;
     plan: ConversionPlan | null;
@@ -44,7 +63,7 @@ export type WaveDiskRequest = {
 };
 
 export function waveDiskRoutes(profiles: ConversionProfile[], sourceFormat: string) {
-    return conversionRoutes(profiles, {
+    const single = conversionRoutes(profiles, {
         sourceFormat,
         destinationFormat: 'yamaha.tx16w',
         outputKind: 'NEW_IMAGE',
@@ -52,12 +71,51 @@ export function waveDiskRoutes(profiles: ConversionProfile[], sourceFormat: stri
         intent: 'WAVE_DATA',
         editorPanels: ['ordered-wave-selection', 'new-image-file'],
     }).filter(({ supported }) => supported);
+    const set = conversionRoutes(profiles, {
+        sourceFormat,
+        destinationFormat: 'yamaha.tx16w',
+        outputKind: 'NEW_IMAGE_SET',
+        medium: 'fat12-720k-set',
+        intent: 'WAVE_DATA',
+        editorPanels: ['ordered-wave-selection', 'new-image-set'],
+    }).filter(({ supported }) => supported);
+    return [...single, ...set].sort(
+        (a, b) =>
+            a.route.priority - b.route.priority ||
+            (a.profile.id < b.profile.id ? -1 : a.profile.id > b.profile.id ? 1 : 0),
+    );
 }
 
-export function filenameError(filename: string) {
-    return !filename.trim() || !/^[^/\\:*?"<>|\x00-\x1f]+\.img$/i.test(filename) || filename.startsWith('.')
-        ? 'Enter an .img filename without a directory.'
-        : '';
+function normalizeDelivery(current: WaveDiskDelivery, update: WaveDiskDeliveryInput): WaveDiskDelivery {
+    if (update.kind === 'server') {
+        const prevFile = current.kind === 'server' ? current.file : null;
+        const prevDir = current.kind === 'server' ? current.directory : null;
+        return {
+            kind: 'server',
+            file: update.file !== undefined ? update.file : prevFile,
+            directory: update.directory !== undefined ? update.directory : prevDir,
+        };
+    }
+    const prevFilename = current.kind === 'download' ? current.filename : 'Waves.img';
+    const prevFolder = current.kind === 'download' ? current.folderName : 'TX16W Waves';
+    return {
+        kind: 'download',
+        filename: update.filename !== undefined ? update.filename : prevFilename,
+        folderName: update.folderName !== undefined ? update.folderName : prevFolder,
+    };
+}
+
+function buildDestination(profile: ConversionProfile, delivery: WaveDiskDelivery) {
+    if (isDiskSetProfile(profile)) {
+        return {
+            kind: 'NEW_IMAGE_SET' as const,
+            ...(delivery.kind === 'server' && delivery.directory ? { directory: delivery.directory.reference } : {}),
+        };
+    }
+    return {
+        kind: 'NEW_IMAGE' as const,
+        ...(delivery.kind === 'server' && delivery.file ? { file: delivery.file.reference } : {}),
+    };
 }
 
 export class WaveDiskWorkflow {
@@ -66,7 +124,7 @@ export class WaveDiskWorkflow {
     private identity = 0;
     constructor(
         private readonly transport: Transport,
-        private readonly publish: (download: RetainedDownload, name: string) => Promise<boolean>,
+        private readonly publish: (download: RetainedDownload, name: string, kind: 'image' | 'set') => Promise<boolean>,
         private readonly setStatus: (status: string) => void,
     ) {}
 
@@ -75,11 +133,26 @@ export class WaveDiskWorkflow {
     }
     get canCreate() {
         const r = this.request;
+        if (!r?.plan?.report?.executable || r.phase !== 'ready' || requiredConversionIssues(r.plan).length)
+            return false;
+        if (r.plan.report.profileId !== r.profile?.id) return false;
+        const dest = r.plan.report.destination;
+        if (!dest || !('kind' in dest)) return false;
+        if (isDiskSetProfile(r.profile)) {
+            if (dest.kind !== 'NEW_IMAGE_SET') return false;
+            if (r.delivery.kind === 'download') return !dest.directory && !folderNameError(r.delivery.folderName);
+            return (
+                !!r.delivery.directory &&
+                dest.directory?.rootId === r.delivery.directory.reference.rootId &&
+                dest.directory?.relativePath === r.delivery.directory.reference.relativePath
+            );
+        }
+        if (dest.kind !== 'NEW_IMAGE') return false;
+        if (r.delivery.kind === 'download') return !dest.file && !filenameError(r.delivery.filename);
         return (
-            !!r?.plan?.report?.executable &&
-            r.phase === 'ready' &&
-            !requiredConversionIssues(r.plan).length &&
-            (r.delivery.kind === 'server' ? !!r.delivery.file : !filenameError(r.delivery.filename))
+            !!r.delivery.file &&
+            dest.file?.rootId === r.delivery.file.reference.rootId &&
+            dest.file?.relativePath === r.delivery.file.reference.relativePath
         );
     }
     private invalidate() {
@@ -116,16 +189,20 @@ export class WaveDiskWorkflow {
             source,
             sourceName: [sourceName, scope?.label].filter(Boolean).join(' · '),
             scopeKind: scope?.kind ?? 'image',
+            routes: [],
             rows: [],
             selected: [],
             fidelity: 'BEST',
-            delivery: { kind: 'server', file: null },
+            delivery: { kind: 'server', file: null, directory: null },
+            autoSwitchedToSet: false,
+            routePinnedByUser: false,
             phase: 'inspecting',
             plan: null,
             error: '',
         };
         try {
             let profile: ConversionProfile | undefined;
+            let matchedRoutes: ConversionProfile[] = [];
             const inspected = await collectPages(
                 async (offset, limit) => {
                     const page = await this.transport.inspectConversion(
@@ -144,30 +221,63 @@ export class WaveDiskWorkflow {
                     if (!match || (profile && match.id !== profile.id))
                         throw new Error('No compatible Wave disk converter is available for this source.');
                     profile = match;
+                    matchedRoutes = matches.map((m) => m.profile);
                     return { items: page.items, totalCount: page.total };
                 },
                 { pageSize: 200, key: (row) => row.id, cancelled: () => signal.aborted },
             );
-            const locations = await scope?.locations(signal);
+            const meta = scope?.meta ? await scope.meta(signal) : null;
+            const locations = meta ? null : await scope?.locations(signal);
             if (gen !== this.identity || !profile) return;
-            const rows = locations
+            const rows: WaveRow[] = meta
                 ? inspected
-                      .filter((row) => locations.has(row.id))
-                      .map((row) => ({ ...row, location: locations.get(row.id) }))
-                : inspected;
+                      .filter((row) => meta.has(row.id))
+                      .map((row) => ({
+                          ...row,
+                          location: meta.get(row.id)!.location,
+                          summary: meta.get(row.id)!.summary,
+                      }))
+                : locations
+                  ? inspected
+                        .filter((row) => locations.has(row.id))
+                        .map((row) => ({ ...row, location: locations.get(row.id) }))
+                  : inspected;
             const ids = new Set(rows.map((row) => row.id));
             const selected = [...new Set(initialIds)].filter((id) => ids.has(id));
-            this.request = { ...this.request!, rows, profile, selected, phase: 'idle' };
+            this.request = { ...this.request!, rows, routes: matchedRoutes, profile, selected, phase: 'idle' };
             await this.prepare();
         } catch (reason) {
             if (gen === this.identity && this.request)
                 this.request = { ...this.request, phase: 'idle', error: userFacingMessage(reason) };
         }
     }
-    change(update: Partial<Pick<WaveDiskRequest, 'selected' | 'fidelity' | 'delivery'>>) {
-        if (!this.request || this.locked || this.request.phase === 'inspecting') return;
-        this.request = { ...this.request, ...update };
+    selectProfile(profileId: string) {
+        const r = this.request;
+        if (!r || this.locked || r.phase === 'inspecting' || r.profile?.id === profileId) return;
+        const next = r.routes.find((candidate) => candidate.id === profileId);
+        if (!next) return;
+        this.request = { ...r, profile: next, routePinnedByUser: true, autoSwitchedToSet: false };
         void this.prepare();
+    }
+    change(update: { selected?: string[]; fidelity?: ConversionFidelity; delivery?: WaveDiskDeliveryInput }) {
+        if (!this.request || this.locked || this.request.phase === 'inspecting') return;
+        const delivery = update.delivery
+            ? normalizeDelivery(this.request.delivery, update.delivery)
+            : this.request.delivery;
+        this.request = {
+            ...this.request,
+            ...(update.selected !== undefined ? { selected: update.selected } : {}),
+            ...(update.fidelity !== undefined ? { fidelity: update.fidelity } : {}),
+            delivery,
+        };
+        void this.prepare();
+    }
+    uncheckBlocked() {
+        const r = this.request;
+        if (!r || this.locked || r.phase === 'inspecting') return;
+        const blocked = extractBlockedReasons(r.plan);
+        if (!blocked.size) return;
+        this.change({ selected: r.selected.filter((id) => !blocked.has(id)) });
     }
     async prepare() {
         const r = this.request;
@@ -176,27 +286,62 @@ export class WaveDiskWorkflow {
             { signal } = this.controller!;
         this.release(r.plan);
         this.request = { ...r, plan: null, error: '', phase: 'idle' };
-        if (!r.profile || !r.selected.length || (r.delivery.kind === 'server' && !r.delivery.file)) return;
+        if (!r.profile || !r.selected.length) return;
         this.request = { ...this.request, phase: 'preparing' };
         try {
             const plan = await this.transport.prepareConversion(
                 {
                     profileId: r.profile.id,
                     source: r.source,
-                    destination: {
-                        kind: 'NEW_IMAGE',
-                        ...(r.delivery.kind === 'server' && r.delivery.file ? { file: r.delivery.file.reference } : {}),
-                    },
+                    destination: buildDestination(r.profile, r.delivery),
                     options: { documentId: r.source.documentId, waveIds: [...r.selected] },
                     fidelity: r.fidelity,
                 },
                 signal,
             );
-            if (gen !== this.identity) {
+            if (gen !== this.identity || !this.request) {
                 this.release(plan);
                 return;
             }
-            this.request = { ...this.request!, plan, phase: 'ready' };
+            const setProfile = r.routes.find((candidate) => candidate.outputKind === 'NEW_IMAGE_SET');
+            if (!r.routePinnedByUser && !isDiskSetProfile(r.profile) && setProfile && hasDiskSpaceOverflow(plan)) {
+                this.release(plan);
+                const currentDelivery = this.request.delivery;
+                const nextDelivery: WaveDiskDelivery =
+                    currentDelivery.kind === 'download'
+                        ? {
+                              ...currentDelivery,
+                              folderName:
+                                  currentDelivery.folderName && currentDelivery.folderName !== 'TX16W Waves'
+                                      ? currentDelivery.folderName
+                                      : deriveFolderName(currentDelivery.filename),
+                          }
+                        : currentDelivery;
+                this.request = {
+                    ...this.request,
+                    profile: setProfile,
+                    delivery: nextDelivery,
+                    autoSwitchedToSet: true,
+                    plan: null,
+                };
+                const setPlan = await this.transport.prepareConversion(
+                    {
+                        profileId: setProfile.id,
+                        source: r.source,
+                        destination: buildDestination(setProfile, nextDelivery),
+                        options: { documentId: r.source.documentId, waveIds: [...r.selected] },
+                        fidelity: r.fidelity,
+                    },
+                    signal,
+                );
+                if (gen !== this.identity || !this.request) {
+                    this.release(setPlan);
+                    return;
+                }
+                this.request = { ...this.request, plan: setPlan, phase: 'ready' };
+                return;
+            }
+            this.request = { ...this.request, plan, phase: 'ready' };
         } catch (reason) {
             if (gen === this.identity && this.request)
                 this.request = { ...this.request, phase: 'idle', error: userFacingMessage(reason) };
@@ -204,27 +349,39 @@ export class WaveDiskWorkflow {
     }
     renameDownload(name: string) {
         const r = this.request;
-        if (r?.delivery.kind === 'download' && !this.locked)
-            this.request = { ...r, delivery: { kind: 'download', filename: name } };
+        if (r?.delivery.kind !== 'download' || this.locked) return;
+        this.request = {
+            ...r,
+            delivery: isDiskSetProfile(r.profile)
+                ? { ...r.delivery, folderName: name }
+                : { ...r.delivery, filename: name },
+        };
     }
     async execute() {
         const r = this.request;
         if (!r?.plan || !(this.canCreate || r.phase === 'unconfirmed' || r.phase === 'save-again')) return;
+        const diskSet = isDiskSetProfile(r.profile);
+        const disks = extractPlannedDisks(r.plan);
         this.request = { ...r, error: '', phase: 'executing' };
         try {
             let retained = r.retained;
-            let status = 'Created TX16W Wave disk';
+            let status = diskSet
+                ? disks.length
+                    ? `Created TX16W Wave disk set (${disks.length} ${disks.length === 1 ? 'disk' : 'disks'})`
+                    : 'Created TX16W Wave disk set'
+                : 'Created TX16W Wave disk';
             if (!retained) {
                 const job =
                     r.phase === 'unconfirmed'
                         ? await this.transport.conversionExecution(r.plan.planId)
                         : await this.transport.executeConversion(r.plan, []);
                 if (!job) {
-                    // The server confirmed no job is bound. Keep its idempotency key for any explicit retry.
                     this.request = {
                         ...r,
                         phase: 'ready',
-                        error: 'No execution was recorded. The reviewed disk image can be created again.',
+                        error: diskSet
+                            ? 'No execution was recorded. The reviewed disk set can be created again.'
+                            : 'No execution was recorded. The reviewed disk image can be created again.',
                     };
                     return;
                 }
@@ -245,37 +402,62 @@ export class WaveDiskWorkflow {
                 if (delivered?.planId !== r.plan.planId)
                     throw new Error('The execution did not confirm the reviewed plan.');
                 if (r.delivery.kind === 'server') {
-                    const expected = r.delivery.file?.reference;
-                    if (
-                        !expected ||
-                        !('file' in delivered) ||
-                        delivered.file?.rootId !== expected.rootId ||
-                        delivered.file.relativePath !== expected.relativePath
-                    )
-                        throw new Error('The execution did not confirm the reviewed output file.');
-                    if (delivered.warnings?.length)
-                        status += '. ' + delivered.warnings.map((warning) => warning.message).join(' ');
+                    if (diskSet) {
+                        const expected = r.delivery.directory?.reference;
+                        if (
+                            !expected ||
+                            !('directory' in delivered) ||
+                            delivered.directory?.rootId !== expected.rootId ||
+                            delivered.directory.relativePath !== expected.relativePath
+                        )
+                            throw new Error('The execution did not confirm the reviewed output folder.');
+                        if (delivered.warnings?.length)
+                            status += '. ' + delivered.warnings.map((warning) => warning.message).join(' ');
+                    } else {
+                        const expected = r.delivery.file?.reference;
+                        if (
+                            !expected ||
+                            !('file' in delivered) ||
+                            delivered.file?.rootId !== expected.rootId ||
+                            delivered.file.relativePath !== expected.relativePath
+                        )
+                            throw new Error('The execution did not confirm the reviewed output file.');
+                        if (delivered.warnings?.length)
+                            status += '. ' + delivered.warnings.map((warning) => warning.message).join(' ');
+                    }
                 } else {
                     retained = 'download' in delivered ? delivered.download : undefined;
                     if (!retained) throw new Error('The execution did not provide a Wave disk download.');
                     const target = r.plan.report?.destination;
-                    if (
+                    if (diskSet) {
+                        if (
+                            !target ||
+                            !('kind' in target) ||
+                            target.kind !== 'NEW_IMAGE_SET' ||
+                            retained.sizeBytes <= 0
+                        )
+                            throw new Error('The downloaded disk set does not match the reviewed plan.');
+                    } else if (
                         !target ||
                         !('kind' in target) ||
                         target.kind !== 'NEW_IMAGE' ||
                         retained.sizeBytes !== target.sizeBytes
-                    )
+                    ) {
                         throw new Error('The downloaded image does not match the reviewed disk size.');
+                    }
                 }
             }
             if (r.delivery.kind === 'download' && retained) {
+                const targetName = (diskSet ? r.delivery.folderName : r.delivery.filename).trim();
                 try {
-                    if (!(await this.publish(retained, r.delivery.filename))) {
+                    if (!(await this.publish(retained, targetName, diskSet ? 'set' : 'image'))) {
                         this.request = {
                             ...r,
                             retained,
                             phase: 'save-again',
-                            error: 'Disk image created. Choose where to save it.',
+                            error: diskSet
+                                ? 'Disk set created. Choose where to save it.'
+                                : 'Disk image created. Choose where to save it.',
                         };
                         return;
                     }

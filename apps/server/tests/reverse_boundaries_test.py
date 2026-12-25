@@ -30,14 +30,48 @@ def source_disk(cli, root):
     # Positive attack, then negative loop all the way through its last frame.
     pcm = struct.pack("<h", 4096) * 22050 + struct.pack("<h", -8192) * 22050
     add("LOOP", pcm, loop_mode=1, loop_start_frame=22050, loop_length_frames=22050)
+    # Forward loop (- -> O) with unplayed trailing frames after loop end trims cleanly.
     add("TAIL", pcm, loop_mode=1, loop_start_frame=22050, loop_length_frames=1000)
+    # Loop-to-release (-> O ->) plays the post-loop tail and remains blocked.
+    add("RELTAIL", pcm, loop_mode=2, loop_start_frame=22050, loop_length_frames=1000)
+    # Short single-cycle forward loop (< 64 frames) with dead tail unrolls cleanly.
+    short_pcm = (
+        struct.pack("<h", 4096) * 1000
+        + struct.pack("<h", -4096) * 35
+        + struct.pack("<h", 0) * 4
+    )
+    add(
+        "SHORTLP",
+        short_pcm,
+        loop_mode=1,
+        loop_start_frame=1000,
+        loop_length_frames=35,
+    )
+    # Zero-attack looped wave prepends cycles into attack cleanly.
+    zero_attack_pcm = struct.pack("<h", 4096) * 32
+    add(
+        "ZEROATT",
+        zero_attack_pcm,
+        loop_mode=1,
+        loop_start_frame=0,
+        loop_length_frames=32,
+    )
+    # 44.1 kHz looped wave whose attack exceeds 131,071 at 50 kHz falls back to 33,333 Hz.
+    long_att = struct.pack("<h", 2048) * 120000 + struct.pack("<h", -2048) * 10000
+    add(
+        "FALLBK",
+        long_att,
+        loop_mode=1,
+        loop_start_frame=120000,
+        loop_length_frames=10000,
+    )
     add("GATED", pcm, loop_mode=0)
     manifest = root / "manifest.json"
     manifest.write_text(
         json.dumps(
             {
                 "schema_version": "1.0",
-                "size_bytes": 8 * 1024 * 1024,
+                "size_bytes": 16 * 1024 * 1024,
                 "partitions": [
                     {
                         "name": "Disk",
@@ -81,10 +115,28 @@ def exercise(cli, client, root):
         "65" in i["message"] and "64" in i["message"]
         for i in batch(small, False)["issues"]
     )
-    invalid = batch(["LOOP", "TAIL"], False)
+    invalid = batch(["LOOP", "RELTAIL"], False)
     assert any(
-        i["sourceObject"] == ids["TAIL"] and i["impact"] == "BLOCKER"
+        i["sourceObject"] == ids["RELTAIL"] and i["impact"] == "BLOCKER"
         for i in invalid["issues"]
+    )
+    trimmed = batch(["TAIL"], True)
+    assert any(
+        row["code"] == "tx16w.post-loop-tail" and row["impact"] == "REPRESENTATION"
+        for row in trimmed["issues"]
+    )
+    short_and_zero = batch(["SHORTLP", "ZEROATT"], True)
+    assert sum(
+        1
+        for row in short_and_zero["issues"]
+        if row["code"] == "tx16w.loop-unroll" and row["impact"] == "REPRESENTATION"
+    ) == 2
+    fallback = batch(["FALLBK"], True)
+    fb_details = {d["label"]: d["value"] for d in fallback["actions"][0]["details"]}
+    assert fb_details["Sample rate"] == "33333"
+    assert any(
+        row["code"] == "tx16w.sample-rate" and "131071" in row["message"]
+        for row in fallback["issues"]
     )
     loop = batch(["LOOP"], True)
     details = {d["label"]: d["value"] for d in loop["actions"][0]["details"]}

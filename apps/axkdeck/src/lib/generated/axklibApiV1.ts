@@ -2870,6 +2870,7 @@ export interface components {
             destination:
                 | components['schemas']['ConversionNewImageDestination']
                 | {
+                      directory?: components['schemas']['DirectoryRef'];
                       /** @constant */
                       kind: 'NEW_IMAGE_SET';
                   }
@@ -2916,6 +2917,7 @@ export interface components {
                       sizeBytes: number;
                   }
                 | {
+                      directory?: components['schemas']['DirectoryRef'];
                       /** @constant */
                       kind: 'NEW_IMAGE_SET';
                       members: {
@@ -2945,6 +2947,11 @@ export interface components {
             | components['schemas']['ConversionMutationResult']
             | {
                   file: components['schemas']['FileRef'];
+                  planId: string;
+                  warnings?: components['schemas']['Warning'][];
+              }
+            | {
+                  directory: components['schemas']['DirectoryRef'];
                   planId: string;
                   warnings?: components['schemas']['Warning'][];
               }

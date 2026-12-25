@@ -7,6 +7,8 @@
         sourceLabel,
         profile,
         targetLabel,
+        routes,
+        onselect,
         disabled,
         diskIcon = false,
     }: {
@@ -14,9 +16,14 @@
         sourceLabel: string;
         profile?: string;
         targetLabel?: string;
+        routes?: ReadonlyArray<{ value: string; label: string }>;
+        onselect?: (profileId: string) => void;
         disabled: boolean;
         diskIcon?: boolean;
     } = $props();
+    const options = $derived(
+        routes?.length ? [...routes] : profile && targetLabel ? [{ value: profile, label: targetLabel }] : [],
+    );
 </script>
 
 <div class="route">
@@ -30,9 +37,9 @@
             label="Target format"
             class="format-select"
             value={profile}
-            options={profile && targetLabel ? [{ value: profile, label: targetLabel }] : []}
+            {options}
             disabled={disabled || !profile}
-            onchange={() => undefined}
+            onchange={(value) => onselect?.(value)}
         />
     </div>
 </div>
@@ -61,8 +68,8 @@
         white-space: nowrap;
     }
     .route :global(.format-select) {
-        flex: 0 1 230px;
-        width: 230px;
+        flex: 0 1 254px;
+        width: 254px;
         max-width: 100%;
     }
     .path {

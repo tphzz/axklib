@@ -10,8 +10,18 @@
         sourceSelection,
         sourceFooter,
         sourceSummary = '',
+        contentsSummary,
         plannedSummary,
         sourceCatalog,
+        defaultSourceLabel = 'Disk set',
+        actionColumnLabel = 'Type',
+        actionColumns,
+        actionColumnValue,
+        actionColumnDanger,
+        actionThirdColumnValue,
+        actionCompactRows = false,
+        summaryRows,
+        summaryExtra,
         capacity,
         feedback,
         feedbackNotice = '',
@@ -23,8 +33,18 @@
         sourceSelection?: Snippet;
         sourceFooter?: Snippet;
         sourceSummary?: string;
+        contentsSummary?: string;
         plannedSummary?: string;
         sourceCatalog?: NonNullable<ConversionReport['sourceObjects']>;
+        defaultSourceLabel?: string;
+        actionColumnLabel?: string;
+        actionColumns?: readonly [string, string, string];
+        actionColumnValue?: (action: ConversionReport['actions'][number]) => string;
+        actionColumnDanger?: (action: ConversionReport['actions'][number]) => boolean;
+        actionThirdColumnValue?: (action: ConversionReport['actions'][number]) => string;
+        actionCompactRows?: boolean;
+        summaryRows?: Snippet;
+        summaryExtra?: Snippet;
         capacity?: Snippet;
         feedback?: Snippet;
         feedbackNotice?: string;
@@ -58,7 +78,7 @@
     function sourceLabel(id: string): string {
         const source = sources.get(id);
         if (source) return `${source.name} · ${source.location}`;
-        return id && !id.startsWith('tx16w:') ? id : 'Disk set';
+        return id && !id.startsWith('tx16w:') ? id : defaultSourceLabel;
     }
     const reviewNotice = $derived(
         blockers.length
@@ -111,8 +131,7 @@
                         <span>{issue.decision}</span>
                     </label>
                 {:else}<p>
-                        {#if issue.impact === 'BLOCKER'}<strong>Blocked</strong> ·
-                        {/if}{issue.message}
+                        {#if issue.impact === 'BLOCKER'}<strong>Blocked</strong>{' · '}{/if}{issue.message}
                     </p>{/if}
                 <small title={issue.sourceObject}
                     >Source: {sourceLabel(issue.sourceObject)}{issue.sourceParameter
@@ -129,23 +148,32 @@
     {sourceSelection}
     {sourceFooter}
     {sourceSummary}
-    contentsSummary={`${report.actionCount} planned objects`}
+    contentsSummary={contentsSummary ?? `${report.actionCount} planned objects`}
     reviewSummary={blockers.length
         ? reviewNotice
         : `${report.issueCount} mapping ${report.issueCount === 1 ? 'detail' : 'details'}`}
+    reviewSummaryDanger={blockers.length > 0}
     {reviewNotice}
 >
-    {#snippet columns()}<div class="object-columns">
-            <span>Object</span><span>Type</span><span>Action</span>
+    {#snippet columns()}<div class="object-columns" class:compact-columns={actionCompactRows}>
+            <span>{actionColumns?.[0] ?? 'Object'}</span><span>{actionColumns?.[1] ?? actionColumnLabel}</span><span
+                >{actionColumns?.[2] ?? 'Action'}</span
+            >
         </div>{/snippet}
     {#snippet contents()}
         <div role="list" aria-label="Planned objects" bind:this={objectList}>
             {#each report.actions.slice(currentObjectPage * pageSize, (currentObjectPage + 1) * pageSize) as action, index (index)}
-                <div class="object-row" role="listitem">
-                    <strong>{action.name}</strong><span>{kindLabel(action.kind)}</span><span>{action.action}</span>
-                    <small
-                        >{#each action.details as detail, i}{i ? ' · ' : ''}{detail.label}: {detail.value}{/each}</small
+                <div class="object-row" class:compact-row={actionCompactRows} role="listitem">
+                    <strong class:mono-cell={actionCompactRows}>{action.name}</strong><span
+                        class:mono-cell={actionCompactRows}
+                        class:blocker={actionColumnDanger?.(action) ?? false}
+                        >{actionColumnValue ? actionColumnValue(action) : kindLabel(action.kind)}</span
+                    ><span class:compact-detail={actionCompactRows}
+                        >{actionThirdColumnValue ? actionThirdColumnValue(action) : action.action}</span
                     >
+                    {#if !actionCompactRows}<small
+                            >{#each action.details as detail, i}{i ? ' · ' : ''}{detail.label}: {detail.value}{/each}</small
+                        >{/if}
                 </div>
             {:else}<p class="empty">No planned objects</p>{/each}
         </div>
@@ -162,7 +190,9 @@
                         <dt>Planned output</dt>
                         <dd>{prepared ? (plannedSummary ?? `${report.actionCount} objects`) : 'No current plan'}</dd>
                     </div>
+                    {@render summaryRows?.()}
                 </dl>{/if}
+            {@render summaryExtra?.()}
             {#if blockers.length}<h4 class="blocker">
                     {blockers.length} blocking {blockers.length === 1 ? 'issue' : 'issues'}
                 </h4>
@@ -218,6 +248,12 @@
         column-gap: 4px;
         padding: 4px 6px;
     }
+    .object-columns.compact-columns,
+    .object-row.compact-row {
+        grid-template-columns: minmax(108px, 0.95fr) minmax(82px, auto) minmax(0, 2.2fr);
+        column-gap: 8px;
+        align-items: baseline;
+    }
     .object-columns {
         min-height: 24px;
         align-items: center;
@@ -229,9 +265,23 @@
         row-gap: 2px;
         font-size: var(--dialog-body-font-size);
     }
+    .object-row.compact-row {
+        min-height: 28px;
+        align-content: center;
+    }
     .object-row strong,
     .object-row span {
         overflow-wrap: anywhere;
+    }
+    .object-row .mono-cell {
+        font-family: var(--font-mono);
+        font-size: var(--dialog-metadata-font-size);
+        white-space: nowrap;
+        overflow-wrap: normal;
+    }
+    .object-row .compact-detail {
+        font-size: var(--dialog-metadata-font-size);
+        color: var(--color-text-muted);
     }
     .object-row small {
         grid-column: 1 / -1;
@@ -252,19 +302,20 @@
         margin: 0;
         border-block: 1px solid var(--color-border);
     }
-    .summary > div {
+    .summary > :global(div) {
         display: flex;
         justify-content: space-between;
         gap: 8px;
         align-items: center;
         min-height: 25px;
     }
-    .summary dt {
+    .summary :global(dt) {
         color: var(--color-text-muted);
     }
-    .summary dd {
+    .summary :global(dd) {
         margin: 0;
         text-align: right;
+        font-variant-numeric: tabular-nums;
     }
     .review-heading {
         display: flex;
@@ -308,6 +359,10 @@
         .object-columns,
         .object-row {
             grid-template-columns: minmax(0, 1fr) 72px 50px;
+        }
+        .object-columns.compact-columns,
+        .object-row.compact-row {
+            grid-template-columns: minmax(92px, 0.9fr) minmax(82px, auto) minmax(0, 1.4fr);
         }
     }
 </style>

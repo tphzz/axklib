@@ -2349,6 +2349,9 @@
               {
                 "additionalProperties": false,
                 "properties": {
+                  "directory": {
+                    "$ref": "#/components/schemas/DirectoryRef"
+                  },
                   "kind": {
                     "const": "NEW_IMAGE_SET"
                   }
@@ -2548,6 +2551,9 @@
               {
                 "additionalProperties": false,
                 "properties": {
+                  "directory": {
+                    "$ref": "#/components/schemas/DirectoryRef"
+                  },
                   "kind": {
                     "const": "NEW_IMAGE_SET"
                   },
@@ -2702,6 +2708,29 @@
             "required": [
               "planId",
               "file"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "directory": {
+                "$ref": "#/components/schemas/DirectoryRef"
+              },
+              "planId": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "warnings": {
+                "items": {
+                  "$ref": "#/components/schemas/Warning"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "planId",
+              "directory"
             ],
             "type": "object"
           },
