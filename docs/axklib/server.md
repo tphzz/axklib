@@ -494,8 +494,8 @@ An independently launched server stores workspace configuration per user at:
 
 Axkdeck owns the local server process it launches and passes a distinct sidecar
 registry explicitly. That registry is
-`tphzz/axkdeck/axklib-server/workspaces.json` below the platform configuration
-root. Consequently, a standalone local server can run with its own workspace
+`app.axkdeck.desktop/axklib-server/workspaces.json` below the platform
+configuration root. Consequently, a standalone local server can run with its own workspace
 configuration without modifying axkdeck's sidecar configuration. A remote
 server likewise keeps its registry on the remote host; axkdeck does not copy or
 reinterpret it.

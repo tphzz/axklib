@@ -498,11 +498,11 @@ pub fn run() {
                 .path()
                 .app_local_data_dir()
                 .map_err(|error| format!("resolve application state directory: {error}"))?;
-            let config_directory = app
+            let app_config_directory = app
                 .path()
-                .config_dir()
+                .app_config_dir()
                 .map_err(|error| format!("resolve application config directory: {error}"))?;
-            let settings_paths = SettingsPaths::from_config_directory(&config_directory);
+            let settings_paths = SettingsPaths::from_app_config_directory(&app_config_directory);
             setup_startup.record(StartupMilestone::PathsResolved);
             let settings_path = settings_paths.axkdeck_settings;
             setup_startup.record(StartupMilestone::PreferencesLoadStarted);

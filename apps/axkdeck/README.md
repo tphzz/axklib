@@ -510,13 +510,14 @@ deleted. Discovery is capped at 1,024 candidates per pass.
 
 ### Settings
 
-Axkdeck stores its per-user settings under one vendor-scoped configuration
-directory:
+Axkdeck stores its per-user settings under its bundle-scoped configuration
+directory (`app.axkdeck.desktop`), matching its application state, cache, and
+log directory naming:
 
-- `%APPDATA%\tphzz\axkdeck` on Windows;
-- `$XDG_CONFIG_HOME/tphzz/axkdeck` on Linux, or
-  `~/.config/tphzz/axkdeck` when `XDG_CONFIG_HOME` is unset; and
-- `~/Library/Application Support/tphzz/axkdeck` on macOS.
+- `%APPDATA%\app.axkdeck.desktop` on Windows;
+- `$XDG_CONFIG_HOME/app.axkdeck.desktop` on Linux, or
+  `~/.config/app.axkdeck.desktop` when `XDG_CONFIG_HOME` is unset; and
+- `~/Library/Application Support/app.axkdeck.desktop` on macOS.
 
 `settings.json` is the single versioned axkdeck settings document. It groups UI
 appearance settings, including interface scale, separately from last-used
@@ -544,9 +545,10 @@ that path explicitly when it starts the sidecar.
 An independently launched `axklib-server` does not share the sidecar registry.
 It uses its own `tphzz/axklib-server/workspaces.json` configuration path unless
 `--workspace-store` or `workspaceStore` explicitly selects another file. The
-earlier unreleased filenames and locations are not read or migrated. Logs,
-WebView profile/cache data, protected credentials, and sidecar operational
-state remain in their platform-specific application locations.
+earlier unreleased filenames and locations are not read or migrated. Logs, WebView profile/cache data, protected credentials, and sidecar operational
+state (`server-state/`) live under their platform-specific `app.axkdeck.desktop`
+application locations (sharing `~/Library/Application Support/app.axkdeck.desktop`
+on macOS).
 
 The Preferences button beside interface scale opens the A-Series settings.
 **Preferred A-Series generation** accepts `A3000` (a3k, the initial default)
