@@ -251,3 +251,37 @@ def test_workflow_expressions_respect_github_actions_context_availability() -> N
                     for match in expr.finditer(str(step_if)):
                         for ctx in ident.findall(match.group(1)):
                             assert ctx != "secrets", (path.name, job_name, step.get("name"), ctx)
+
+
+def test_actions_cache_paths_are_deterministic_across_runs() -> None:
+    run_scoped_tokens = ("github.run_id", "github.run_attempt", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")
+    step_output_pattern = re.compile(r"steps\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)")
+    checked = 0
+    for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        doc = workflow(path.name)
+        for job_name, job in (doc.get("jobs") or {}).items():
+            steps = job.get("steps") or []
+            runs_by_id = {
+                step["id"]: str(step.get("run", ""))
+                for step in steps
+                if isinstance(step, dict) and "id" in step
+            }
+            for step in steps:
+                uses = str(step.get("uses", ""))
+                if not uses.startswith(("actions/cache@", "actions/cache/restore@", "actions/cache/save@")):
+                    continue
+                checked += 1
+                cache_path = str((step.get("with") or {}).get("path", ""))
+                for token in run_scoped_tokens:
+                    assert token not in cache_path, (path.name, job_name, step.get("name"), token)
+                for step_id, output_name in step_output_pattern.findall(cache_path):
+                    producer = runs_by_id.get(step_id, "")
+                    for token in run_scoped_tokens:
+                        assert token not in producer, (
+                            path.name,
+                            job_name,
+                            step.get("name"),
+                            f"steps.{step_id}.outputs.{output_name}",
+                            token,
+                        )
+    assert checked >= 9

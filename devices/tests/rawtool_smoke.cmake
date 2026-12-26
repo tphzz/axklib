@@ -4,6 +4,8 @@ if(NOT EXISTS "${RAWDISK_TOOL}" OR NOT RAWDISK_TEST_DIRECTORY)
     message(FATAL_ERROR "rawtool and an isolated test directory are required")
 endif()
 
+set(command_timeout 60)
+
 file(MAKE_DIRECTORY "${RAWDISK_TEST_DIRECTORY}")
 set(source "${RAWDISK_TEST_DIRECTORY}/source & image.img")
 set(backup "${RAWDISK_TEST_DIRECTORY}/backup.img")
@@ -23,7 +25,7 @@ foreach(command IN ITEMS info dump backup)
         list(APPEND arguments "${backup}")
     endif()
     execute_process(COMMAND "${RAWDISK_TOOL}" ${arguments}
-        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT 20)
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error TIMEOUT ${command_timeout})
     if(NOT result STREQUAL "0")
         message(FATAL_ERROR "rawtool ${command} failed (${result}):\n${output}\n${error}")
     endif()

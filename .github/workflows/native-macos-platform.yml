@@ -126,21 +126,23 @@ jobs:
           echo "vcpkg_revision=$(git rev-parse HEAD:external/vcpkg)" >> "$GITHUB_OUTPUT"
           echo "dependency_fingerprint=${{ hashFiles('vcpkg.json', 'CMakeLists.txt', 'library/cmake/triplets/**', 'library/cmake/toolchains/**', 'library/cmake/ports/**') }}" >> "$GITHUB_OUTPUT"
 
-      - name: Configure run-scoped macOS vcpkg binary cache
+      - name: Configure isolated macOS vcpkg binary cache
         shell: bash
         run: |
-          cache="$RUNNER_TEMP/axklib-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/vcpkg/archives"
+          set -euo pipefail
+          cache="$RUNNER_TEMP/vcpkg-archives/macos-dual"
+          rm -rf "$cache"
           mkdir -p "$cache"
           printf 'VCPKG_DEFAULT_BINARY_CACHE=%s\n' "$cache" >> "$GITHUB_ENV"
 
       - name: Restore macOS dual-architecture vcpkg cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: ${{ runner.temp }}/axklib-${{ github.run_id }}-${{ github.run_attempt }}/vcpkg/archives
-          key: vcpkg-v3-macos-dual-${{ steps.macos-cache-inputs.outputs.vcpkg_revision }}-${{ steps.macos-cache-inputs.outputs.dependency_fingerprint }}
+          path: ${{ runner.temp }}/vcpkg-archives/macos-dual
+          key: vcpkg-v4-macos-dual-${{ steps.macos-cache-inputs.outputs.vcpkg_revision }}-${{ steps.macos-cache-inputs.outputs.dependency_fingerprint }}
           restore-keys: |
-            vcpkg-v3-macos-dual-${{ steps.macos-cache-inputs.outputs.vcpkg_revision }}-
-            vcpkg-v3-macos-dual-
+            vcpkg-v4-macos-dual-${{ steps.macos-cache-inputs.outputs.vcpkg_revision }}-
+            vcpkg-v4-macos-dual-
 
       - name: Bootstrap vcpkg
         shell: bash

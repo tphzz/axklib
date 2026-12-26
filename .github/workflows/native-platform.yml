@@ -151,19 +151,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          job_root="$RUNNER_TEMP/vcpkg/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${{ inputs.artifact }}"
-          cmake -E remove_directory "$job_root"
-          cmake -E make_directory "$job_root/archives" "$job_root/downloads"
-          echo "archives=$job_root/archives" >> "$GITHUB_OUTPUT"
-          echo "VCPKG_DEFAULT_BINARY_CACHE=$job_root/archives" >> "$GITHUB_ENV"
-          echo "VCPKG_DOWNLOADS=$job_root/downloads" >> "$GITHUB_ENV"
+          archives_dir="$RUNNER_TEMP/vcpkg-archives/${{ inputs.artifact }}"
+          downloads_dir="$RUNNER_TEMP/vcpkg-downloads/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${{ inputs.artifact }}"
+          cmake -E remove_directory "$archives_dir"
+          cmake -E remove_directory "$downloads_dir"
+          cmake -E make_directory "$archives_dir" "$downloads_dir"
+          echo "VCPKG_DEFAULT_BINARY_CACHE=$archives_dir" >> "$GITHUB_ENV"
+          echo "VCPKG_DOWNLOADS=$downloads_dir" >> "$GITHUB_ENV"
 
       - name: Restore vcpkg binary cache
         id: vcpkg-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: ${{ steps.vcpkg-paths.outputs.archives }}
-          key: vcpkg-v3-${{ inputs.triplet }}-${{ steps.cache-inputs.outputs.vcpkg_revision }}-${{ steps.cache-inputs.outputs.dependency_fingerprint }}
+          path: ${{ runner.temp }}/vcpkg-archives/${{ inputs.artifact }}
+          key: vcpkg-v4-${{ inputs.triplet }}-${{ steps.cache-inputs.outputs.vcpkg_revision }}-${{ steps.cache-inputs.outputs.dependency_fingerprint }}
 
       - name: Locate Visual Studio 2026
         id: vs2026
@@ -226,6 +227,20 @@ jobs:
           set -euo pipefail
           if [ "$RUNNER_OS" = Windows ]; then
             sccache_exe="$(command -v sccache.exe || command -v sccache || true)"
+            if [ -z "$sccache_exe" ]; then
+              program_files_raw="${ProgramW6432:-${PROGRAMFILES:-C:/Program Files}}"
+              program_files="$(cygpath -u "$program_files_raw")"
+              for candidate in \
+                "$program_files/WinGet/Links/sccache.exe" \
+                "$program_files/sccache/sccache.exe" \
+                "/c/Program Files/WinGet/Links/sccache.exe" \
+                "/c/Program Files/sccache/sccache.exe"; do
+                if [ -f "$candidate" ]; then
+                  sccache_exe="$candidate"
+                  break
+                fi
+              done
+            fi
             if [ -n "$sccache_exe" ] && [[ "$sccache_exe" != *.exe ]] && [ -f "${sccache_exe}.exe" ]; then
               sccache_exe="${sccache_exe}.exe"
             fi
@@ -249,10 +264,16 @@ jobs:
           export SCCACHE_DIR="$cache_dir"
           export SCCACHE_CACHE_SIZE="$cache_size"
           export SCCACHE_IDLE_TIMEOUT=3600
+          echo "Using sccache: $sccache_exe"
           "$sccache_exe" --version
           "$sccache_exe" --stop-server >/dev/null 2>&1 || true
-          if ! "$sccache_exe" --start-server </dev/null >/dev/null 2>&1; then
-            echo "sccache server failed to start; continuing without compiler caching." >&2
+          start_log="$RUNNER_TEMP/sccache-start.log"
+          rm -f "$start_log"
+          if ! "$sccache_exe" --start-server </dev/null >/dev/null 2>"$start_log"; then
+            echo "sccache server failed to start ($sccache_exe); continuing without compiler caching." >&2
+            if [ -s "$start_log" ]; then
+              cat "$start_log" >&2
+            fi
             exit 0
           fi
           "$sccache_exe" --zero-stats || true
@@ -819,8 +840,8 @@ jobs:
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: ${{ steps.vcpkg-paths.outputs.archives }}
-          key: vcpkg-v3-${{ inputs.triplet }}-${{ steps.cache-inputs.outputs.vcpkg_revision }}-${{ steps.cache-inputs.outputs.dependency_fingerprint }}
+          path: ${{ runner.temp }}/vcpkg-archives/${{ inputs.artifact }}
+          key: vcpkg-v4-${{ inputs.triplet }}-${{ steps.cache-inputs.outputs.vcpkg_revision }}-${{ steps.cache-inputs.outputs.dependency_fingerprint }}
 
       - name: Upload Linux or Windows CLI archive
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7

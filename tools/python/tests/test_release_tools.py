@@ -665,13 +665,14 @@ def test_native_workflow_is_manual_and_creates_only_release_drafts() -> None:
     workflow = native_workflow_text(root)
     native_platform = (root / ".github/workflows/native-platform.yml").read_text(encoding="utf-8")
     workflow_with_platform = workflow + "\n" + native_platform
+    assert 'archives_dir="$RUNNER_TEMP/vcpkg-archives/${{ inputs.artifact }}"' in workflow_with_platform
     assert (
-        'job_root="$RUNNER_TEMP/vcpkg/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-'
+        'downloads_dir="$RUNNER_TEMP/vcpkg-downloads/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-'
         '${{ inputs.artifact }}"'
     ) in workflow_with_platform
-    assert "VCPKG_DEFAULT_BINARY_CACHE=$job_root/archives" in workflow_with_platform
-    assert "VCPKG_DOWNLOADS=$job_root/downloads" in workflow_with_platform
-    assert "path: ${{ steps.vcpkg-paths.outputs.archives }}" in workflow_with_platform
+    assert "VCPKG_DEFAULT_BINARY_CACHE=$archives_dir" in workflow_with_platform
+    assert "VCPKG_DOWNLOADS=$downloads_dir" in workflow_with_platform
+    assert "path: ${{ runner.temp }}/vcpkg-archives/${{ inputs.artifact }}" in workflow_with_platform
     assert "VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}" not in workflow_with_platform
     assert "VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.." not in workflow_with_platform
     assert "  workflow_dispatch:" in workflow
@@ -733,11 +734,13 @@ def test_native_workflow_uses_official_dependency_and_sccache_compiler_caches() 
     assert "library/cmake/ports/**" in native_platform
     assert "CMakePresets.json" not in workflow
     assert "library/CMakeLists.txt" not in workflow
-    assert "key: vcpkg-v3-${{ inputs.triplet }}-" in native_platform
+    assert "key: vcpkg-v4-${{ inputs.triplet }}-" in native_platform
     assert (
-        "vcpkg-v3-${{ inputs.triplet }}-${{ steps.cache-inputs.outputs.vcpkg_revision }}-"
+        "vcpkg-v4-${{ inputs.triplet }}-${{ steps.cache-inputs.outputs.vcpkg_revision }}-"
         in native_platform
     )
+    assert "key: vcpkg-v4-macos-dual-" in workflow
+    assert "path: ${{ runner.temp }}/vcpkg-archives/macos-dual" in workflow
     vcpkg_cache = native_platform.split("      - name: Restore vcpkg binary cache\n", 1)[1].split(
         "      - name: Locate Visual Studio 2026\n", 1
     )[0]
@@ -771,6 +774,7 @@ def test_native_workflow_uses_official_dependency_and_sccache_compiler_caches() 
         assert "CARGO_INCREMENTAL=0" in text
         assert "tools/python/ci_timings.py sccache" in text
         assert "tools/python/ci_timings.py summary" in text
+    assert "WinGet/Links/sccache.exe" in native_platform
     assert '"-DCMAKE_C_COMPILER_LAUNCHER=$SCCACHE_EXE"' in native_platform
     assert '"-DCMAKE_CXX_COMPILER_LAUNCHER=$SCCACHE_EXE"' in native_platform
     assert '"-DCMAKE_POLICY_DEFAULT_CMP0141=NEW"' in native_platform
@@ -823,10 +827,11 @@ def test_native_workflow_recovers_only_isolated_vcpkg_tool_extraction_state() ->
     isolated_state = native_platform.split("      - name: Configure isolated vcpkg state\n", 1)[
         1
     ].split("      - name: Restore vcpkg binary cache\n", 1)[0]
-    assert 'cmake -E remove_directory "$job_root"' in isolated_state
-    assert 'cmake -E make_directory "$job_root/archives" "$job_root/downloads"' in isolated_state
-    assert 'echo "archives=$job_root/archives" >> "$GITHUB_OUTPUT"' in isolated_state
-    assert 'echo "VCPKG_DOWNLOADS=$job_root/downloads" >> "$GITHUB_ENV"' in isolated_state
+    assert 'cmake -E remove_directory "$archives_dir"' in isolated_state
+    assert 'cmake -E remove_directory "$downloads_dir"' in isolated_state
+    assert 'cmake -E make_directory "$archives_dir" "$downloads_dir"' in isolated_state
+    assert 'echo "VCPKG_DEFAULT_BINARY_CACHE=$archives_dir" >> "$GITHUB_ENV"' in isolated_state
+    assert 'echo "VCPKG_DOWNLOADS=$downloads_dir" >> "$GITHUB_ENV"' in isolated_state
 
     configure = native_platform.split("      - name: Configure native build\n", 1)[1].split(
         "      - name: Build native targets\n", 1
