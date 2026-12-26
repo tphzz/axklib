@@ -213,7 +213,7 @@ jobs:
       - name: Build, test, and package both macOS slices
         shell: bash
         env:
-          AXK_MACOS_CARGO_ROOT: ${{ runner.temp }}/axklib-${{ github.run_id }}-${{ github.run_attempt }}/cargo
+          AXK_MACOS_CARGO_ROOT: ${{ runner.temp }}/axklib-macos-cargo
         run: |
           bash tools/release/build_macos_slices.sh \
             --source-directory "$PWD" \
@@ -596,11 +596,11 @@ jobs:
           AXKLIB_PACKAGE_BASENAME_FILE: ${{ github.workspace }}/build/tmp/macos-arm64-package-basename.txt
           AXKDECK_BUILD_NUMBER: ${{ github.run_number }}
           AXKDECK_FRONTEND_CHECKED: "1"
-          CARGO_TARGET_DIR: ${{ github.workspace }}/build/tmp/macos-universal-cargo-${{ github.run_id }}-${{ github.run_attempt }}
+          CARGO_TARGET_DIR: ${{ github.workspace }}/build/tmp/macos-universal-cargo
         run: |
           set -euo pipefail
           test -n "$APPLE_SIGNING_IDENTITY"
-          rm -rf "$CARGO_TARGET_DIR/universal-apple-darwin/release/bundle"
+          rm -rf "$CARGO_TARGET_DIR"
           mkdir -p apps/axkdeck/src-tauri/binaries
           cp "$AXKLIB_SERVER_BINARY" \
             apps/axkdeck/src-tauri/binaries/axklib-server-universal-apple-darwin
@@ -622,7 +622,7 @@ jobs:
       - name: Stage universal macOS desktop release package
         run: >-
           python3 tools/python/desktop_release.py
-          --bundle-directory build/tmp/macos-universal-cargo-${{ github.run_id }}-${{ github.run_attempt }}/universal-apple-darwin/release/bundle/dmg
+          --bundle-directory build/tmp/macos-universal-cargo/universal-apple-darwin/release/bundle/dmg
           --extension .dmg
           --output-directory build/artifacts/axkdeck-macos-universal
           --platform macos

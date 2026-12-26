@@ -4,6 +4,8 @@ import copy
 import hashlib
 import json
 import subprocess
+import threading
+import time
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
@@ -20,6 +22,7 @@ from release_metadata import ReleaseAsset
 
 class FakeGitHub:
     def __init__(self) -> None:
+        self._lock = threading.Lock()
         self.releases: list[dict[str, Any]] = []
         self.assets: dict[int, list[dict[str, Any]]] = {}
         self.refs: list[dict[str, Any]] = []
@@ -76,6 +79,10 @@ class FakeGitHub:
         return item
 
     def run(self, command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        with self._lock:
+            return self._run_locked(command, **kwargs)
+
+    def _run_locked(self, command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         self.calls.append(command)
         method = command[command.index("--method") + 1]
         url = urlsplit(command[2])
@@ -335,7 +342,7 @@ def test_failed_initial_tag_cleans_only_its_new_draft_or_reports_manual_recovery
 def test_branch_recovers_from_process_death_after_every_server_mutation(
     tmp_path: Path, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    req = request(tmp_path)
+    req = replace(request(tmp_path), upload_workers=1)
     baseline = FakeGitHub()
     monkeypatch.setattr(subprocess, "run", baseline.run)
     baseline.release("snapshot/v0.6.0")
@@ -422,10 +429,11 @@ def test_bad_incoming_upload_keeps_old_assets_and_retry_repairs_it(
     assert "INCOMPLETE" not in github.releases[0]["body"]
 
 
+@pytest.mark.parametrize("upload_workers", [1, 4])
 def test_publication_during_upload_stops_all_further_writes(
-    tmp_path: Path, github: FakeGitHub
+    tmp_path: Path, github: FakeGitHub, upload_workers: int
 ) -> None:
-    req = request(tmp_path)
+    req = replace(request(tmp_path), upload_workers=upload_workers)
     existing = github.release("snapshot/v0.6.0")
     old = github.add_asset(existing["id"], "old.zip", b"previous build")
     github.publish_after_upload = True
@@ -434,7 +442,11 @@ def test_publication_during_upload_stops_all_further_writes(
     assert existing["draft"]
     assert any(not item["draft"] for item in github.releases if item is not existing)
     assert old in github.assets[existing["id"]]
-    assert len(github.writes) == 2  # separate new draft, then the accepted upload
+    if upload_workers == 1:
+        assert len(github.writes) == 2  # separate new draft, then the accepted upload
+    else:
+        assert 2 <= len(github.writes) <= 1 + upload_workers
+    assert not any(method in {"DELETE", "PATCH"} for method, _ in github.writes)
 
 
 def test_interrupted_tag_cleanup_is_preserved_on_an_ordinary_rerun(
@@ -602,3 +614,152 @@ def test_cli_collects_separate_artifacts_and_reports_actual_url(
     assert f"html_url={result['html_url']}" in output.read_text()
     assert result["html_url"] in summary.read_text()
     assert len(list((tmp_path / "release-assets").iterdir())) == 13
+
+
+def test_parallel_uploads_overlap_schedule_largest_first_and_promote_checksum_last(
+    tmp_path: Path,
+    github: FakeGitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    req = replace(request(tmp_path), upload_workers=4)
+    # Pad four valid installer assets so they are unambiguously the four largest uploads.
+    padded_paths = sorted(list(tmp_path.glob("*.exe")) + list(tmp_path.glob("*.rpm")))
+    assert len(padded_paths) == 4
+    for index, path in enumerate(padded_paths):
+        path.write_bytes(path.read_bytes() + b"x" * ((index + 1) * 4096))
+    expected_top_four = {path.name for path in padded_paths}
+
+    barrier = threading.Barrier(4, timeout=5.0)
+    hook_lock = threading.Lock()
+    started_uploads: list[str] = []
+    promoted_names: list[str] = []
+    base_run = github.run
+
+    def observe(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        method = command[command.index("--method") + 1]
+        if method == "POST" and "/assets?" in command[2]:
+            uploaded_path = Path(command[command.index("--input") + 1])
+            with hook_lock:
+                started_uploads.append(uploaded_path.name)
+                wait_for_wave = len(started_uploads) <= 4
+            if wait_for_wave:
+                barrier.wait()
+        elif method == "PATCH" and "/releases/assets/" in command[2]:
+            payload = json.loads(kwargs.get("input") or "{}")
+            with hook_lock:
+                promoted_names.append(payload["name"])
+        return base_run(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", observe)
+    result = prepare_release.prepare_release(GitHub(req.repository), req)
+    assert result.status == "created"
+    assert len(started_uploads) == 13
+    assert set(started_uploads[:4]) == expected_top_four
+    assert len(promoted_names) == 13
+    assert promoted_names[-1] == "SHA256SUMS"
+    assert "prepare_release: uploaded 13 assets" in capsys.readouterr().err
+
+
+def test_invalid_upload_workers_rejected_before_any_github_writes(
+    tmp_path: Path, github: FakeGitHub
+) -> None:
+    req = replace(request(tmp_path), upload_workers=0)
+    with pytest.raises(ReleaseError, match="upload_workers"):
+        prepare_release.prepare_release(GitHub(req.repository), req)
+    assert github.writes == []
+    assert github.calls == []
+
+
+def test_parallel_promotion_failure_blocks_checksum_and_cancels_remaining(
+    tmp_path: Path, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    req = replace(request(tmp_path), upload_workers=4)
+    base_run = github.run
+    hook_lock = threading.Lock()
+    barrier = threading.Barrier(4, timeout=5.0)
+    promoted_attempts: list[str] = []
+    fail_once = True
+
+    def fail_promotion(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        nonlocal fail_once
+        method = command[command.index("--method") + 1]
+        if method == "PATCH" and "/releases/assets/" in command[2]:
+            payload = json.loads(kwargs.get("input") or "{}")
+            with hook_lock:
+                promoted_attempts.append(payload["name"])
+                wait_for_wave = len(promoted_attempts) <= 4
+                should_fail = fail_once and len(promoted_attempts) == 1
+                if should_fail:
+                    fail_once = False
+            if wait_for_wave:
+                barrier.wait()
+            if should_fail:
+                return subprocess.CompletedProcess(
+                    command, 1, "", "HTTP 502 asset promotion interrupted"
+                )
+            time.sleep(0.05)
+        return base_run(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", fail_promotion)
+    with pytest.raises(ReleaseError, match="502"):
+        prepare_release.prepare_release(GitHub(req.repository), req)
+    assert "SHA256SUMS" not in promoted_attempts
+    assert len(promoted_attempts) < 12
+    assert "INCOMPLETE" in github.releases[0]["body"]
+
+    monkeypatch.setattr(subprocess, "run", base_run)
+    result = prepare_release.prepare_release(GitHub(req.repository), req)
+    assert len(github.assets[result.release_id]) == 13
+    assert "Preparation: **COMPLETE**" in github.releases[0]["body"]
+
+
+@pytest.mark.parametrize("error_kind", ["upload_error", "keyboard_interrupt"])
+def test_parallel_worker_failure_drains_inflight_threads_before_raising(
+    tmp_path: Path,
+    github: FakeGitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    error_kind: str,
+) -> None:
+    req = replace(request(tmp_path), upload_workers=4)
+    base_run = github.run
+    hook_lock = threading.Lock()
+    barrier = threading.Barrier(4, timeout=5.0)
+    inflight = 0
+    started = 0
+    slow_release = threading.Event()
+
+    def observe(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        nonlocal inflight, started
+        method = command[command.index("--method") + 1]
+        if method == "POST" and "/assets?" in command[2]:
+            with hook_lock:
+                started += 1
+                slot = started
+                inflight += 1
+            try:
+                if slot <= 4:
+                    barrier.wait()
+                if slot == 1:
+                    slow_release.set()
+                    if error_kind == "keyboard_interrupt":
+                        raise KeyboardInterrupt("interrupted mid-upload")
+                    return subprocess.CompletedProcess(command, 1, "", "HTTP 502 boom")
+                # Keep sibling workers alive briefly so raising before drain would leave inflight > 0.
+                slow_release.wait(timeout=5.0)
+                time.sleep(0.05)
+                return base_run(command, **kwargs)
+            finally:
+                with hook_lock:
+                    inflight -= 1
+        return base_run(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", observe)
+    expected_exception: type[BaseException] = (
+        KeyboardInterrupt if error_kind == "keyboard_interrupt" else ReleaseError
+    )
+    with pytest.raises(expected_exception):
+        prepare_release.prepare_release(GitHub(req.repository), req)
+    with hook_lock:
+        assert inflight == 0
+        assert started < 13

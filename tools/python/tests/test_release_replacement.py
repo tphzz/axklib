@@ -162,12 +162,10 @@ def test_snapshot_ref_created_during_upload_prevents_old_draft_deletion(
 
     def add_ref(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         result = run(command, **kwargs)
-        if (
-            not github.refs
-            and command[command.index("--method") + 1] == "POST"
-            and "/assets?" in command[2]
-        ):
-            github.tag("snapshot/v0.6.0")
+        if command[command.index("--method") + 1] == "POST" and "/assets?" in command[2]:
+            with github._lock:
+                if not github.refs:
+                    github.tag("snapshot/v0.6.0")
         return result
 
     monkeypatch.setattr(subprocess, "run", add_ref)
@@ -230,7 +228,8 @@ def test_publishing_previous_snapshot_during_upload_prevents_its_replacement(
     def publish(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         result = run(command, **kwargs)
         if command[command.index("--method") + 1] == "POST" and "/assets?" in command[2]:
-            previous["draft"] = False
+            with github._lock:
+                previous["draft"] = False
         return result
 
     monkeypatch.setattr(subprocess, "run", publish)
@@ -241,11 +240,16 @@ def test_publishing_previous_snapshot_during_upload_prevents_its_replacement(
     assert not any(method == "DELETE" for method, _ in github.writes)
 
 
+@pytest.mark.parametrize("upload_workers", [1, 4])
 @pytest.mark.parametrize("field", ["name", "prerelease", "body", "target_commitish"])
 def test_candidate_metadata_edits_during_upload_stop_further_writes(
-    tmp_path: Path, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch, field: str
+    tmp_path: Path,
+    github: FakeGitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    field: str,
+    upload_workers: int,
 ) -> None:
-    req = request(tmp_path)
+    req = replace(request(tmp_path), upload_workers=upload_workers)
     previous = github.release("snapshot/v0.6.0")
     before = copy.deepcopy(previous)
     run = github.run
@@ -256,14 +260,16 @@ def test_candidate_metadata_edits_during_upload_stop_further_writes(
         nonlocal candidate, edited_value
         result = run(command, **kwargs)
         if command[command.index("--method") + 1] == "POST" and "/assets?" in command[2]:
-            candidate = next(item for item in github.releases if item is not previous)
-            edited_value = {
-                "name": "Manually edited candidate",
-                "prerelease": False,
-                "body": candidate["body"] + "\nManual note",
-                "target_commitish": "a" * 40,
-            }[field]
-            candidate[field] = edited_value
+            with github._lock:
+                if not candidate:
+                    candidate = next(item for item in github.releases if item is not previous)
+                    edited_value = {
+                        "name": "Manually edited candidate",
+                        "prerelease": False,
+                        "body": candidate["body"] + "\nManual note",
+                        "target_commitish": "a" * 40,
+                    }[field]
+                    candidate[field] = edited_value
         return result
 
     monkeypatch.setattr(subprocess, "run", edit)
@@ -271,14 +277,23 @@ def test_candidate_metadata_edits_during_upload_stop_further_writes(
         prepare_release.prepare_release(GitHub(req.repository), req)
     assert previous == before and previous in github.releases
     assert candidate[field] == edited_value
-    assert len(github.writes) == 2
+    if upload_workers == 1:
+        assert len(github.writes) == 2
+    else:
+        assert 2 <= len(github.writes) <= 1 + upload_workers
+    assert not any(method in {"DELETE", "PATCH"} for method, _ in github.writes)
 
 
+@pytest.mark.parametrize("upload_workers", [1, 4])
 @pytest.mark.parametrize("tagged_release", ["candidate", "previous", "previous_early"])
 def test_git_tag_created_during_preparation_stops_mutations_to_tagged_release(
-    tmp_path: Path, github: FakeGitHub, monkeypatch: pytest.MonkeyPatch, tagged_release: str
+    tmp_path: Path,
+    github: FakeGitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    tagged_release: str,
+    upload_workers: int,
 ) -> None:
-    req = request(tmp_path)
+    req = replace(request(tmp_path), upload_workers=upload_workers)
     previous = github.release("snapshot/v0.6.0")
     before = copy.deepcopy(previous)
     run = github.run
@@ -289,32 +304,37 @@ def test_git_tag_created_during_preparation_stops_mutations_to_tagged_release(
         nonlocal candidate, writes_at_tagging
         result = run(command, **kwargs)
         method = command[command.index("--method") + 1]
-        if (
-            writes_at_tagging is None
-            and tagged_release in {"candidate", "previous_early"}
-            and method == "POST"
-            and "/assets?" in command[2]
-        ):
-            candidate = next(item for item in github.releases if item is not previous)
-            github.tag(
-                candidate["tag_name"] if tagged_release == "candidate" else previous["tag_name"]
-            )
-            writes_at_tagging = len(github.writes)
-        elif (
-            writes_at_tagging is None
-            and tagged_release == "previous"
-            and method == "GET"
-            and command[2].endswith(f"/releases/{previous['id']}")
-        ):
-            candidate = next(item for item in github.releases if item is not previous)
-            github.tag(previous["tag_name"])
-            writes_at_tagging = len(github.writes)
+        with github._lock:
+            if (
+                writes_at_tagging is None
+                and tagged_release in {"candidate", "previous_early"}
+                and method == "POST"
+                and "/assets?" in command[2]
+            ):
+                candidate = next(item for item in github.releases if item is not previous)
+                github.tag(
+                    candidate["tag_name"] if tagged_release == "candidate" else previous["tag_name"]
+                )
+                writes_at_tagging = len(github.writes)
+            elif (
+                writes_at_tagging is None
+                and tagged_release == "previous"
+                and method == "GET"
+                and command[2].endswith(f"/releases/{previous['id']}")
+            ):
+                candidate = next(item for item in github.releases if item is not previous)
+                github.tag(previous["tag_name"])
+                writes_at_tagging = len(github.writes)
         return result
 
     monkeypatch.setattr(subprocess, "run", tag)
     with pytest.raises(ReleaseError, match="snapshot Git ref"):
         prepare_release.prepare_release(GitHub(req.repository), req)
-    assert writes_at_tagging is not None and len(github.writes) == writes_at_tagging
+    assert writes_at_tagging is not None
+    if upload_workers == 1 or tagged_release == "previous":
+        assert len(github.writes) == writes_at_tagging
+    else:
+        assert writes_at_tagging <= len(github.writes) <= writes_at_tagging + upload_workers - 1
     assert previous == before and previous in github.releases
     assert candidate in github.releases and candidate["tag_name"].startswith(
         prepare_release.INCOMING_RELEASE

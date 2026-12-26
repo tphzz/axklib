@@ -9,7 +9,11 @@ import os
 import re
 import subprocess
 import sys
+import threading
+import time
 import uuid
+from collections.abc import Callable
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -24,6 +28,11 @@ END = "<!-- axklib-release:end -->"
 STATE = "<!-- axklib-release-state:"
 STAGING = "axklib-incoming-"
 INCOMING_RELEASE = "axklib-incoming/"
+DEFAULT_UPLOAD_WORKERS = 4
+
+
+class _ParallelCancelled(Exception):
+    pass
 
 
 @dataclass(frozen=True)
@@ -38,6 +47,7 @@ class ReleaseRequest:
     run_id: str
     run_attempt: str
     artifacts_directory: Path | None = None
+    upload_workers: int = DEFAULT_UPLOAD_WORKERS
 
 
 @dataclass(frozen=True)
@@ -298,13 +308,71 @@ def verify_inventory(
         raise ReleaseError(f"final release inventory verification failed: {release.html_url}")
 
 
+def _run_bounded(
+    items: list[release_metadata.ReleaseAsset],
+    worker: Callable[[release_metadata.ReleaseAsset, threading.Event], None],
+    *,
+    max_workers: int,
+) -> None:
+    if max_workers < 1:
+        raise ReleaseError("upload_workers must be at least 1")
+    if not items:
+        return
+    stop_event = threading.Event()
+    if max_workers == 1 or len(items) == 1:
+        for item in items:
+            worker(item, stop_event)
+        return
+
+    def run_item(item: release_metadata.ReleaseAsset) -> None:
+        try:
+            worker(item, stop_event)
+        except _ParallelCancelled:
+            raise
+        except BaseException:
+            stop_event.set()
+            raise
+
+    worker_count = min(max_workers, len(items))
+    first_error: BaseException | None = None
+    with ThreadPoolExecutor(max_workers=worker_count) as executor:
+        futures: list[Future[None]] = []
+        try:
+            for item in items:
+                if stop_event.is_set():
+                    break
+                futures.append(executor.submit(run_item, item))
+            for future in as_completed(futures):
+                try:
+                    future.result()
+                except (_ParallelCancelled, CancelledError):
+                    continue
+                except BaseException as error:
+                    if first_error is None:
+                        first_error = error
+                        stop_event.set()
+                        for pending in futures:
+                            pending.cancel()
+        except BaseException:
+            stop_event.set()
+            for pending in futures:
+                pending.cancel()
+            raise
+    if first_error is not None:
+        raise first_error
+
+
 def refresh_assets(
     client: GitHub,
     release: Release,
     request: ReleaseRequest,
     assets: list[release_metadata.ReleaseAsset],
 ) -> None:
+    if request.upload_workers < 1:
+        raise ReleaseError("upload_workers must be at least 1")
+
     remote = client.assets(release.id)
+    pending_uploads: list[release_metadata.ReleaseAsset] = []
     for asset in assets:
         if asset.name in remote and remote[asset.name].matches(asset):
             continue
@@ -314,14 +382,30 @@ def refresh_assets(
             client.request("DELETE", f"releases/assets/{remote[name].id}")
             del remote[name]
         if name not in remote:
-            if release_metadata.describe_asset(asset.path) != asset:
-                raise ReleaseError(f"local release asset changed during preparation: {asset.name}")
-            endpoint = f"https://uploads.github.com/repos/{client.repository}/releases/{release.id}/assets?{urlencode({'name': name})}"
-            require_draft(client, release, request)
-            uploaded = Asset.parse(client.request("POST", endpoint, file=asset.path))
-            if uploaded.name != name or not uploaded.matches(asset):
-                raise ReleaseError(f"incoming asset verification failed: {asset.name}")
-            remote[name] = uploaded
+            pending_uploads.append(asset)
+
+    # Start the largest assets first so parallel uploads do not end with a single large tail.
+    pending_uploads.sort(key=lambda item: (-item.size, item.name))
+
+    def upload_one(asset: release_metadata.ReleaseAsset, stop_event: threading.Event) -> None:
+        if stop_event.is_set():
+            raise _ParallelCancelled()
+        if release_metadata.describe_asset(asset.path) != asset:
+            raise ReleaseError(f"local release asset changed during preparation: {asset.name}")
+        if stop_event.is_set():
+            raise _ParallelCancelled()
+        name = temporary_name(asset)
+        endpoint = f"https://uploads.github.com/repos/{client.repository}/releases/{release.id}/assets?{urlencode({'name': name})}"
+        require_draft(client, release, request)
+        if stop_event.is_set():
+            raise _ParallelCancelled()
+        uploaded = Asset.parse(client.request("POST", endpoint, file=asset.path))
+        if uploaded.name != name or not uploaded.matches(asset):
+            raise ReleaseError(f"incoming asset verification failed: {asset.name}")
+
+    upload_started = time.monotonic()
+    _run_bounded(pending_uploads, upload_one, max_workers=request.upload_workers)
+    upload_elapsed = time.monotonic() - upload_started
 
     # Re-read every page before any old final filename can be removed.
     remote = client.assets(release.id)
@@ -332,21 +416,55 @@ def refresh_assets(
         ):
             raise ReleaseError(f"incoming release inventory is incomplete: {asset.name}")
 
-    # Promote the checksum last; all incoming bytes are already uploaded and verified.
-    for asset in sorted(assets, key=lambda item: (item.name == "SHA256SUMS", item.name)):
+    def promote_one(asset: release_metadata.ReleaseAsset, stop_event: threading.Event) -> None:
+        if stop_event.is_set():
+            raise _ParallelCancelled()
         current = remote.get(asset.name)
         if current is not None and current.matches(asset):
-            continue
+            return
         incoming = remote[temporary_name(asset)]
         if current is not None:
             require_draft(client, release, request)
+            if stop_event.is_set():
+                raise _ParallelCancelled()
             client.request("DELETE", f"releases/assets/{current.id}")
         require_draft(client, release, request)
+        if stop_event.is_set():
+            raise _ParallelCancelled()
         promoted = Asset.parse(
             client.request("PATCH", f"releases/assets/{incoming.id}", data={"name": asset.name})
         )
         if promoted.name != asset.name or not promoted.matches(asset):
             raise ReleaseError(f"asset promotion verification failed: {asset.name}")
+
+    # Promote the checksum last; all incoming bytes are already uploaded and verified.
+    pending_promotions = [
+        asset
+        for asset in sorted(
+            (item for item in assets if item.name != "SHA256SUMS"),
+            key=lambda item: item.name,
+        )
+        if not (asset.name in remote and remote[asset.name].matches(asset))
+    ]
+    pending_checksum = [
+        asset
+        for asset in assets
+        if asset.name == "SHA256SUMS"
+        and not (asset.name in remote and remote[asset.name].matches(asset))
+    ]
+
+    promote_started = time.monotonic()
+    _run_bounded(pending_promotions, promote_one, max_workers=request.upload_workers)
+    _run_bounded(pending_checksum, promote_one, max_workers=1)
+    promote_elapsed = time.monotonic() - promote_started
+
+    uploaded_mib = sum(item.size for item in pending_uploads) / (1024 * 1024)
+    print(
+        f"prepare_release: uploaded {len(pending_uploads)} assets ({uploaded_mib:.1f} MiB) "
+        f"in {upload_elapsed:.1f}s ({request.upload_workers} workers); "
+        f"promoted {len(pending_promotions) + len(pending_checksum)} assets in {promote_elapsed:.1f}s",
+        file=sys.stderr,
+    )
 
     remote = client.assets(release.id)
     for asset in assets:
@@ -388,6 +506,8 @@ def replace_snapshot(
 def prepare_release(client: GitHub, request: ReleaseRequest) -> ReleaseResult:
     if client.repository != request.repository or not re.fullmatch(r"[0-9a-f]{40}", request.commit):
         raise ReleaseError("release preparation requires the repository and full built commit")
+    if request.upload_workers < 1:
+        raise ReleaseError("upload_workers must be at least 1")
     if request.ref_type == "branch" and request.version.is_release:
         raise ReleaseError("branch preparation requires non-release version metadata")
     target = release_metadata.draft_release_target(
@@ -507,6 +627,7 @@ def main() -> int:
     parser.add_argument("--notes-file", required=True, type=Path)
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--run-attempt", required=True)
+    parser.add_argument("--upload-workers", type=int, default=DEFAULT_UPLOAD_WORKERS)
     parser.add_argument("--github-output", type=Path, default=os.environ.get("GITHUB_OUTPUT"))
     parser.add_argument(
         "--github-step-summary", type=Path, default=os.environ.get("GITHUB_STEP_SUMMARY")
@@ -529,6 +650,7 @@ def main() -> int:
             args.run_id,
             args.run_attempt,
             args.artifacts_directory,
+            args.upload_workers,
         )
         result = prepare_release(GitHub(args.repository), request)
     except (ReleaseError, ValueError, OSError, subprocess.SubprocessError) as error:

@@ -1,3 +1,4 @@
+import ast
 import re
 from pathlib import Path
 from typing import Any
@@ -285,3 +286,40 @@ def test_actions_cache_paths_are_deterministic_across_runs() -> None:
                             token,
                         )
     assert checked >= 9
+
+
+def test_cargo_target_dirs_are_deterministic_across_runs() -> None:
+    run_scoped_tokens = ("github.run_id", "github.run_attempt", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT")
+    checked = 0
+    for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        doc = workflow(path.name)
+        for key in ("CARGO_TARGET_DIR", "AXK_MACOS_CARGO_ROOT"):
+            if key in (doc.get("env") or {}):
+                checked += 1
+                value = str(doc["env"][key])
+                for token in run_scoped_tokens:
+                    assert token not in value, (path.name, "workflow.env", key, token)
+        for job_name, job in (doc.get("jobs") or {}).items():
+            for scope_name, env in [
+                ("job.env", job.get("env") or {}),
+                *(
+                    (str(step.get("name", "<step>")), step.get("env") or {})
+                    for step in (job.get("steps") or [])
+                    if isinstance(step, dict)
+                ),
+            ]:
+                for key in ("CARGO_TARGET_DIR", "AXK_MACOS_CARGO_ROOT"):
+                    if key not in env:
+                        continue
+                    checked += 1
+                    value = str(env[key])
+                    for token in run_scoped_tokens:
+                        assert token not in value, (path.name, job_name, scope_name, key, token)
+    assert checked >= 2
+
+
+def test_runner_python_tools_remain_compatible_with_python_310_syntax() -> None:
+    tool_files = sorted((ROOT / "tools/python").glob("*.py"))
+    assert tool_files
+    for path in tool_files:
+        ast.parse(path.read_text(encoding="utf-8"), filename=str(path), feature_version=(3, 10))
