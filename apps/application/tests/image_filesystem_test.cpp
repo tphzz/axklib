@@ -1,12 +1,14 @@
 #include <algorithm>
-#include <chrono>
+#include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
-#include <format>
 #include <memory>
+#include <random>
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -21,6 +23,14 @@
 #include "axklib/writer.hpp"
 
 namespace {
+std::filesystem::path unique_temp_path(std::string_view prefix, std::string_view suffix = {}) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)) + std::string{suffix});
+}
+
 class ImageFilesystemTest : public testing::Test {
   protected:
     void SetUp() override {
@@ -309,9 +319,7 @@ TEST(ImageFilesystemIndex, EmptyAuthoredSfsRetainsDeviceAuthoringDespiteSupportF
         }
     };
     for (const bool with_volume : {false, true}) {
-        TemporaryImage temporary{
-            std::filesystem::temp_directory_path() /
-            std::format("axk-filesystem-{}.hds", std::chrono::steady_clock::now().time_since_epoch().count())};
+        TemporaryImage temporary{unique_temp_path("axk-filesystem", ".hds")};
         axk::HdsBuildManifest manifest{"1.0", 1'048'576U, {{"Blank", {}}}};
         if (with_volume)
             manifest.partitions.front().volumes.push_back({"Empty", {}, {}, {}, {}});

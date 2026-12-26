@@ -1,10 +1,13 @@
+#include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
-#include <format>
 #include <fstream>
 #include <memory>
+#include <random>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -13,6 +16,14 @@
 #include <gtest/gtest.h>
 
 namespace {
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class FilesystemImageInputs : public testing::Test {
   protected:
     std::filesystem::path root;
@@ -28,8 +39,7 @@ class FilesystemImageInputs : public testing::Test {
         ASSERT_TRUE(output);
     }
     void SetUp() override {
-        root = std::filesystem::temp_directory_path() /
-               std::format("axk-image-inputs-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+        root = unique_temp_path("axk-image-inputs");
         std::filesystem::create_directories(root);
         auto created = axk::app::Sandbox::create({{"source", "Source", root, false}});
         ASSERT_TRUE(created);

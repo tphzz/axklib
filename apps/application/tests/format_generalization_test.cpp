@@ -1,10 +1,13 @@
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
-#include <format>
 #include <fstream>
+#include <random>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -21,11 +24,17 @@
 
 namespace {
 
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class FormatGeneralization : public testing::Test {
   protected:
-    std::filesystem::path root =
-        std::filesystem::temp_directory_path() /
-        std::format("axk-native-control-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+    std::filesystem::path root = unique_temp_path("axk-native-control");
 
     void SetUp() override { ASSERT_TRUE(std::filesystem::create_directory(root)); }
     void TearDown() override {

@@ -1,13 +1,15 @@
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <format>
 #include <fstream>
 #include <memory>
+#include <random>
 #include <span>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <variant>
@@ -20,6 +22,14 @@
 #include "content_digest.hpp"
 
 namespace {
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class FilesystemExportProfile : public testing::TestWithParam<std::string> {};
 
 TEST_P(FilesystemExportProfile, ExportsFragmentedRawBytesThroughTheProfileLocator) {
@@ -47,9 +57,7 @@ TEST_P(FilesystemExportProfile, ExportsFragmentedRawBytesThroughTheProfileLocato
             bytes[offset + data_offset - boot_offset + sector_bytes] = static_cast<std::byte>(part + 1U);
         }
     }
-    const auto root =
-        std::filesystem::temp_directory_path() /
-        std::format("axk-files-export-profile-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto root = unique_temp_path("axk-files-export-profile");
     struct Cleanup {
         std::filesystem::path path;
         ~Cleanup() {

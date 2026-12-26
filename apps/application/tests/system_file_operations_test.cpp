@@ -1,12 +1,13 @@
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <format>
 #include <fstream>
 #include <memory>
+#include <random>
 #include <span>
 #include <string>
 #include <string_view>
@@ -22,6 +23,14 @@
 #include "axklib/writer.hpp"
 
 namespace {
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class SystemFileOperations : public testing::Test {
   protected:
     std::filesystem::path root;
@@ -47,11 +56,11 @@ class SystemFileOperations : public testing::Test {
         return bytes;
     }
     void SetUp() override {
-        root = std::filesystem::temp_directory_path() /
-               std::format("axk-system-session-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+        root = unique_temp_path("axk-system-session");
         std::filesystem::create_directories(root / "workspace");
         const auto blank = root / "blank.hds";
-        ASSERT_TRUE(axk::write_hds_image({"1.0", 8U * 1024U * 1024U, {{"Test", {}}}}, blank));
+        const auto written = axk::write_hds_image({"1.0", 8U * 1024U * 1024U, {{"Test", {}}}}, blank);
+        ASSERT_TRUE(written) << written.error().message;
         const std::array<axk::FilesystemEdit, 3> edits{
             axk::CreateFilesystemDirectory{{"META"}},
             axk::PutFilesystemFile{{"META", "SYSTEM"}, std::make_shared<axk::MemoryReader>(record(true))},

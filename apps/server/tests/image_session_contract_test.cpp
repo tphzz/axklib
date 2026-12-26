@@ -1,8 +1,11 @@
 #include <array>
-#include <chrono>
+#include <atomic>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 
@@ -216,12 +219,18 @@ TEST(ImageSessionContract, KeepsCatalogOrdinalRangeSeparateFromAttachmentLimit) 
     EXPECT_FALSE(validator.validate("ImageFloppySet", set));
 }
 
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class FloppyOpenContract : public ::testing::Test {
   protected:
     void SetUp() override {
-        directory_ = std::filesystem::temp_directory_path() /
-                     ("axklib-floppy-open-contract-" +
-                      std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        directory_ = unique_temp_path("axklib-floppy-open-contract");
         ASSERT_TRUE(std::filesystem::create_directory(directory_));
     }
 

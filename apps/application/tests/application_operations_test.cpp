@@ -1,5 +1,8 @@
+#include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
+#include <random>
 #include <string>
 #include <string_view>
 
@@ -32,11 +35,18 @@ bool session_operation(std::string_view id) {
            id == "images.su700.import.inspect" || id == "images.su700.import";
 }
 
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class TemporaryDirectory {
   public:
     TemporaryDirectory() {
-        const auto suffix = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
-        path_ = std::filesystem::temp_directory_path() / ("axklib-application-operations-" + suffix);
+        path_ = unique_temp_path("axklib-application-operations");
         std::filesystem::create_directories(path_);
     }
 

@@ -1,13 +1,16 @@
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
-#include <format>
 #include <fstream>
 #include <memory>
+#include <random>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -31,17 +34,25 @@ class MutableFileInput final : public axk::RandomAccessReader {
     }
 };
 
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class FilesystemEditOperations : public testing::Test {
   protected:
     std::filesystem::path root;
     std::unique_ptr<axk::app::Sandbox> sandbox;
     axk::app::PathReservationCoordinator reservations;
     void SetUp() override {
-        root = std::filesystem::temp_directory_path() /
-               std::format("axk-files-session-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+        root = unique_temp_path("axk-files-session");
         std::filesystem::create_directories(root / "workspace");
         const axk::HdsBuildManifest manifest{"1.0", 8U * 1024U * 1024U, {{"Files", {}}}};
-        ASSERT_TRUE(axk::write_hds_image(manifest, root / "workspace/image.hds"));
+        const auto written = axk::write_hds_image(manifest, root / "workspace/image.hds");
+        ASSERT_TRUE(written) << written.error().message;
         auto created = axk::app::Sandbox::create({{"workspace", "Workspace", root / "workspace", true}});
         ASSERT_TRUE(created);
         sandbox = std::make_unique<axk::app::Sandbox>(std::move(*created));

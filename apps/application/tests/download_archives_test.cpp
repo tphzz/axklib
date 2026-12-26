@@ -3,10 +3,12 @@
 #include <atomic>
 #include <barrier>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <random>
 #include <span>
 #include <string>
 #include <string_view>
@@ -25,12 +27,18 @@
 
 namespace {
 
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class DownloadArchiveStoreTest : public testing::Test {
   protected:
     void SetUp() override {
-        root_ =
-            std::filesystem::temp_directory_path() /
-            ("axklib-download-archives-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        root_ = unique_temp_path("axklib-download-archives");
         std::filesystem::create_directories(root_ / "exports/nested");
         std::ofstream{root_ / "exports/alpha.txt", std::ios::binary} << "alpha";
         std::ofstream{root_ / "exports/nested/beta.bin", std::ios::binary} << "beta";

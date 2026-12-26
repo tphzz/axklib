@@ -1,12 +1,13 @@
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <format>
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <random>
 #include <span>
 #include <string>
 #include <string_view>
@@ -25,6 +26,14 @@
 #include "content_digest.hpp"
 
 namespace {
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class FatFilesystemEdits : public testing::TestWithParam<std::string> {
   protected:
     std::filesystem::path root;
@@ -65,8 +74,7 @@ class FatFilesystemEdits : public testing::TestWithParam<std::string> {
             partition = axk::PartitionIndex{1};
             selected_begin = start + volume.size();
         }
-        root = std::filesystem::temp_directory_path() /
-               std::format("axk-fat-edits-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+        root = unique_temp_path("axk-fat-edits");
         std::filesystem::create_directories(root / "workspace");
         {
             std::ofstream output{root / "workspace/image.hda", std::ios::binary};

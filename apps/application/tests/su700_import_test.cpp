@@ -1,11 +1,12 @@
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <format>
 #include <fstream>
 #include <memory>
+#include <random>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -23,6 +24,15 @@
 
 namespace {
 using Json = nlohmann::json;
+
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class Su700Import : public testing::Test {
   protected:
     std::filesystem::path root;
@@ -32,10 +42,11 @@ class Su700Import : public testing::Test {
     axk::app::ImageSessionSummary image;
     std::string root_id;
     void SetUp() override {
-        root = std::filesystem::temp_directory_path() /
-               std::format("axk-su700-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+        root = unique_temp_path("axk-su700");
         std::filesystem::create_directories(root / "workspace");
-        ASSERT_TRUE(axk::write_hds_image({"1.0", 8U * 1024U * 1024U, {{"Disk", {}}}}, root / "workspace/image.hds"));
+        const auto written =
+            axk::write_hds_image({"1.0", 8U * 1024U * 1024U, {{"Disk", {}}}}, root / "workspace/image.hds");
+        ASSERT_TRUE(written) << written.error().message;
         auto created = axk::app::Sandbox::create({{"workspace", "Workspace", root / "workspace", true}});
         ASSERT_TRUE(created);
         sandbox = std::make_unique<axk::app::Sandbox>(std::move(*created));

@@ -1,12 +1,15 @@
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
-#include <format>
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <random>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -21,6 +24,14 @@
 #include "content_digest.hpp"
 
 namespace {
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class ExportProgress final : public axk::ProgressSink {
   public:
     std::function<void(const axk::Progress &)> action;
@@ -36,11 +47,11 @@ class FilesystemExport : public testing::Test {
     std::string root_id;
 
     void SetUp() override {
-        root = std::filesystem::temp_directory_path() /
-               std::format("axk-files-export-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+        root = unique_temp_path("axk-files-export");
         std::filesystem::create_directories(root);
         const axk::HdsBuildManifest manifest{"1.0", 8U * 1024U * 1024U, {{"Files", {}}}};
-        ASSERT_TRUE(axk::write_hds_image(manifest, root / "blank.hds"));
+        const auto blank = axk::write_hds_image(manifest, root / "blank.hds");
+        ASSERT_TRUE(blank) << blank.error().message;
         const std::vector<axk::FilesystemEdit> edits{
             axk::CreateFilesystemDirectory{{"Documents"}}, axk::CreateFilesystemDirectory{{"Documents", "Empty"}},
             axk::PutFilesystemFile{
