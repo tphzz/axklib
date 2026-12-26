@@ -31,6 +31,23 @@
         onfiles: () => void;
         oncancel: () => void;
     } = $props();
+
+    function handleOutputKeydown(event: KeyboardEvent): void {
+        if (
+            event.key !== 'Enter' ||
+            event.defaultPrevented ||
+            event.repeat ||
+            event.isComposing ||
+            event.keyCode === 229 ||
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey
+        )
+            return;
+        event.preventDefault();
+        onoutput();
+    }
 </script>
 
 <footer class="dialog-footer">
@@ -43,6 +60,7 @@
             bind:value={outputName}
             aria-label={mode === 'save-directory' ? 'Output folder name' : 'Output filename'}
             placeholder={mode === 'save-directory' ? 'Output folder name' : 'Output filename'}
+            onkeydown={handleOutputKeydown}
         />
     {/if}
     <div class="dialog-footer-actions">

@@ -184,7 +184,7 @@
                         class="delivery-select"
                         value={request.delivery.kind}
                         options={[
-                            { value: 'server', label: diskSet ? 'Server folder' : 'Server file' },
+                            { value: 'server', label: diskSet ? 'Folder' : 'File' },
                             { value: 'download', label: 'Download' },
                         ]}
                         disabled={locked}

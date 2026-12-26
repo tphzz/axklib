@@ -1001,4 +1001,90 @@ describe('ServerStoragePicker', () => {
 
         style.remove();
     });
+
+    it('submits the New folder dialog from its form so pressing Enter creates the folder', async () => {
+        const imageTransport = transport();
+        render(ServerStoragePicker, {
+            props: {
+                transport: imageTransport,
+                mode: 'save-directory',
+                title: 'Create Yamaha Wave disk set',
+                initialDirectory: { rootId: 'workspace', relativePath: '' },
+                onselect: vi.fn(),
+                oncancel: vi.fn(),
+            },
+        });
+
+        await fireEvent.click(await screen.findByRole('button', { name: 'New folder' }));
+        const dialog = screen.getByRole('dialog', { name: 'Create folder' });
+        const input = within(dialog).getByLabelText('Folder name') as HTMLInputElement;
+        const create = within(dialog).getByRole('button', { name: 'Create' }) as HTMLButtonElement;
+        const cancel = within(dialog).getByRole('button', { name: 'Cancel' }) as HTMLButtonElement;
+        const close = within(dialog).getByRole('button', { name: 'Close' }) as HTMLButtonElement;
+
+        expect(input.form).toBeInstanceOf(HTMLFormElement);
+        expect(create.form).toBe(input.form);
+        expect(create.type).toBe('submit');
+        expect(cancel.type).toBe('button');
+        expect(close.type).toBe('button');
+
+        expect(await fireEvent.submit(input.form!)).toBe(false);
+        expect(within(dialog).getByRole('alert').textContent).toContain('without directory separators');
+        expect(imageTransport.createSandboxDirectory).not.toHaveBeenCalled();
+
+        await fireEvent.input(input, { target: { value: 'foo' } });
+        expect(await fireEvent.submit(input.form!)).toBe(false);
+
+        await waitFor(() =>
+            expect(imageTransport.createSandboxDirectory).toHaveBeenCalledWith(
+                { rootId: 'workspace', relativePath: '' },
+                'foo',
+            ),
+        );
+        await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Create folder' })).toBeNull());
+    });
+
+    it.each([
+        ['save-directory', 'Output folder name', 'TX16W Waves', 'server-directory'],
+        ['save-file', 'Output filename', 'Waves.img', 'server-file'],
+    ] as const)(
+        'confirms %s output input on Enter while ignoring composing and modified Enter keys',
+        async (mode, label, value, expectedKind) => {
+            const onselect = vi.fn();
+            render(ServerStoragePicker, {
+                props: {
+                    transport: transport(),
+                    mode,
+                    title: 'Choose output',
+                    extensions: mode === 'save-file' ? ['img'] : [],
+                    initialDirectory: { rootId: 'workspace', relativePath: '' },
+                    onselect,
+                    oncancel: vi.fn(),
+                },
+            });
+
+            const input = (await screen.findByLabelText(label)) as HTMLInputElement;
+            await fireEvent.input(input, { target: { value: 'bad/name' } });
+            expect(await fireEvent.keyDown(input, { key: 'Enter' })).toBe(false);
+            expect(onselect).not.toHaveBeenCalled();
+            expect(screen.getByRole('alert').textContent).toContain('without directory separators');
+
+            await fireEvent.input(input, { target: { value } });
+            await fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+            await fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+            await fireEvent.keyDown(input, { key: 'Enter', repeat: true });
+            await fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
+            await fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+            await fireEvent.keyDown(input, { key: 'Enter', altKey: true });
+            await fireEvent.keyDown(input, { key: 'Enter', metaKey: true });
+            expect(onselect).not.toHaveBeenCalled();
+
+            expect(await fireEvent.keyDown(input, { key: 'Enter' })).toBe(false);
+            expect(onselect).toHaveBeenCalledWith({
+                kind: expectedKind,
+                reference: { rootId: 'workspace', relativePath: value },
+                displayName: `Yamaha images/${value}`,
+            });
+        },
+    );
 });

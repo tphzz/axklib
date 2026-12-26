@@ -35,7 +35,7 @@
                 trimmedRecoveryName === recoveryVolumeName &&
                 /^[\x20-\x7e]+$/.test(trimmedRecoveryName)),
     );
-    const canSubmit = $derived(inspection?.canRepair === true && recoveryNameValid && !busy);
+    const canSubmit = $derived(!message && inspection?.canRepair === true && recoveryNameValid && !busy);
     const status = $derived(
         error
             ? 'Inspection or repair failed'
@@ -78,7 +78,8 @@
             .join(', ');
     }
 
-    function submit(): void {
+    function submit(event?: SubmitEvent): void {
+        event?.preventDefault();
         if (!canSubmit) return;
         onsubmit(createsRecoveryVolume ? trimmedRecoveryName : undefined);
     }
@@ -96,106 +97,108 @@
         aria-label="Repair object placement"
         use:modal={{ onescape: cancel }}
     >
-        <header class="dialog-header">
-            <div>
-                <Icon name="layers" size={16} />
-                <h2>Repair object placement</h2>
-            </div>
-            <button class="icon-button" type="button" aria-label="Close" disabled={busy} onclick={cancel}
-                ><Icon name="close" size={15} /></button
-            >
-        </header>
+        <form class="volume-action-form" onsubmit={submit}>
+            <header class="dialog-header">
+                <div>
+                    <Icon name="layers" size={16} />
+                    <h2>Repair object placement</h2>
+                </div>
+                <button class="icon-button" type="button" aria-label="Close" disabled={busy} onclick={cancel}
+                    ><Icon name="close" size={15} /></button
+                >
+            </header>
 
-        <div class="placement-repair-content">
-            <div>
-                <strong>Inspect and repair {scopeLabel}</strong>
-                <p>
-                    Objects are moved only when their destination is unambiguous. Payload data and known relationships
-                    are preserved.
-                </p>
-            </div>
-
-            {#if inspection}
-                {#if inspection.destinations.length > 0}
-                    <section class="placement-destinations" aria-label="Repair destinations">
-                        <h3>{inspection.repairObjectCount} objects can be repaired</h3>
-                        {#each inspection.destinations as destination (destination.volumeName)}
-                            <div class="placement-destination">
-                                <span>
-                                    <strong>{destination.volumeName}</strong>
-                                    <small>{destinationSummary(destination)}</small>
-                                </span>
-                                <span>{destination.createsVolume ? 'New recovery volume' : 'Existing volume'}</span>
-                            </div>
-                        {/each}
-                    </section>
-                {:else if inspection.blockedObjectCount === 0}
-                    <p class="placement-complete"><Icon name="check" size={14} /> No placement repairs are needed.</p>
-                {/if}
-
-                {#if createsRecoveryVolume}
-                    <label class="recovery-volume-field">
-                        <span>Recovery volume name</span>
-                        <input
-                            class="dialog-field-control"
-                            bind:value={recoveryVolumeName}
-                            data-dialog-initial-focus="select"
-                            disabled={busy}
-                            maxlength="16"
-                            autocomplete="off"
-                            aria-label="Recovery volume name"
-                        />
-                    </label>
-                    <p class="field-help">
-                        Ownerless objects cannot be assigned to an existing volume safely, so they will be preserved in
-                        this new volume.
+            <div class="placement-repair-content">
+                <div>
+                    <strong>Inspect and repair {scopeLabel}</strong>
+                    <p>
+                        Objects are moved only when their destination is unambiguous. Payload data and known
+                        relationships are preserved.
                     </p>
-                    {#if recoveryVolumeName && !recoveryNameValid}
-                        <p class="field-help field-help-error">
-                            Use 1–16 printable ASCII characters without outer spaces.
+                </div>
+
+                {#if inspection}
+                    {#if inspection.destinations.length > 0}
+                        <section class="placement-destinations" aria-label="Repair destinations">
+                            <h3>{inspection.repairObjectCount} objects can be repaired</h3>
+                            {#each inspection.destinations as destination (destination.volumeName)}
+                                <div class="placement-destination">
+                                    <span>
+                                        <strong>{destination.volumeName}</strong>
+                                        <small>{destinationSummary(destination)}</small>
+                                    </span>
+                                    <span>{destination.createsVolume ? 'New recovery volume' : 'Existing volume'}</span>
+                                </div>
+                            {/each}
+                        </section>
+                    {:else if inspection.blockedObjectCount === 0}
+                        <p class="placement-complete">
+                            <Icon name="check" size={14} /> No placement repairs are needed.
                         </p>
+                    {/if}
+
+                    {#if createsRecoveryVolume}
+                        <label class="recovery-volume-field">
+                            <span>Recovery volume name</span>
+                            <input
+                                class="dialog-field-control"
+                                bind:value={recoveryVolumeName}
+                                data-dialog-initial-focus="select"
+                                disabled={busy || Boolean(message)}
+                                maxlength="16"
+                                autocomplete="off"
+                                aria-label="Recovery volume name"
+                            />
+                        </label>
+                        <p class="field-help">
+                            Ownerless objects cannot be assigned to an existing volume safely, so they will be preserved
+                            in this new volume.
+                        </p>
+                        {#if recoveryVolumeName && !recoveryNameValid}
+                            <p class="field-help field-help-error">
+                                Use 1–16 printable ASCII characters without outer spaces.
+                            </p>
+                        {/if}
+                    {/if}
+
+                    {#if inspection.blockers.length > 0}
+                        <section class="placement-blockers" aria-label="Unresolved placement">
+                            <h3>{inspection.blockedObjectCount} objects will remain unchanged</h3>
+                            {#each inspection.blockers as blocker (blocker.code)}
+                                <p>{blocker.message}</p>
+                            {/each}
+                        </section>
                     {/if}
                 {/if}
 
-                {#if inspection.blockers.length > 0}
-                    <section class="placement-blockers" aria-label="Unresolved placement">
-                        <h3>{inspection.blockedObjectCount} objects will remain unchanged</h3>
-                        {#each inspection.blockers as blocker (blocker.code)}
-                            <p>{blocker.message}</p>
-                        {/each}
-                    </section>
+                {#if message || error}
+                    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable details need keyboard access in native WebViews.) -->
+                    <div class="placement-results" id={resultId} tabindex="0" role="region" aria-label="Repair details">
+                        {#if message}<p class="placement-message">{message}</p>{/if}
+                        {#if error}<p class="dialog-error">{error}</p>{/if}
+                    </div>
                 {/if}
-            {/if}
+            </div>
 
-            {#if message || error}
-                <!-- svelte-ignore a11y_no_noninteractive_tabindex (Scrollable details need keyboard access in native WebViews.) -->
-                <div class="placement-results" id={resultId} tabindex="0" role="region" aria-label="Repair details">
-                    {#if message}<p class="placement-message">{message}</p>{/if}
-                    {#if error}<p class="dialog-error">{error}</p>{/if}
+            <footer class="dialog-footer">
+                <div
+                    class="dialog-footer-status"
+                    class:dialog-error={!!error}
+                    role={error ? 'alert' : 'status'}
+                    aria-describedby={message || error ? resultId : undefined}
+                >
+                    {status}
                 </div>
-            {/if}
-        </div>
-
-        <footer class="dialog-footer">
-            <div
-                class="dialog-footer-status"
-                class:dialog-error={!!error}
-                role={error ? 'alert' : 'status'}
-                aria-describedby={message || error ? resultId : undefined}
-            >
-                {status}
-            </div>
-            <div class="dialog-footer-actions">
-                <button class="secondary-button" type="button" disabled={busy} onclick={cancel}>
-                    {message ? 'Done' : inspection && !inspection.canRepair ? 'Close' : 'Cancel'}
-                </button>
-                {#if !message && inspection?.canRepair}
-                    <button class="primary-button" type="button" disabled={!canSubmit} onclick={submit}
-                        >Repair placement</button
-                    >
-                {/if}
-            </div>
-        </footer>
+                <div class="dialog-footer-actions">
+                    <button class="secondary-button" type="button" disabled={busy} onclick={cancel}>
+                        {message ? 'Done' : inspection && !inspection.canRepair ? 'Close' : 'Cancel'}
+                    </button>
+                    {#if !message && inspection?.canRepair}
+                        <button class="primary-button" type="submit" disabled={!canSubmit}>Repair placement</button>
+                    {/if}
+                </div>
+            </footer>
+        </form>
     </div>
 </div>
 

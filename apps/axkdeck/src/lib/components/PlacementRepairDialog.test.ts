@@ -145,4 +145,33 @@ describe('PlacementRepairDialog', () => {
         expect(screen.getByText('Three objects have more than one possible owner.')).toBeTruthy();
         expect((screen.getByRole('button', { name: 'Repair placement' }) as HTMLButtonElement).disabled).toBe(false);
     });
+
+    it('submits the recovery volume name via form submission and ignores submit after completion', async () => {
+        const onsubmit = vi.fn();
+        const view = render(PlacementRepairDialog, { props: { ...props, onsubmit } });
+        const input = screen.getByLabelText('Recovery volume name') as HTMLInputElement;
+        const submit = screen.getByRole('button', { name: 'Repair placement' }) as HTMLButtonElement;
+        const cancel = screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement;
+        const close = screen.getByRole('button', { name: 'Close' }) as HTMLButtonElement;
+
+        expect(input.form).toBeInstanceOf(HTMLFormElement);
+        expect(submit.form).toBe(input.form);
+        expect(submit.type).toBe('submit');
+        expect(cancel.type).toBe('button');
+        expect(close.type).toBe('button');
+
+        await fireEvent.input(input, { target: { value: ' Bad name ' } });
+        expect(await fireEvent.submit(input.form!)).toBe(false);
+        expect(onsubmit).not.toHaveBeenCalled();
+
+        await fireEvent.input(input, { target: { value: 'Recovered 2' } });
+        expect(await fireEvent.submit(input.form!)).toBe(false);
+        expect(onsubmit).toHaveBeenCalledTimes(1);
+        expect(onsubmit).toHaveBeenLastCalledWith('Recovered 2');
+
+        await view.rerender({ ...props, onsubmit, message: 'Repaired 62 objects.' });
+        expect(input.disabled).toBe(true);
+        expect(await fireEvent.submit(input.form!)).toBe(false);
+        expect(onsubmit).toHaveBeenCalledTimes(1);
+    });
 });

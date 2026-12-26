@@ -337,43 +337,52 @@
                 aria-label="Add storage location"
                 use:modal={{ onescape: cancelAdd }}
             >
-                <header class="dialog-header">
-                    <h2>Add storage location</h2>
-                    <button class="icon-button" type="button" aria-label="Close" disabled={saving} onclick={cancelAdd}
-                        >×</button
-                    >
-                </header>
-                <div class="workspace-form">
-                    {#if selectedPath}<p class="selected-path" title={selectedPath}>{selectedPath}</p>{/if}
-                    <label
-                        >Location name<input
-                            class="dialog-field-control"
-                            type="text"
-                            disabled={saving}
-                            bind:value={displayName}
-                            data-dialog-initial-focus="caret"
-                        /></label
-                    >
-                    <label class="workspace-toggle"
-                        ><input class="dialog-checkbox" type="checkbox" bind:checked={writable} disabled={saving} /> Allow
-                        image creation and changes</label
-                    >
-                    {#if error}<p class="workspace-error" role="alert">{error}</p>{/if}
-                </div>
-                <footer class="dialog-footer">
-                    <span class="dialog-footer-status" role="status">{saving ? 'Adding storage location' : ''}</span>
-                    <div class="dialog-footer-actions">
-                        <button class="secondary-button" type="button" disabled={saving} onclick={cancelAdd}
-                            >Cancel</button
-                        >
+                <form
+                    class="volume-action-form"
+                    onsubmit={(event) => {
+                        event.preventDefault();
+                        void saveWorkspace();
+                    }}
+                >
+                    <header class="dialog-header">
+                        <h2>Add storage location</h2>
                         <button
-                            class="primary-button"
+                            class="icon-button"
                             type="button"
-                            disabled={loading}
-                            onclick={() => void saveWorkspace()}>Add storage location</button
+                            aria-label="Close"
+                            disabled={saving}
+                            onclick={cancelAdd}>×</button
                         >
+                    </header>
+                    <div class="workspace-form">
+                        {#if selectedPath}<p class="selected-path" title={selectedPath}>{selectedPath}</p>{/if}
+                        <label
+                            >Location name<input
+                                class="dialog-field-control"
+                                type="text"
+                                disabled={saving}
+                                bind:value={displayName}
+                                data-dialog-initial-focus="caret"
+                            /></label
+                        >
+                        <label class="workspace-toggle"
+                            ><input class="dialog-checkbox" type="checkbox" bind:checked={writable} disabled={saving} />
+                            Allow image creation and changes</label
+                        >
+                        {#if error}<p class="workspace-error" role="alert">{error}</p>{/if}
                     </div>
-                </footer>
+                    <footer class="dialog-footer">
+                        <span class="dialog-footer-status" role="status">{saving ? 'Adding storage location' : ''}</span
+                        >
+                        <div class="dialog-footer-actions">
+                            <button class="secondary-button" type="button" disabled={saving} onclick={cancelAdd}
+                                >Cancel</button
+                            >
+                            <button class="primary-button" type="submit" disabled={loading}>Add storage location</button
+                            >
+                        </div>
+                    </footer>
+                </form>
             </div>
         </div>
     {/if}

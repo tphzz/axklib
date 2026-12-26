@@ -7,7 +7,11 @@ describe('Wave disk dialog', () => {
         render(Harness);
         const submit = await screen.findByRole<HTMLButtonElement>('button', { name: 'Create disk image' });
         await waitFor(() => expect(submit.disabled).toBe(false));
-        await fireEvent.click(screen.getByRole('combobox', { name: 'Destination' }));
+        const destination = screen.getByRole('combobox', { name: 'Destination' });
+        expect(destination.textContent).toContain('File');
+        expect(destination.textContent).not.toContain('Server file');
+        await fireEvent.click(destination);
+        expect(await screen.findByRole('option', { name: 'File' })).toBeTruthy();
         await fireEvent.click(await screen.findByRole('option', { name: 'Download' }));
         const filename = screen.getByRole<HTMLInputElement>('textbox', { name: 'File' });
         await fireEvent.input(filename, { target: { value: 'folder/name.img' } });
@@ -38,6 +42,9 @@ describe('Wave disk dialog', () => {
         render(Harness, { props: { mode: 'auto-switch-blocked' } });
         const submit = await screen.findByRole<HTMLButtonElement>('button', { name: 'Create disk set' });
         expect(submit.disabled).toBe(true);
+        const destination = screen.getByRole('combobox', { name: 'Destination' });
+        expect(destination.textContent).toContain('Folder');
+        expect(destination.textContent).not.toContain('Server folder');
         expect(await screen.findByText(/Switched automatically to Wave disk set/)).toBeTruthy();
         expect(screen.getByRole('status').textContent).toBe('Conversion blocked · Choose an output folder');
         const uncheck = await screen.findByRole('button', { name: 'Uncheck blocked (1)' });

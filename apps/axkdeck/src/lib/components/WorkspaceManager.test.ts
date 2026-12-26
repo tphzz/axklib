@@ -237,4 +237,42 @@ describe('WorkspaceManager', () => {
         );
         expect(screen.getByText('In use by open image')).toBeTruthy();
     });
+
+    it('submits the Add storage location dialog from its form so pressing Enter saves', async () => {
+        mocks.invoke.mockImplementation(async (command) => {
+            if (command === 'select_local_workspace') return { candidateId: 'candidate-1', suggestedName: 'Samples' };
+            return undefined;
+        });
+        render(WorkspaceManager, { props: { open: false, onclose: vi.fn() } });
+
+        await fireEvent.click(await screen.findByRole('button', { name: 'Add storage location' }));
+        const dialog = await screen.findByRole('dialog', { name: 'Add storage location' });
+        const input = within(dialog).getByLabelText('Location name') as HTMLInputElement;
+        const submit = within(dialog).getByRole('button', { name: 'Add storage location' }) as HTMLButtonElement;
+        const cancel = within(dialog).getByRole('button', { name: 'Cancel' }) as HTMLButtonElement;
+        const close = within(dialog).getByRole('button', { name: 'Close' }) as HTMLButtonElement;
+
+        expect(input.form).toBeInstanceOf(HTMLFormElement);
+        expect(submit.form).toBe(input.form);
+        expect(submit.type).toBe('submit');
+        expect(cancel.type).toBe('button');
+        expect(close.type).toBe('button');
+
+        await fireEvent.input(input, { target: { value: '   ' } });
+        expect(await fireEvent.submit(input.form!)).toBe(false);
+        expect(within(dialog).getByRole('alert').textContent).toContain('Enter a storage location name');
+        expect(mocks.invoke).not.toHaveBeenCalledWith('commit_local_workspace', expect.anything());
+
+        await fireEvent.input(input, { target: { value: 'Studio CF' } });
+        expect(await fireEvent.submit(input.form!)).toBe(false);
+
+        await waitFor(() =>
+            expect(mocks.invoke).toHaveBeenCalledWith('commit_local_workspace', {
+                candidateId: 'candidate-1',
+                displayName: 'Studio CF',
+                writable: true,
+                revision: 0,
+            }),
+        );
+    });
 });

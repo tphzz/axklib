@@ -578,41 +578,42 @@
             aria-label="Create folder"
             use:modal={{ onescape: closeEntryAction }}
         >
-            <header class="dialog-header">
-                <h2>New folder</h2>
-                <button
-                    class="icon-button"
-                    type="button"
-                    aria-label="Close"
-                    disabled={entryActionBusy}
-                    onclick={closeEntryAction}><Icon name="close" size={15} /></button
-                >
-            </header>
-            <div class="entry-action-content">
-                <label>
-                    <span>Folder name</span>
-                    <input
-                        aria-label="Folder name"
-                        bind:value={entryActionName}
-                        data-dialog-initial-focus="caret"
+            <form
+                class="volume-action-form"
+                onsubmit={(event) => {
+                    event.preventDefault();
+                    void submitEntryAction();
+                }}
+            >
+                <header class="dialog-header">
+                    <h2>New folder</h2>
+                    <button
+                        class="icon-button"
+                        type="button"
+                        aria-label="Close"
                         disabled={entryActionBusy}
-                    />
-                </label>
-                {#if entryActionError}<p class="storage-picker-error" role="alert">{entryActionError}</p>{/if}
-            </div>
-            <footer class="dialog-footer">
-                <button class="secondary-button" type="button" disabled={entryActionBusy} onclick={closeEntryAction}
-                    >Cancel</button
-                >
-                <button
-                    class="primary-button"
-                    type="button"
-                    disabled={entryActionBusy}
-                    onclick={() => void submitEntryAction()}
-                >
-                    Create
-                </button>
-            </footer>
+                        onclick={closeEntryAction}><Icon name="close" size={15} /></button
+                    >
+                </header>
+                <div class="entry-action-content">
+                    <label>
+                        <span>Folder name</span>
+                        <input
+                            aria-label="Folder name"
+                            bind:value={entryActionName}
+                            data-dialog-initial-focus="caret"
+                            disabled={entryActionBusy}
+                        />
+                    </label>
+                    {#if entryActionError}<p class="storage-picker-error" role="alert">{entryActionError}</p>{/if}
+                </div>
+                <footer class="dialog-footer">
+                    <button class="secondary-button" type="button" disabled={entryActionBusy} onclick={closeEntryAction}
+                        >Cancel</button
+                    >
+                    <button class="primary-button" type="submit" disabled={entryActionBusy}>Create</button>
+                </footer>
+            </form>
         </div>
     </div>
 {/if}
