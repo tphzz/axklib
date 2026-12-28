@@ -1,11 +1,18 @@
 <script lang="ts">
-    import type { BatchPackageItem, PackageBatchDestinationStrategy } from '../../features/import/packageBatchTypes';
+    import type { StagedConvertWithMossObjectCounts } from '../convertWithMoss';
+    import type {
+        BatchPackageItem,
+        ConvertWithMossReviewGranularity,
+        PackageBatchDestinationStrategy,
+    } from '../../features/import/packageBatchTypes';
     import { formatStoredSize } from '../formatBytes';
     import type { ImageSessionPackageImportPlan } from '../transport';
 
     interface Props {
         items: BatchPackageItem[];
+        visibleItems?: BatchPackageItem[];
         plan: ImageSessionPackageImportPlan | null;
+        cwmGranularity?: ConvertWithMossReviewGranularity | null;
         destinationStrategy: PackageBatchDestinationStrategy;
         destinationVolumeName: string;
         volumeNames: Record<string, string>;
@@ -14,11 +21,14 @@
         onrenamevolume: (itemId: string, name: string) => void;
         ontoggleselected: (itemId: string, selected: boolean) => void;
         ontoggleall: (selected: boolean) => void;
+        ontogglevisible?: (selected: boolean) => void;
     }
 
     let {
         items,
+        visibleItems,
         plan,
+        cwmGranularity = null,
         destinationStrategy,
         destinationVolumeName,
         volumeNames,
@@ -27,12 +37,16 @@
         onrenamevolume,
         ontoggleselected,
         ontoggleall,
+        ontogglevisible,
     }: Props = $props();
     let selectAllCheckbox = $state<HTMLInputElement>();
 
+    const renderedItems = $derived(visibleItems ?? items);
+    const isFiltered = $derived(renderedItems.length !== items.length);
     const selectedItems = $derived(items.filter((item) => item.selected));
-    const allSelected = $derived(items.length > 0 && selectedItems.length === items.length);
-    const someSelected = $derived(selectedItems.length > 0 && !allSelected);
+    const renderedSelectedCount = $derived(renderedItems.filter((item) => item.selected).length);
+    const allSelected = $derived(renderedItems.length > 0 && renderedSelectedCount === renderedItems.length);
+    const someSelected = $derived(renderedSelectedCount > 0 && !allSelected);
     const packageIndexById = $derived(new Map(selectedItems.map((item, index) => [item.id, index])));
     const summaries = $derived(plan?.packages ?? []);
     const capacityReports = $derived(plan?.sfsIndexCapacity.filter((capacity) => capacity.packages.length > 0) ?? []);
@@ -50,6 +64,41 @@
         }
         return result;
     });
+    const isCwmPrograms = $derived(cwmGranularity === 'programs');
+    const isCwmVolumes = $derived(cwmGranularity === 'volumes');
+    const isCompiledBundle = $derived(cwmGranularity !== null && destinationStrategy === 'shared');
+    const showRecordColumn = $derived(!isCompiledBundle && (!isCwmVolumes || capacityByPackage.size > 0));
+    const selectAllAriaLabel = $derived(
+        isFiltered
+            ? 'Select all visible items'
+            : isCwmPrograms
+              ? 'Select all programs'
+              : isCwmVolumes
+                ? 'Select all volumes'
+                : 'Select all packages',
+    );
+
+    function formatCompactObjectCounts(counts: StagedConvertWithMossObjectCounts): string {
+        const parts: string[] = [];
+        if (counts.programs > 0) parts.push(`${counts.programs} ${counts.programs === 1 ? 'Program' : 'Programs'}`);
+        if (counts.sampleBanks > 0) {
+            parts.push(`${counts.sampleBanks} ${counts.sampleBanks === 1 ? 'Bank' : 'Banks'}`);
+        }
+        if (counts.samples > 0) parts.push(`${counts.samples} ${counts.samples === 1 ? 'Sample' : 'Samples'}`);
+        if (counts.waveData > 0) parts.push(`${counts.waveData} ${counts.waveData === 1 ? 'Wave' : 'Waves'}`);
+        if (counts.sequences > 0) {
+            parts.push(`${counts.sequences} ${counts.sequences === 1 ? 'Sequence' : 'Sequences'}`);
+        }
+        return parts.length > 0 ? parts.join(' · ') : '0 objects';
+    }
+
+    function handleHeaderToggle(checked: boolean): void {
+        if (isFiltered && ontogglevisible) {
+            ontogglevisible(checked);
+            return;
+        }
+        ontoggleall(checked);
+    }
 
     $effect(() => {
         if (selectAllCheckbox) selectAllCheckbox.indeterminate = someSelected;
@@ -84,7 +133,11 @@
         {/each}
     </div>
 
-    <div class="batch-table" role="table" aria-label="Packages to import">
+    <div
+        class="batch-table"
+        role="table"
+        aria-label={isCwmPrograms ? 'Programs to import' : isCwmVolumes ? 'Volumes to import' : 'Packages to import'}
+    >
         <div class="batch-table-header" role="row">
             <span class="selection-cell" role="columnheader">
                 <input
@@ -92,102 +145,148 @@
                     class="dialog-checkbox"
                     type="checkbox"
                     checked={allSelected}
-                    disabled={busy}
-                    aria-label="Select all packages"
-                    onchange={(event) => ontoggleall(event.currentTarget.checked)}
+                    disabled={busy || renderedItems.length === 0}
+                    aria-label={selectAllAriaLabel}
+                    onchange={(event) => handleHeaderToggle(event.currentTarget.checked)}
                 />
             </span>
-            <span role="columnheader">Package</span>
-            <span role="columnheader">Destination</span>
+            <span role="columnheader">{isCwmPrograms ? 'Program' : isCwmVolumes ? 'Staged volume' : 'Package'}</span>
+            <span role="columnheader">
+                {isCwmPrograms
+                    ? 'Source volume'
+                    : isCwmVolumes && destinationStrategy === 'separate'
+                      ? 'Destination volume name'
+                      : 'Destination'}
+            </span>
             <span role="columnheader">Contents</span>
-            <span role="columnheader">SFS records</span>
+            <span role="columnheader">{showRecordColumn ? 'SFS records' : 'Size'}</span>
         </div>
         <div class="batch-table-rows" role="rowgroup">
-            {#each items as item (item.id)}
-                {@const packageIndex = packageIndexById.get(item.id)}
-                {@const summary = summaries.find((entry) => entry.packageIndex === packageIndex)}
-                {@const recordUsage = packageIndex === undefined ? undefined : capacityByPackage.get(packageIndex)}
-                {@const allocatableRecords =
-                    packageIndex === undefined ? 0 : (allocatableRecordsByPackage.get(packageIndex) ?? 0)}
-                {@const cannotFitEmptyPartition =
-                    recordUsage !== undefined && recordUsage.standaloneRequiredRecordSlots > allocatableRecords}
-                <div class:row-excluded={!item.selected} class="batch-table-row" role="row">
-                    <div class="selection-cell" role="cell">
-                        <input
-                            class="dialog-checkbox"
-                            type="checkbox"
-                            checked={item.selected}
-                            disabled={busy}
-                            aria-label={`Include ${item.sourceName}`}
-                            onchange={(event) => ontoggleselected(item.id, event.currentTarget.checked)}
-                        />
-                    </div>
-                    <div class="package-cell" role="cell">
-                        <strong>{item.sourceName}</strong>
-                        <small>{formatStoredSize(item.inspection.totalPayloadBytes)}</small>
-                    </div>
-                    <div role="cell">
-                        {#if destinationStrategy === 'separate'}
-                            <label>
-                                <span class="sr-only">New volume name for {item.sourceName}</span>
-                                <input
-                                    class="dialog-field-control"
-                                    type="text"
-                                    value={volumeNames[item.id] ??
-                                        summary?.destinationVolumeName ??
-                                        item.inspection.roots[0]?.displayName ??
-                                        ''}
-                                    maxlength="16"
-                                    disabled={busy || !item.selected}
-                                    oninput={(event) => onrenamevolume(item.id, event.currentTarget.value)}
-                                />
-                            </label>
-                        {:else if item.selected}
-                            <span>{destinationVolumeName || 'Choose a volume'}</span>
-                        {:else}
-                            <span>Not included</span>
-                        {/if}
-                    </div>
-                    <div class="object-counts" role="cell">
-                        {#if summary}
-                            <span>{summary.objectCounts.programs} Programs</span>
-                            <span>{summary.objectCounts.sampleBanks} Sample Banks</span>
-                            <span>{summary.objectCounts.samples} Samples</span>
-                            <span>{summary.objectCounts.waveData} Wave Data</span>
-                            <span>{summary.objectCounts.sequences} Sequences</span>
-                        {:else}
-                            <span>{item.inspection.objects.length} objects</span>
-                        {/if}
-                    </div>
-                    <div
-                        class:record-unavailable={Boolean(recordUsage?.shortfallRecordSlots)}
-                        class:record-impossible={cannotFitEmptyPartition}
-                        class="record-usage"
-                        role="cell"
-                        title={cannotFitEmptyPartition
-                            ? `Requires ${recordUsage?.standaloneRequiredRecordSlots} records on an empty partition; maximum ${allocatableRecords}`
-                            : undefined}
-                    >
-                        {#if !item.selected}
-                            <span>Not included</span>
-                        {:else if recordUsage}
-                            <span>{recordUsage.plannedRecordSlots}</span>
-                            <small>
-                                {recordUsage.plannedObjectRecordSlots} objects
-                                {#if recordUsage.volumeScaffoldingRecordSlots > 0}
-                                    + {recordUsage.volumeScaffoldingRecordSlots} volume
-                                {/if}
-                                {#if recordUsage.reusedObjectCount > 0}· {recordUsage.reusedObjectCount} reused{/if}
-                                {#if recordUsage.shortfallRecordSlots > 0}· {recordUsage.shortfallRecordSlots} short{/if}
-                            </small>
-                        {:else if hasUnvalidatedChanges}
-                            <span>Pending check</span>
-                        {:else}
-                            <span>—</span>
-                        {/if}
+            {#if renderedItems.length === 0}
+                <div class="batch-table-empty-row" role="row">
+                    <div class="batch-table-empty" role="cell">
+                        No matching items. Clear or adjust the filter to see staged items.
                     </div>
                 </div>
-            {/each}
+            {:else}
+                {#each renderedItems as item (item.id)}
+                    {@const packageIndex = isCompiledBundle ? undefined : packageIndexById.get(item.id)}
+                    {@const summary =
+                        packageIndex === undefined
+                            ? undefined
+                            : summaries.find((entry) => entry.packageIndex === packageIndex)}
+                    {@const recordUsage = packageIndex === undefined ? undefined : capacityByPackage.get(packageIndex)}
+                    {@const allocatableRecords =
+                        packageIndex === undefined ? 0 : (allocatableRecordsByPackage.get(packageIndex) ?? 0)}
+                    {@const cannotFitEmptyPartition =
+                        recordUsage !== undefined && recordUsage.standaloneRequiredRecordSlots > allocatableRecords}
+                    <div
+                        class:row-excluded={!item.selected && !isCwmPrograms}
+                        class:row-selected={item.selected && isCwmPrograms}
+                        class="batch-table-row"
+                        role="row"
+                    >
+                        <div class="selection-cell" role="cell">
+                            <input
+                                class="dialog-checkbox"
+                                type="checkbox"
+                                checked={item.selected}
+                                disabled={busy}
+                                aria-label={`Include ${item.sourceName}`}
+                                onchange={(event) => ontoggleselected(item.id, event.currentTarget.checked)}
+                            />
+                        </div>
+                        <div class="package-cell" role="cell">
+                            <strong>{item.sourceName}</strong>
+                            {#if showRecordColumn}
+                                <small>{formatStoredSize(item.summary.totalPayloadBytes)}</small>
+                            {/if}
+                        </div>
+                        <div role="cell">
+                            {#if isCwmPrograms}
+                                <span class="source-volume-name">{item.summary.sourceVolumeName || '—'}</span>
+                            {:else if destinationStrategy === 'separate'}
+                                <label>
+                                    <span class="sr-only">New volume name for {item.sourceName}</span>
+                                    <input
+                                        class="dialog-field-control"
+                                        type="text"
+                                        value={volumeNames[item.id] ??
+                                            summary?.destinationVolumeName ??
+                                            item.summary.rootDisplayName ??
+                                            ''}
+                                        maxlength="16"
+                                        disabled={busy || !item.selected}
+                                        oninput={(event) => onrenamevolume(item.id, event.currentTarget.value)}
+                                    />
+                                </label>
+                            {:else if item.selected}
+                                <span>{destinationVolumeName || 'Choose a volume'}</span>
+                            {:else}
+                                <span>Not included</span>
+                            {/if}
+                        </div>
+                        <div class="object-counts" role="cell">
+                            {#if cwmGranularity !== null}
+                                {#if summary}
+                                    <span>{formatCompactObjectCounts(summary.objectCounts)}</span>
+                                {:else if item.summary.objectCounts}
+                                    <span>{formatCompactObjectCounts(item.summary.objectCounts)}</span>
+                                {:else}
+                                    <span>{item.summary.objectCount} objects</span>
+                                {/if}
+                            {:else if summary}
+                                <span>{summary.objectCounts.programs} Programs</span>
+                                <span>{summary.objectCounts.sampleBanks} Sample Banks</span>
+                                <span>{summary.objectCounts.samples} Samples</span>
+                                <span>{summary.objectCounts.waveData} Wave Data</span>
+                                <span>{summary.objectCounts.sequences} Sequences</span>
+                            {:else if item.summary.objectCounts}
+                                <span>{item.summary.objectCounts.programs} Programs</span>
+                                <span>{item.summary.objectCounts.sampleBanks} Sample Banks</span>
+                                <span>{item.summary.objectCounts.samples} Samples</span>
+                                <span>{item.summary.objectCounts.waveData} Wave Data</span>
+                                <span>{item.summary.objectCounts.sequences} Sequences</span>
+                            {:else}
+                                <span>{item.summary.objectCount} objects</span>
+                            {/if}
+                        </div>
+                        {#if !showRecordColumn}
+                            <div class="size-cell" role="cell">
+                                <span>{formatStoredSize(item.summary.totalPayloadBytes)}</span>
+                            </div>
+                        {:else}
+                            <div
+                                class:record-unavailable={Boolean(recordUsage?.shortfallRecordSlots)}
+                                class:record-impossible={cannotFitEmptyPartition}
+                                class="record-usage"
+                                role="cell"
+                                title={cannotFitEmptyPartition
+                                    ? `Requires ${recordUsage?.standaloneRequiredRecordSlots} records on an empty partition; maximum ${allocatableRecords}`
+                                    : undefined}
+                            >
+                                {#if !item.selected}
+                                    <span>Not included</span>
+                                {:else if recordUsage}
+                                    <span>{recordUsage.plannedRecordSlots}</span>
+                                    <small>
+                                        {recordUsage.plannedObjectRecordSlots} objects
+                                        {#if recordUsage.volumeScaffoldingRecordSlots > 0}
+                                            + {recordUsage.volumeScaffoldingRecordSlots} volume
+                                        {/if}
+                                        {#if recordUsage.reusedObjectCount > 0}· {recordUsage.reusedObjectCount} reused{/if}
+                                        {#if recordUsage.shortfallRecordSlots > 0}· {recordUsage.shortfallRecordSlots} short{/if}
+                                    </small>
+                                {:else if hasUnvalidatedChanges}
+                                    <span>Pending check</span>
+                                {:else}
+                                    <span>—</span>
+                                {/if}
+                            </div>
+                        {/if}
+                    </div>
+                {/each}
+            {/if}
         </div>
     </div>
 </div>
@@ -260,12 +359,10 @@
     .batch-table-header,
     .batch-table-row {
         display: grid;
-        grid-template-columns: 30px minmax(170px, 1.1fr) minmax(160px, 0.8fr) minmax(240px, 1.4fr) minmax(
-                105px,
-                0.55fr
-            );
+        grid-template-columns: 30px minmax(140px, 1.1fr) minmax(120px, 0.8fr) minmax(190px, 1.4fr) minmax(84px, 0.55fr);
         gap: 12px;
-        padding-inline: 10px;
+        padding-left: 10px;
+        padding-right: calc(10px + var(--overlay-scrollbar-clearance));
     }
 
     .batch-table-header {
@@ -288,11 +385,17 @@
         min-height: 0;
         overflow-y: auto;
         scrollbar-gutter: stable;
-        padding-right: calc(8px + var(--overlay-scrollbar-clearance));
     }
 
     .batch-table-row + .batch-table-row {
         border-top: 1px solid var(--color-border);
+    }
+
+    .batch-table-empty {
+        padding: 18px 12px;
+        color: var(--color-text-muted);
+        text-align: center;
+        font-size: var(--dialog-label-font-size);
     }
 
     .selection-cell {
@@ -302,8 +405,26 @@
         padding-top: 1px;
     }
 
+    .row-selected {
+        --color-text-muted: var(--color-text);
+        background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+    }
+
     .row-excluded > :not(.selection-cell) {
         opacity: 0.55;
+    }
+
+    .source-volume-name {
+        color: var(--color-text-muted);
+        font-family: var(--font-mono);
+        font-size: var(--dialog-metadata-font-size);
+    }
+
+    .size-cell {
+        color: var(--color-text);
+        font-family: var(--font-mono);
+        font-size: var(--dialog-metadata-font-size);
+        font-variant-numeric: tabular-nums;
     }
 
     .object-counts {
@@ -314,7 +435,7 @@
         font-size: var(--dialog-metadata-font-size);
     }
 
-    @media (max-width: 760px) {
+    @media (max-width: 820px) {
         .batch-table-header {
             display: none;
         }
@@ -330,6 +451,32 @@
         .capacity-summary {
             align-items: flex-start;
             flex-direction: column;
+        }
+    }
+
+    @media (forced-colors: active) {
+        .row-excluded > :not(.selection-cell) {
+            opacity: 1;
+        }
+        .row-selected {
+            forced-color-adjust: none;
+            background: Highlight;
+            color: HighlightText;
+        }
+        .row-selected strong,
+        .row-selected span,
+        .row-selected .source-volume-name,
+        .row-selected .object-counts,
+        .row-selected .size-cell,
+        .row-selected small {
+            color: HighlightText;
+        }
+        .row-selected .dialog-checkbox {
+            border-color: HighlightText;
+            background: Highlight;
+        }
+        .row-selected .dialog-checkbox:checked::before {
+            border-color: HighlightText;
         }
     }
 </style>

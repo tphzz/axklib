@@ -1,5 +1,5 @@
 import type { ClientUploadSource } from '../../lib/clientUploadSource';
-import type { StagedConvertWithMossPackage } from '../../lib/convertWithMoss';
+import type { StagedConvertWithMossItem } from '../../lib/convertWithMoss';
 import { nativeFileSource } from '../../lib/nativeFileSource';
 import { packageImportExtensionSetCopy, packageImportUploadKind } from '../../lib/packageImportMedia';
 import {
@@ -7,16 +7,59 @@ import {
     type ClientUploadLocation,
     type InputFileLocation,
 } from '../../lib/storageLocations';
-import type { ImageTransport } from '../../lib/transport';
-import type { BatchPackageItem, PackageBatchImportRequest } from './packageBatchTypes';
+import type { ImageTransport, PackageInspection } from '../../lib/transport';
+import type {
+    BatchPackageItem,
+    BatchPackageSummary,
+    ConvertWithMossReviewGranularity,
+    PackageBatchDestinationStrategy,
+    PackageBatchImportRequest,
+    StagedConvertWithMossOrigin,
+} from './packageBatchTypes';
 import type { DiskTreeItem } from '../../lib/types';
+import { normalizedBatchDestination, separateVolumesAvailable } from './packageBatchPlanning';
 import { initialImportDestination, type ImportDestinations } from './packageDestinations';
+
+export const largeStagedLibraryAutoSelectLimit = 32;
 
 export interface BatchPackageSource {
     source: InputFileLocation;
     sourceName: string;
     upload: ClientUploadLocation | null;
     localPath: string | null;
+}
+
+export function packageSummaryFromInspection(inspection: PackageInspection): BatchPackageSummary {
+    const primaryRoot = inspection.roots.length === 1 ? inspection.roots[0] : null;
+    return {
+        packageId: inspection.packageId,
+        packageKind: inspection.packageKind,
+        rootKind: (primaryRoot?.kind as BatchPackageSummary['rootKind']) ?? null,
+        rootDisplayName: inspection.roots[0]?.displayName ?? '',
+        objectCount: inspection.objects.length,
+        objectCounts: null,
+        totalPayloadBytes: inspection.totalPayloadBytes,
+        sourceVolumeName: inspection.roots[0]?.displayName ?? '',
+        sourceImageIndex: null,
+        stagedItemId: null,
+        valid: inspection.valid,
+    };
+}
+
+export function packageSummaryFromStagedItem(item: StagedConvertWithMossItem): BatchPackageSummary {
+    return {
+        packageId: item.stagedItemId,
+        packageKind: item.packageKind,
+        rootKind: item.rootKind,
+        rootDisplayName: item.displayName,
+        objectCount: item.objectCount,
+        objectCounts: item.objectCounts,
+        totalPayloadBytes: item.totalPayloadBytes,
+        sourceVolumeName: item.sourceVolumeName,
+        sourceImageIndex: item.sourceImageIndex,
+        stagedItemId: item.stagedItemId,
+        valid: item.valid,
+    };
 }
 
 export function createInitialPackageBatchRequest(
@@ -33,6 +76,9 @@ export function createInitialPackageBatchRequest(
         canChangeSources: true,
         stagedConvertWithMossOrigin: null,
         items: [],
+        filterQuery: '',
+        plannedPackages: [],
+        plannedSelectionKey: null,
         plan: null,
         destinationStrategy: item?.kind === 'partition' ? 'separate' : 'shared',
         destinationMode: destination.mode,
@@ -51,20 +97,117 @@ export function createInitialPackageBatchRequest(
     };
 }
 
+export function defaultConvertWithMossGranularity(
+    target: DiskTreeItem | null,
+    volumes: readonly StagedConvertWithMossItem[],
+    items: readonly StagedConvertWithMossItem[],
+): ConvertWithMossReviewGranularity {
+    if (target?.kind === 'volume' && items.length > 0) return 'programs';
+    if (volumes.length > 0) return 'volumes';
+    return 'programs';
+}
+
+export function shouldAutoSelectStagedItems(granularity: ConvertWithMossReviewGranularity, itemCount: number): boolean {
+    if (itemCount === 0) return false;
+    return !(granularity === 'programs' && itemCount > largeStagedLibraryAutoSelectLimit);
+}
+
 export function buildStagedConvertWithMossItems(
     generation: number,
     stagedImportId: string,
-    packages: readonly StagedConvertWithMossPackage[],
+    stagedItems: readonly StagedConvertWithMossItem[],
+    selectedByDefault: boolean,
 ): BatchPackageItem[] {
-    return packages.map((pkg, index) => ({
-        id: `cwm-${generation}-${index}`,
-        selected: true,
-        source: stagedConvertWithMossPackageLocation(stagedImportId, pkg.stagedPackageId, pkg.sourceFilename),
-        sourceName: pkg.sourceFilename,
-        inspection: pkg.inspection,
+    return stagedItems.map((entry, index) => ({
+        id: `cwm-${generation}-${entry.stagedItemId}-${index}`,
+        selected: selectedByDefault,
+        source: stagedConvertWithMossPackageLocation(stagedImportId, [entry.stagedItemId], entry.displayName),
+        sourceName: entry.displayName,
+        summary: packageSummaryFromStagedItem(entry),
         upload: null,
         localPath: null,
     }));
+}
+
+export function buildStagedConvertWithMossRequest(
+    baseRequest: PackageBatchImportRequest,
+    generation: number,
+    destinations: ImportDestinations,
+    input: {
+        stagedImportId: string;
+        sourceFormatLabel: string;
+        libraryName: string;
+        volumes: readonly StagedConvertWithMossItem[];
+        items: readonly StagedConvertWithMossItem[];
+        warnings: string[];
+        target: DiskTreeItem | null;
+    },
+): { request: PackageBatchImportRequest; autoSelect: boolean } {
+    const granularity = defaultConvertWithMossGranularity(input.target, input.volumes, input.items);
+    const sourceList = granularity === 'volumes' ? input.volumes : input.items;
+    const autoSelect = shouldAutoSelectStagedItems(granularity, sourceList.length);
+    const items = buildStagedConvertWithMossItems(generation, input.stagedImportId, sourceList, autoSelect);
+    const preferredStrategy: PackageBatchDestinationStrategy =
+        granularity === 'volumes' && separateVolumesAvailable(items) && input.target?.kind !== 'volume'
+            ? 'separate'
+            : 'shared';
+    const nextBase: PackageBatchImportRequest = { ...baseRequest, destinationStrategy: preferredStrategy };
+    const destination = normalizedBatchDestination(nextBase, items, destinations);
+    return {
+        autoSelect,
+        request: {
+            ...nextBase,
+            canChangeSources: false,
+            stagedConvertWithMossOrigin: {
+                stagedImportId: input.stagedImportId,
+                sourceFormatLabel: input.sourceFormatLabel,
+                libraryName: input.libraryName,
+                volumes: input.volumes,
+                items: input.items,
+                granularity,
+                warnings: input.warnings,
+            },
+            items,
+            filterQuery: '',
+            ...destination,
+            status: 'ready',
+            hasUnvalidatedChanges: true,
+        },
+    };
+}
+
+export function buildGranularitySwitchedRequest(
+    current: PackageBatchImportRequest,
+    origin: StagedConvertWithMossOrigin,
+    granularity: ConvertWithMossReviewGranularity,
+    generation: number,
+    destinations: ImportDestinations,
+): { request: PackageBatchImportRequest; autoSelect: boolean } | null {
+    const sourceList = granularity === 'volumes' ? origin.volumes : origin.items;
+    if (sourceList.length === 0) return null;
+    const autoSelect = shouldAutoSelectStagedItems(granularity, sourceList.length);
+    const items = buildStagedConvertWithMossItems(generation, origin.stagedImportId, sourceList, autoSelect);
+    const nextStrategy: PackageBatchDestinationStrategy =
+        granularity === 'volumes' && separateVolumesAvailable(items) ? 'separate' : 'shared';
+    const base: PackageBatchImportRequest = {
+        ...current,
+        stagedConvertWithMossOrigin: { ...origin, granularity },
+        items,
+        filterQuery: '',
+        plannedPackages: [],
+        plannedSelectionKey: null,
+        plan: null,
+        destinationStrategy: nextStrategy,
+        volumeNames: {},
+        renames: {},
+        programSlots: {},
+        opaqueSequenceActions: {},
+        hasUnvalidatedChanges: true,
+        status: 'ready',
+        error: '',
+    };
+    const destination = normalizedBatchDestination(base, items, destinations);
+    return { autoSelect, request: { ...base, ...destination } };
 }
 
 interface UploadCallbacks {

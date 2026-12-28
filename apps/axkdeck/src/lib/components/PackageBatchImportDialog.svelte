@@ -1,10 +1,18 @@
 <script lang="ts">
+    import { tick } from 'svelte';
     import { importCapacityGroups, isImportSpaceConflict } from '../importCapacity';
     import ImportCapacityIssues from './ImportCapacityIssues.svelte';
     import type { ImportCompletion } from '../../features/import/importCompletion.svelte';
-    import { tick } from 'svelte';
+    import {
+        batchSelectionPlanKey,
+        compiledSelectionExceedsLimit,
+        filterBatchItems,
+        isCompiledConvertWithMossSelection,
+        maxCompiledStagedItemsPerImage,
+    } from '../../features/import/packageBatchPlanning';
     import type {
         BatchPackageItem,
+        ConvertWithMossReviewGranularity,
         PackageBatchDestinationStrategy,
         StagedConvertWithMossOrigin,
     } from '../../features/import/packageBatchTypes';
@@ -16,11 +24,13 @@
     import { formatStoredSize } from '../formatBytes';
     import { modal } from '../modal';
     import type { ImageSessionPackageImportPlan, PackageOpaqueSequenceDecision } from '../transport';
+    import ConvertWithMossStagedHeader from './ConvertWithMossStagedHeader.svelte';
     import Icon from './Icon.svelte';
     import ImportSourceChoice from './ImportSourceChoice.svelte';
     import PackageBatchConflictControls from './PackageBatchConflictControls.svelte';
     import PackageBatchDestinationChooser from './PackageBatchDestinationChooser.svelte';
     import ImportCapacityControl from './ImportCapacityControl.svelte';
+    import PackageBatchFilterBar from './PackageBatchFilterBar.svelte';
     import PackageBatchItemsTable from './PackageBatchItemsTable.svelte';
 
     const renameConflictCodes = new Set([
@@ -31,6 +41,7 @@
         'ISO9660_NAME_CONFLICT',
         'ISO9660_TARGET_NAME_AMBIGUOUS',
     ]);
+    const filterThreshold = 8;
 
     interface Props {
         completion: ImportCompletion;
@@ -39,6 +50,9 @@
         canChangeSources: boolean;
         stagedConvertWithMossOrigin?: StagedConvertWithMossOrigin | null;
         items: BatchPackageItem[];
+        filterQuery?: string;
+        plannedPackages?: BatchPackageItem[];
+        plannedSelectionKey?: string | null;
         plan: ImageSessionPackageImportPlan | null;
         destinationStrategy: PackageBatchDestinationStrategy;
         destinationMode: ImportDestinationMode;
@@ -70,6 +84,9 @@
         onprogramstart: (placementId: string, start: number) => void;
         ontoggleselected: (itemId: string, selected: boolean) => void;
         ontoggleall: (selected: boolean) => void;
+        onsetitemsselected?: (itemIds: readonly string[], selected: boolean) => void;
+        onfilterquery?: (query: string) => void;
+        ongranularity?: (granularity: ConvertWithMossReviewGranularity) => void;
         onopaquesequenceaction: (
             itemId: string,
             nodeId: string,
@@ -87,6 +104,9 @@
         canChangeSources,
         stagedConvertWithMossOrigin = null,
         items,
+        filterQuery = '',
+        plannedPackages = [],
+        plannedSelectionKey = null,
         plan,
         destinationStrategy,
         destinationMode,
@@ -118,6 +138,9 @@
         onprogramstart,
         ontoggleselected,
         ontoggleall,
+        onsetitemsselected,
+        onfilterquery,
+        ongranularity,
         onopaquesequenceaction,
         onreplan,
         oncancel,
@@ -131,16 +154,42 @@
     const changeSources = $derived(items.some((item) => item.localPath !== null) ? onchooselocal : onchooseworkspace);
     const selectedItems = $derived(items.filter((item) => item.selected));
     const selectedCount = $derived(selectedItems.length);
+    const visibleItems = $derived(filterBatchItems(items, filterQuery));
+    const showFilterBar = $derived(Boolean(onfilterquery) && items.length > filterThreshold);
+    const allVisibleSelected = $derived(visibleItems.length > 0 && visibleItems.every((item) => item.selected));
+    const cwmGranularity = $derived(stagedConvertWithMossOrigin?.granularity ?? null);
+    const compiledCwmShared = $derived(
+        isCompiledConvertWithMossSelection(stagedConvertWithMossOrigin, destinationStrategy),
+    );
+    const compiledBundleCount = $derived.by(() => {
+        if (!compiledCwmShared || selectedItems.length === 0) return 0;
+        return new Set(selectedItems.map((item) => item.summary.sourceImageIndex ?? 0)).size;
+    });
+    const compiledSelectionTooLarge = $derived(
+        compiledSelectionExceedsLimit(stagedConvertWithMossOrigin, destinationStrategy, selectedItems),
+    );
+    const currentSelectionKey = $derived(
+        batchSelectionPlanKey(stagedConvertWithMossOrigin, destinationStrategy, selectedItems),
+    );
     const displayPlan = $derived.by(() => {
-        if (!plan || plan.packages.length !== selectedItems.length) return null;
+        if (!plan) return null;
+        if (plannedSelectionKey !== null) {
+            if (plannedSelectionKey !== currentSelectionKey) return null;
+            const expectedCount = plannedPackages.length > 0 ? plannedPackages.length : selectedItems.length;
+            return plan.packages.length === expectedCount ? plan : null;
+        }
+        if (plan.packages.length !== selectedItems.length) return null;
         return plan.packages.every(
             (summary, packageIndex) =>
                 summary.packageIndex === packageIndex &&
-                summary.packageId === selectedItems[packageIndex]?.inspection.packageId,
+                summary.packageId === selectedItems[packageIndex]?.summary.packageId,
         )
             ? plan
             : null;
     });
+    const conflictItems = $derived(
+        displayPlan && plannedPackages.length === displayPlan.packages.length ? plannedPackages : selectedItems,
+    );
     const canImport = $derived(
         !locked &&
             !busy &&
@@ -168,13 +217,35 @@
     const totalObjects = $derived(
         displayPlan
             ? summaries.reduce((total, item) => total + item.objectCount, 0)
-            : selectedItems.reduce((total, item) => total + item.inspection.objects.length, 0),
+            : selectedItems.reduce((total, item) => total + item.summary.objectCount, 0),
     );
     const totalPayload = $derived(
         displayPlan
             ? summaries.reduce((total, item) => total + item.payloadBytes, 0)
-            : selectedItems.reduce((total, item) => total + item.inspection.totalPayloadBytes, 0),
+            : selectedItems.reduce((total, item) => total + item.summary.totalPayloadBytes, 0),
     );
+    const itemNounSingular = $derived(
+        cwmGranularity === 'programs' ? 'program' : cwmGranularity === 'volumes' ? 'volume' : 'package',
+    );
+    const itemNounPlural = $derived(
+        cwmGranularity === 'programs' ? 'programs' : cwmGranularity === 'volumes' ? 'volumes' : 'packages',
+    );
+    const summaryDetail = $derived.by(() => {
+        if (compiledCwmShared) {
+            if (selectedCount === 0) {
+                return `Select ${itemNounPlural} below to compile into one deduplicated package`;
+            }
+            const bundleNoun = compiledBundleCount === 1 ? 'package' : 'packages';
+            const destSuffix = destinationVolumeName ? ` for ${destinationVolumeName}` : '';
+            const estimateNote = displayPlan ? '' : ' (estimated before deduplication)';
+            return `Compiled into ${compiledBundleCount} deduplicated ${bundleNoun}${destSuffix} · ${totalObjects} objects · ${formatStoredSize(totalPayload)}${estimateNote}`;
+        }
+        return `${
+            destinationStrategy === 'separate'
+                ? `${selectedCount} volume${selectedCount === 1 ? '' : 's'} will be created`
+                : `${selectedCount} package${selectedCount === 1 ? '' : 's'} will be imported into one volume`
+        } · ${totalObjects} objects · ${formatStoredSize(totalPayload)}`;
+    });
     const placementNodes = $derived(
         new Set(
             displayPlan?.programSlotPlacements.flatMap((placement) =>
@@ -218,11 +289,14 @@
         if (status === 'applying') return 'Importing packages…';
         if (error) return 'Import failed';
         if (hasUnvalidatedChanges) {
-            if (selectedCount === 0) return 'Select at least one package';
+            if (selectedCount === 0) return `Select at least one ${itemNounSingular}`;
+            if (compiledSelectionTooLarge) {
+                return `Select at most ${maxCompiledStagedItemsPerImage} ${itemNounPlural} per image, or switch to Volumes`;
+            }
             return displayPlan ? 'Review import issues' : 'Review changes before importing';
         }
         if (plan && plan.capacity.target !== completion.capacity.target) {
-            return selectedCount === 0 ? 'Select at least one package' : 'Review changes before importing';
+            return selectedCount === 0 ? `Select at least one ${itemNounSingular}` : 'Review changes before importing';
         }
         if (visibleConflicts.length > 0) {
             return `${visibleConflicts.length} issue${visibleConflicts.length === 1 ? '' : 's'} prevent import`;
@@ -234,6 +308,15 @@
 
     function opaqueKey(itemId: string, nodeId: string): string {
         return `${itemId}:${nodeId}`;
+    }
+
+    function toggleVisibleItems(selected: boolean): void {
+        const ids = visibleItems.map((item) => item.id);
+        if (onsetitemsselected) {
+            onsetitemsselected(ids, selected);
+        } else {
+            for (const id of ids) ontoggleselected(id, selected);
+        }
     }
 
     async function replanAndRevealSummary(): Promise<void> {
@@ -288,38 +371,22 @@
                 </section>
             {:else}
                 {#if stagedConvertWithMossOrigin}
-                    <section class="batch-cwm-origin" aria-label="ConvertWithMoss source">
-                        <div class="batch-cwm-origin-main">
-                            <Icon name="check" size={14} />
-                            <strong
-                                >Converted from {stagedConvertWithMossOrigin.sourceFormatLabel} via ConvertWithMoss · {items.length}
-                                A-Series {items.length === 1 ? 'volume' : 'volumes'} staged for import</strong
-                            >
-                        </div>
-                        <small>Staging released automatically on close</small>
-                        {#if stagedConvertWithMossOrigin.warnings.length > 0}
-                            <ul class="batch-cwm-warnings" aria-label="ConvertWithMoss warnings">
-                                {#each stagedConvertWithMossOrigin.warnings as warning, index (index)}
-                                    <li>
-                                        <Icon name="triangle-alert" size={12} />
-                                        <span>Warning: {warning}</span>
-                                    </li>
-                                {/each}
-                            </ul>
-                        {/if}
-                    </section>
+                    <ConvertWithMossStagedHeader
+                        origin={stagedConvertWithMossOrigin}
+                        itemCount={items.length}
+                        {selectedCount}
+                        hasPlan={Boolean(plan)}
+                        {busy}
+                        {ongranularity}
+                    />
                 {/if}
                 <section class="batch-summary" aria-label="Batch summary">
                     <div>
                         <strong
-                            >{selectedCount} of {items.length} package{items.length === 1 ? '' : 's'} selected</strong
+                            >{selectedCount} of {items.length}
+                            {items.length === 1 ? itemNounSingular : itemNounPlural} selected</strong
                         >
-                        <small>
-                            {destinationStrategy === 'separate'
-                                ? `${selectedCount} volume${selectedCount === 1 ? '' : 's'} will be created`
-                                : `${selectedCount} package${selectedCount === 1 ? '' : 's'} will be imported into one volume`}
-                            · {totalObjects} objects · {formatStoredSize(totalPayload)}
-                        </small>
+                        <small>{summaryDetail}</small>
                     </div>
                     {#if canChangeSources}<button
                             class="secondary-button"
@@ -351,11 +418,28 @@
                     onname={ondestinationname}
                 />
 
+                {#if showFilterBar}
+                    <PackageBatchFilterBar
+                        query={filterQuery}
+                        visibleCount={visibleItems.length}
+                        totalCount={items.length}
+                        {selectedCount}
+                        {allVisibleSelected}
+                        {itemNounPlural}
+                        {busy}
+                        onquery={(query) => onfilterquery?.(query)}
+                        onselectvisible={() => toggleVisibleItems(true)}
+                        onclearselection={() => ontoggleall(false)}
+                    />
+                {/if}
+
                 <div class="batch-workspace">
                     <div class="batch-table-region">
                         <PackageBatchItemsTable
                             {items}
+                            {visibleItems}
                             plan={displayPlan}
+                            {cwmGranularity}
                             {destinationStrategy}
                             {destinationVolumeName}
                             {volumeNames}
@@ -364,6 +448,7 @@
                             {onrenamevolume}
                             {ontoggleselected}
                             {ontoggleall}
+                            ontogglevisible={toggleVisibleItems}
                         />
                     </div>
 
@@ -374,7 +459,7 @@
                                 <section class="batch-sequence-decisions" aria-label="Sequence decisions">
                                     {#each displayPlan.opaqueSequences as sequence (`${sequence.packageIndex}:${sequence.nodeId}`)}
                                         {@const packageIndex = sequence.packageIndex ?? 0}
-                                        {@const item = selectedItems[packageIndex]}
+                                        {@const item = conflictItems[packageIndex]}
                                         {@const selected = item
                                             ? (opaqueSequenceActions[opaqueKey(item.id, sequence.nodeId)] ??
                                               sequence.action)
@@ -419,7 +504,7 @@
 
                             {#if displayPlan}
                                 <PackageBatchConflictControls
-                                    items={selectedItems}
+                                    items={conflictItems}
                                     plan={displayPlan}
                                     {renames}
                                     {programSlots}
@@ -475,8 +560,10 @@
                         <button
                             class="primary-button"
                             type="button"
-                            data-dialog-initial-focus={stagedConvertWithMossOrigin ? '' : undefined}
-                            disabled={busy || selectedCount === 0}
+                            data-dialog-initial-focus={stagedConvertWithMossOrigin && selectedCount > 0
+                                ? ''
+                                : undefined}
+                            disabled={busy || selectedCount === 0 || compiledSelectionTooLarge}
                             onclick={() => void replanAndRevealSummary()}>Review to proceed</button
                         >
                     {:else}
@@ -507,9 +594,9 @@
         flex: 1;
         flex-direction: column;
         min-height: 0;
-        gap: 8px;
+        gap: 6px;
         overflow: hidden;
-        padding: 10px 12px;
+        padding: 8px 12px;
     }
 
     .batch-progress,
@@ -539,75 +626,9 @@
     }
 
     .batch-summary small,
-    .batch-cwm-origin small,
     .batch-sequence-decisions small {
         color: var(--color-text-muted);
         font-size: var(--dialog-metadata-font-size);
-    }
-
-    .batch-cwm-origin {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        justify-content: space-between;
-        gap: 6px 12px;
-        padding: 8px 10px;
-        border: 1px solid var(--color-border);
-        border-radius: 5px;
-        background: var(--color-bg-deep);
-    }
-
-    .batch-cwm-origin-main {
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        min-width: 0;
-        color: var(--color-text-strong);
-        font-size: var(--dialog-control-font-size);
-    }
-
-    .batch-cwm-origin-main strong {
-        min-width: 0;
-        overflow-wrap: anywhere;
-    }
-
-    .batch-cwm-origin-main :global(svg) {
-        flex: none;
-        color: var(--color-success);
-    }
-
-    .batch-cwm-warnings {
-        flex: 1 0 100%;
-        margin: 0;
-        padding-left: 22px;
-        list-style: none;
-        max-height: 72px;
-        overflow-y: auto;
-        color: var(--color-warning);
-        font-size: var(--dialog-metadata-font-size);
-        display: grid;
-        gap: 4px;
-    }
-
-    .batch-cwm-warnings li {
-        display: flex;
-        align-items: flex-start;
-        gap: 6px;
-        min-width: 0;
-        overflow-wrap: anywhere;
-    }
-
-    .batch-cwm-warnings :global(svg) {
-        flex: none;
-        margin-top: 1px;
-        color: var(--color-warning);
-    }
-
-    @media (forced-colors: active) {
-        .batch-cwm-origin-main :global(svg),
-        .batch-cwm-warnings :global(svg) {
-            color: CanvasText;
-        }
     }
 
     .batch-workspace,
@@ -662,5 +683,15 @@
 
     .error-status {
         color: var(--color-danger);
+    }
+
+    @media (max-height: 680px) {
+        .batch-package-content {
+            overflow-y: auto;
+        }
+        .batch-workspace {
+            flex: 0 0 auto;
+            grid-template-rows: minmax(160px, 240px) auto;
+        }
     }
 </style>

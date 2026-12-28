@@ -158,3 +158,13 @@ void axk::app::JobManager::unsubscribe(SubscriptionId subscription_id) noexcept 
 }
 
 void axk::app::JobManager::shutdown() noexcept { impl_->shutdown(); }
+
+std::string_view axk::app::job_output_stream_name(JobOutputStream stream) noexcept {
+    switch (stream) {
+    case JobOutputStream::stdout_stream:
+        return "STDOUT";
+    case JobOutputStream::stderr_stream:
+        return "STDERR";
+    }
+    return "STDOUT";
+}

@@ -93,7 +93,8 @@ target_sources(axk_application PRIVATE src/image_document_discovery.cpp src/imag
   src/formats/tx16w/session_state.cpp src/formats/tx16w/audio.cpp src/formats/tx16w/admission.cpp
   src/external_process.cpp src/external_process_posix.cpp src/external_process_win32.cpp
   src/convert_with_moss_formats.cpp src/convert_with_moss_locator.cpp
-  src/convert_with_moss_staging.cpp src/convert_with_moss_import_operation.cpp
+  src/convert_with_moss_staging.cpp src/convert_with_moss_import_index.cpp
+  src/convert_with_moss_import_operation.cpp
   src/convert_with_moss_export_operation.cpp)
 set_target_properties(axk_application PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 target_sources(axk_application PRIVATE src/device_provider.cpp src/device_xml.cpp src/device_source.cpp src/device_sessions.cpp

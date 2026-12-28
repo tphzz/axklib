@@ -47,6 +47,7 @@ export class HttpJobController {
                       label: progress.message ?? progress.phase ?? job.state,
                   }
                 : undefined,
+            output: job.output ?? null,
             result: job.result,
             error: error?.message,
             errorCode: error?.code,
@@ -258,6 +259,7 @@ export class HttpJobController {
                       label: progress.message || progress.phase || event.state,
                   }
                 : undefined,
+            outputLines: event.outputLines,
         };
         this.track(jobId, event.jobId, this.terminal(mapped));
         return mapped;

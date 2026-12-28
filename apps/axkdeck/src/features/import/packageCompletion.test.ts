@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { serverFileLocation } from '../../lib/storageLocations';
-import type { ImageSessionPackageImportPlan, ImageTransport, JobState, PackageInspection } from '../../lib/transport';
+import type { ImageSessionPackageImportPlan, ImageTransport, JobState } from '../../lib/transport';
 import { PickerController } from '../dialogs/picker';
 import type { JobController } from '../jobs/actions';
 import { PackageBatchImportWorkflow } from './packageBatchWorkflow.svelte';
@@ -57,7 +57,19 @@ function fixture(batch: boolean, refreshSession = vi.fn().mockResolvedValue(unde
                     selected: true,
                     source,
                     sourceName: 'One',
-                    inspection: {} as PackageInspection,
+                    summary: {
+                        packageId: 'one',
+                        packageKind: 'VOLUME',
+                        rootKind: 'VOLUME',
+                        rootDisplayName: 'One',
+                        objectCount: 0,
+                        objectCounts: null,
+                        totalPayloadBytes: 0,
+                        sourceVolumeName: 'One',
+                        sourceImageIndex: null,
+                        stagedItemId: null,
+                        valid: true,
+                    },
                     upload: null,
                     localPath: null,
                 },

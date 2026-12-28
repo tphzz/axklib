@@ -16,16 +16,33 @@ try {
     const baseUrl = `http://127.0.0.1:${server.httpServer.address().port}/tools/layout-fixtures/convert-with-moss.html`;
     browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH });
 
-    async function assertDialogBounds(page, dialog, width) {
+    async function assertDialogBounds(page, dialog, width, height = 768) {
         const bounds = await dialog.boundingBox();
-        assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width + 1, `dialog overflowed ${width}px`);
+        assert(
+            bounds &&
+                bounds.x >= -1 &&
+                bounds.x + bounds.width <= width + 1 &&
+                bounds.y >= -1 &&
+                bounds.y + bounds.height <= height + 1,
+            `dialog overflowed ${width}x${height}px: ${JSON.stringify(bounds)}`,
+        );
+        const headerBounds = await dialog.locator('.dialog-header').first().boundingBox();
+        const footerBounds = await dialog.locator('.dialog-footer').first().boundingBox();
+        assert(
+            headerBounds && headerBounds.y >= -1 && headerBounds.y + headerBounds.height <= height + 1,
+            `dialog header clipped at ${width}x${height}px: ${JSON.stringify(headerBounds)}`,
+        );
+        assert(
+            footerBounds && footerBounds.y >= -1 && footerBounds.y + footerBounds.height <= height + 1,
+            `dialog footer clipped at ${width}x${height}px: ${JSON.stringify(footerBounds)}`,
+        );
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     }
 
     // 1. Settings -> External tools (Available, Custom/Not Found, Remote Read-only)
     for (const [mode, expectedText] of [
         ['settings-available', 'Ready · v22.2.0'],
-        ['settings-custom', 'ConvertWithMoss was not found automatically'],
+        ['settings-custom', 'Configured ConvertWithMoss executable was not found'],
         ['settings-remote', 'Configured on the remote server host'],
     ]) {
         const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
@@ -34,7 +51,7 @@ try {
         await page.goto(`${baseUrl}?mode=${mode}`);
         const dialog = page.getByRole('dialog', { name: 'Settings' });
         await dialog.getByText(expectedText).waitFor();
-        await assertDialogBounds(page, dialog, 1366);
+        await assertDialogBounds(page, dialog, 1366, 768);
         await page.screenshot({ path: resolve(output, `cwm-${mode}-1366.png`) });
         assert.deepEqual(errors, []);
         await page.close();
@@ -58,11 +75,11 @@ try {
         console.log('PASS cascaded-menu at 1366px');
     }
 
-    // 3. Import Source Prompt, Running Progress, Error Recovery at 1366px & narrow 760px
+    // 3. Import Source Prompt (Always-On Library Mode), Running Progress + Live Console, Error Recovery + Retained Console
     for (const [mode, dialogTitle, marker] of [
-        ['source-prompt', 'Import SoundFont 2 (.sf2) via ConvertWithMoss', 'Convert & review'],
-        ['progress-running', 'Importing SoundFont 2 via ConvertWithMoss', '62%'],
-        ['progress-error', 'Import SoundFont 2 via ConvertWithMoss', 'Retained selection'],
+        ['source-prompt', 'Import Akai S1000 / S3000 via ConvertWithMoss', 'Auto-filled from source'],
+        ['progress-running', 'Importing Akai S1000 / S3000 via ConvertWithMoss', 'ConvertWithMoss output'],
+        ['progress-error', 'Import Akai S1000 / S3000 via ConvertWithMoss', 'java.io.IOException'],
     ]) {
         for (const width of [1366, 760]) {
             const page = await browser.newPage({ viewport: { width, height: 768 } });
@@ -71,42 +88,51 @@ try {
             await page.goto(`${baseUrl}?mode=${mode}`);
             const dialog = page.getByRole('dialog', { name: dialogTitle });
             await dialog.getByText(marker).waitFor();
-            await assertDialogBounds(page, dialog, width);
-            if (width === 1366) {
-                await page.screenshot({ path: resolve(output, `cwm-${mode}-1366.png`) });
-            }
+            await assertDialogBounds(page, dialog, width, 768);
+            await page.screenshot({ path: resolve(output, `cwm-${mode}-${width}.png`) });
             assert.deepEqual(errors, []);
             await page.close();
         }
         console.log(`PASS ${mode} at 1366px & 760px`);
     }
 
-    // 4. Staged PackageBatchImportDialog Handoff at 1366px & 125% zoom
-    for (const zoom of [1, 1.25]) {
-        const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
-        const errors = [];
-        page.on('pageerror', (err) => errors.push(err.message));
-        await page.goto(`${baseUrl}?mode=batch-handoff`);
-        if (zoom !== 1) {
-            await page.evaluate((z) => {
-                document.documentElement.style.zoom = String(z);
-            }, zoom);
+    // 4. Staged PackageBatchImportDialog Handoff (Volumes, Programs Filtered, Large Unselected)
+    //    Tested at 100% (1366x768), 125% logical WebView zoom (1093x614 @ 1.25x DPR), and narrow 760x768.
+    for (const [mode, marker] of [
+        ['batch-handoff', 'Orchestral-Library 2'],
+        ['batch-handoff-programs', '001 STR Ensemble'],
+        ['batch-handoff-unselected', 'choose what to import'],
+    ]) {
+        const viewports = [
+            { tag: '100', width: 1366, height: 768, dpr: 1 },
+            { tag: '125', width: Math.round(1366 / 1.25), height: Math.round(768 / 1.25), dpr: 1.25 },
+            ...(mode === 'batch-handoff-programs' ? [{ tag: '760', width: 760, height: 768, dpr: 1 }] : []),
+        ];
+        for (const vp of viewports) {
+            const page = await browser.newPage({
+                viewport: { width: vp.width, height: vp.height },
+                deviceScaleFactor: vp.dpr,
+            });
+            const errors = [];
+            page.on('pageerror', (err) => errors.push(err.message));
+            await page.goto(`${baseUrl}?mode=${mode}`);
+            const dialog = page.getByRole('dialog', { name: 'Import packages' });
+            await dialog.getByText(/Converted from Akai S1000/).waitFor();
+            await dialog.getByText(marker).first().waitFor();
+            await assertDialogBounds(page, dialog, vp.width, vp.height);
+            await page.screenshot({ path: resolve(output, `cwm-${mode}-${vp.tag}.png`) });
+            assert.deepEqual(errors, []);
+            await page.close();
+            console.log(`PASS ${mode} at ${vp.tag} (${vp.width}x${vp.height})`);
         }
-        const dialog = page.getByRole('dialog', { name: 'Import packages' });
-        await dialog.getByText(/Converted from SoundFont 2/).waitFor();
-        await dialog.getByText('GrandPiano.axkvol').first().waitFor();
-        await assertDialogBounds(page, dialog, 1366);
-        await page.screenshot({ path: resolve(output, `cwm-batch-handoff-${Math.round(zoom * 100)}.png`) });
-        assert.deepEqual(errors, []);
-        await page.close();
-        console.log(`PASS batch-handoff at ${Math.round(zoom * 100)}%`);
     }
 
-    // 5. Forced-colors active on Settings (Custom/Not Found), Progress Running, Progress Error, and Batch Handoff
+    // 5. Forced-colors active on Source Prompt, Progress Running, Progress Error, Programs & Volumes Batch Handoff
     for (const [mode, title] of [
-        ['settings-custom', 'Settings'],
-        ['progress-running', 'Importing SoundFont 2 via ConvertWithMoss'],
-        ['progress-error', 'Import SoundFont 2 via ConvertWithMoss'],
+        ['source-prompt', 'Import Akai S1000 / S3000 via ConvertWithMoss'],
+        ['progress-running', 'Importing Akai S1000 / S3000 via ConvertWithMoss'],
+        ['progress-error', 'Import Akai S1000 / S3000 via ConvertWithMoss'],
+        ['batch-handoff-programs', 'Import packages'],
         ['batch-handoff', 'Import packages'],
     ]) {
         const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
@@ -116,7 +142,7 @@ try {
         await page.goto(`${baseUrl}?mode=${mode}`);
         const dialog = page.getByRole('dialog', { name: title });
         await dialog.waitFor();
-        await assertDialogBounds(page, dialog, 1366);
+        await assertDialogBounds(page, dialog, 1366, 768);
         await page.screenshot({ path: resolve(output, `cwm-${mode}-forced-colors.png`) });
         assert.deepEqual(errors, []);
         await page.close();

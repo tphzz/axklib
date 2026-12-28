@@ -37,25 +37,39 @@ const sampleResult: ConvertWithMossImportResult = {
     stagedImportId: 'staged-cwm-1',
     expiresInSeconds: 1800,
     sourceFormat: 'sf2',
-    packages: [
+    libraryName: 'Piano Lib',
+    volumes: [
         {
-            stagedPackageId: 'staged-pkg-0',
-            sourceFilename: 'Grand Piano.axkvol',
-            inspection: {
-                schemaVersion: '1.0',
-                packageId: 'cwm-pkg-0',
-                packageKind: 'VOLUME',
-                requiredExtension: '.axkvol',
-                sourceMediaKind: 'SFS',
-                valid: true,
-                payloadsVerified: true,
-                totalPayloadBytes: 65536,
-                roots: [{ kind: 'VOLUME', displayName: 'Grand Piano', nodeIds: [] }],
-                objects: [],
-                relationships: [],
-                relationshipCount: 0,
-                issues: [],
-            },
+            stagedItemId: 'vol-1',
+            sourceImageIndex: 0,
+            sourceFilename: 'Piano Lib.hds',
+            packageKind: 'VOLUME',
+            rootKind: 'VOLUME',
+            displayName: 'Grand Piano',
+            sourceVolumeName: 'Grand Piano',
+            parentVolumeItemId: null,
+            objectCount: 14,
+            objectCounts: { programs: 1, sampleBanks: 1, samples: 6, waveData: 6, sequences: 0 },
+            totalPayloadBytes: 65536,
+            valid: true,
+            issues: [],
+        },
+    ],
+    items: [
+        {
+            stagedItemId: 'prog-1',
+            sourceImageIndex: 0,
+            sourceFilename: 'Piano Lib.hds',
+            packageKind: 'PROGRAM',
+            rootKind: 'PROG',
+            displayName: 'Grand Piano 1',
+            sourceVolumeName: 'Grand Piano',
+            parentVolumeItemId: 'vol-1',
+            objectCount: 14,
+            objectCounts: { programs: 1, sampleBanks: 1, samples: 6, waveData: 6, sequences: 0 },
+            totalPayloadBytes: 65536,
+            valid: true,
+            issues: [],
         },
     ],
     warnings: ['Rounded 1 loop boundary'],
@@ -82,6 +96,7 @@ describe('ConvertWithMossImportWorkflow', () => {
                 onProgress?.({
                     ...started,
                     progress: { completed: 50, total: 100, label: 'Converting GrandPiano.sf2' },
+                    outputLines: [{ lineNumber: 1, stream: 'STDOUT', text: 'Analyzing: GrandPiano.sf2' }],
                 });
                 return { ...started, status: 'completed', result: sampleResult };
             }),
@@ -116,9 +131,12 @@ describe('ConvertWithMossImportWorkflow', () => {
         await workflow.chooseFiles();
         expect(workflow.hasSource()).toBe(true);
         expect(workflow.selectedSourceLabel()).toBe('GrandPiano.sf2');
+        expect(workflow.request?.libraryName).toBe('GrandPiano');
+        expect(workflow.request?.libraryNameAutoFilled).toBe(true);
 
         workflow.setSampleOutput('EFFECT1');
         workflow.setLibraryName('Piano Lib');
+        expect(workflow.request?.libraryNameAutoFilled).toBe(false);
         await workflow.start();
 
         expect(startLocalConvertWithMossImport).toHaveBeenCalledWith({
@@ -132,7 +150,9 @@ describe('ConvertWithMossImportWorkflow', () => {
         expect(openStagedConvertWithMoss).toHaveBeenCalledWith({
             stagedImportId: 'staged-cwm-1',
             sourceFormatLabel: 'SoundFont 2',
-            packages: sampleResult.packages,
+            libraryName: 'Piano Lib',
+            volumes: sampleResult.volumes,
+            items: sampleResult.items,
             warnings: ['Rounded 1 loop boundary'],
             target: partitionItem,
         });
@@ -181,6 +201,7 @@ describe('ConvertWithMossImportWorkflow', () => {
             sourceFormat: 'sf2',
             source: { kind: 'WORKSPACE_DIRECTORY', directoryRef: { rootId: 'ws-1', relativePath: 'libs/sf2' } },
             sampleOutput: 'STEREO',
+            libraryName: 'SF2 Folder',
         });
         expect(openStagedConvertWithMoss).toHaveBeenCalledOnce();
     });
@@ -298,5 +319,129 @@ describe('ConvertWithMossImportWorkflow', () => {
 
         expect(openStagedConvertWithMoss).not.toHaveBeenCalled();
         expect(transport.releaseConvertWithMossStagedImport).toHaveBeenCalledWith('staged-cwm-1');
+    });
+
+    it('preserves live and terminal snapshot console output when conversion fails', async () => {
+        const transport = {
+            connectionMode: 'remote',
+            startConvertWithMossImport: vi.fn().mockResolvedValue({
+                jobId: 101,
+                kind: 'convert_with_moss.import',
+                status: 'running',
+            }),
+            releaseConvertWithMossStagedImport: vi.fn().mockResolvedValue(undefined),
+        } as unknown as ImageTransport;
+        const jobs = {
+            run: vi.fn(async (start, onProgress) => {
+                const job = await start();
+                onProgress?.({
+                    ...job,
+                    outputLines: [{ lineNumber: 1, stream: 'STDOUT', text: 'Analyzing: Akai.iso' }],
+                });
+                return {
+                    ...job,
+                    status: 'failed',
+                    error: 'Corrupt Akai sector',
+                    output: {
+                        lines: [
+                            { lineNumber: 1, stream: 'STDOUT', text: 'Analyzing: Akai.iso' },
+                            { lineNumber: 2, stream: 'STDERR', text: 'IOException: corrupt sector' },
+                        ],
+                        totalLineCount: 2,
+                        truncated: false,
+                    },
+                };
+            }),
+            cancel: vi.fn(),
+        } as unknown as JobController;
+        const picker = new PickerController((req) => {
+            if (req) {
+                picker.finish({
+                    kind: 'server-file',
+                    displayName: 'Akai.iso',
+                    reference: { rootId: 'ws-1', relativePath: 'Akai.iso' },
+                });
+            }
+        });
+        const workflow = new ConvertWithMossImportWorkflow({
+            transport,
+            jobs,
+            picker,
+            packageBatchImport: { openStagedConvertWithMoss: vi.fn() } as unknown as PackageBatchImportWorkflow,
+            isDesktop: false,
+            setStatus: vi.fn(),
+        });
+
+        workflow.open(sf2Format, null, 'HD00.hds');
+        await workflow.chooseFiles();
+        await workflow.start();
+
+        expect(workflow.request?.phase).toBe('error');
+        expect(workflow.request?.stagingCleanedUp).toBe(true);
+        expect(workflow.request?.consoleLines.map((line) => line.text)).toEqual([
+            'Analyzing: Akai.iso',
+            'IOException: corrupt sector',
+        ]);
+    });
+
+    it('surfaces handoff failures in error phase with retained console and releases staging', async () => {
+        const transport = {
+            connectionMode: 'remote',
+            startConvertWithMossImport: vi.fn().mockResolvedValue({
+                jobId: 102,
+                kind: 'convert_with_moss.import',
+                status: 'running',
+            }),
+            releaseConvertWithMossStagedImport: vi.fn().mockResolvedValue(undefined),
+        } as unknown as ImageTransport;
+        const jobs = {
+            run: vi.fn(async (start) => {
+                const job = await start();
+                return {
+                    ...job,
+                    status: 'completed',
+                    result: sampleResult,
+                    output: {
+                        lines: [{ lineNumber: 1, stream: 'STDOUT', text: 'Done converting' }],
+                        totalLineCount: 1,
+                        truncated: false,
+                    },
+                };
+            }),
+            cancel: vi.fn(),
+        } as unknown as JobController;
+        const picker = new PickerController((req) => {
+            if (req) {
+                picker.finish({
+                    kind: 'server-file',
+                    displayName: 'Synth.sf2',
+                    reference: { rootId: 'ws-1', relativePath: 'Synth.sf2' },
+                });
+            }
+        });
+        const setStatus = vi.fn();
+        const workflow = new ConvertWithMossImportWorkflow({
+            transport,
+            jobs,
+            picker,
+            packageBatchImport: {
+                openStagedConvertWithMoss: vi.fn(() => {
+                    throw new Error('Target image closed');
+                }),
+            } as unknown as PackageBatchImportWorkflow,
+            isDesktop: false,
+            setStatus,
+        });
+
+        workflow.open(sf2Format, null, 'HD00.hds');
+        await workflow.chooseFiles();
+        await workflow.start();
+
+        expect(workflow.request?.phase).toBe('error');
+        expect(workflow.request?.error).toBe('Target image closed');
+        expect(workflow.request?.stagingCleanedUp).toBe(true);
+        expect(workflow.request?.consoleLines.map((line) => line.text)).toEqual(['Done converting']);
+        expect(transport.releaseConvertWithMossStagedImport).toHaveBeenCalledWith('staged-cwm-1');
+        expect(setStatus).toHaveBeenCalledWith('Target image closed');
     });
 });

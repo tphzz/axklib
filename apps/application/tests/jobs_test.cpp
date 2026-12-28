@@ -998,4 +998,81 @@ TEST(JobManager, ShutdownCancelsRunningWorkAndRejectsNewAdmission) {
     EXPECT_TRUE(rejected.error().retryable);
 }
 
+TEST(JobManager, StreamsBoundedCoalescedConsoleOutputAndFlushesOnCompletion) {
+    auto registry = test_registry([&](const nlohmann::json &, const axk::app::OperationContext &context) {
+        for (int i = 1; i <= 550; ++i) {
+            if (context.output) {
+                const auto stream =
+                    (i % 50 == 0) ? axk::app::JobOutputStream::stderr_stream : axk::app::JobOutputStream::stdout_stream;
+                context.output(stream, "line-" + std::to_string(i));
+            }
+        }
+        return axk::app::Result<nlohmann::json>{nlohmann::json{{"ok", true}}};
+    });
+    axk::app::JobManager jobs{registry, 1U, 1U, 4U, 64U};
+    std::vector<axk::app::JobOutputLine> streamed;
+    std::mutex streamed_mutex;
+    const auto sub = jobs.subscribe([&](const axk::app::JobEvent &event) {
+        const std::scoped_lock lock{streamed_mutex};
+        streamed.insert(streamed.end(), event.output_lines.begin(), event.output_lines.end());
+    });
+    const auto context = axk::app::OperationContext{
+        .owner_id = "owner", .request_id = "out-1", .cancellation = {}, .progress = nullptr, .display_path = {}};
+    const auto submitted = jobs.submit("test.job", {}, context);
+    ASSERT_TRUE(submitted);
+    const auto terminal = wait_terminal(jobs, submitted->job_id);
+    jobs.unsubscribe(sub);
+
+    ASSERT_EQ(terminal.state, axk::app::JobState::completed);
+    ASSERT_TRUE(terminal.output.has_value());
+    EXPECT_EQ(terminal.output->total_line_count, 550U);
+    EXPECT_TRUE(terminal.output->truncated);
+    EXPECT_EQ(terminal.output->lines.size(), 500U);
+    EXPECT_EQ(terminal.output->lines.front().line_number, 51U);
+    EXPECT_EQ(terminal.output->lines.back().line_number, 550U);
+    EXPECT_EQ(terminal.output->lines.back().stream, axk::app::JobOutputStream::stderr_stream);
+    EXPECT_EQ(terminal.output->lines.back().text, "line-550");
+
+    // Every single emitted line (1..550) must have been delivered via coalesced events + terminal flush.
+    const std::scoped_lock lock{streamed_mutex};
+    ASSERT_EQ(streamed.size(), 550U);
+    EXPECT_EQ(streamed.front().line_number, 1U);
+    EXPECT_EQ(streamed.back().line_number, 550U);
+}
+
+TEST(JobManager, SanitizesInvalidUtf8AndTruncatesMultiByteLinesSafelyForJsonDump) {
+    auto registry = test_registry([&](const nlohmann::json &, const axk::app::OperationContext &context) {
+        if (context.output) {
+            // Invalid UTF-8 lead/continuation bytes, overlong sequence, control characters, and >512B multi-byte line.
+            const std::string bad_bytes = std::string{"Patch\x07\t"} + "\xFF\xFE\x80\xC0\xAF" + " Caf\xC3\xA9";
+            context.output(axk::app::JobOutputStream::stdout_stream, bad_bytes);
+
+            std::string long_utf8;
+            for (int i = 0; i < 200; ++i)
+                long_utf8 += "\xE2\x9C\x93"; // 3-byte U+2713 CHECK MARK -> 600 bytes
+            context.output(axk::app::JobOutputStream::stderr_stream, long_utf8);
+        }
+        return axk::app::Result<nlohmann::json>{nlohmann::json{{"ok", true}}};
+    });
+    axk::app::JobManager jobs{registry, 1U, 1U, 4U, 16U};
+    const auto context = axk::app::OperationContext{
+        .owner_id = "owner", .request_id = "out-utf8", .cancellation = {}, .progress = nullptr, .display_path = {}};
+    const auto submitted = jobs.submit("test.job", {}, context);
+    ASSERT_TRUE(submitted);
+    const auto terminal = wait_terminal(jobs, submitted->job_id);
+    ASSERT_EQ(terminal.state, axk::app::JobState::completed);
+    ASSERT_TRUE(terminal.output.has_value());
+    ASSERT_EQ(terminal.output->lines.size(), 2U);
+
+    for (const auto &line : terminal.output->lines) {
+        EXPECT_LE(line.text.size(), 512U);
+        const auto payload = nlohmann::json{{"text", line.text}};
+        EXPECT_NO_THROW((void)payload.dump());
+    }
+    EXPECT_NE(terminal.output->lines[0].text.find("\xEF\xBF\xBD"), std::string::npos);
+    EXPECT_NE(terminal.output->lines[0].text.find("Caf\xC3\xA9"), std::string::npos);
+    EXPECT_EQ(terminal.output->lines[0].text.find('\x07'), std::string::npos);
+    EXPECT_TRUE(terminal.output->lines[1].text.ends_with("..."));
+}
+
 } // namespace

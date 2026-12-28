@@ -145,11 +145,12 @@ axk::app::bind_session_package_operations(OperationRegistry &registry, const San
                                     operation_error("staged_import_not_found",
                                                     "Staged ConvertWithMoss import storage is not configured."));
                             }
-                            auto cloned = convert_with_moss_staging->clone_package(
-                                staged->staged_import_id, staged->staged_package_id, context.owner_id);
-                            if (!cloned)
-                                return std::unexpected(cloned.error());
-                            loaded_package.emplace(std::move(*cloned));
+                            auto built = convert_with_moss_staging->build_selection_package(
+                                staged->staged_import_id, staged->staged_item_ids, context.owner_id,
+                                context.cancellation);
+                            if (!built)
+                                return std::unexpected(built.error());
+                            loaded_package.emplace(std::move(*built));
                         } else {
                             auto resolved = resolve_package(source, context.owner_id, sandbox, uploads);
                             if (!resolved)

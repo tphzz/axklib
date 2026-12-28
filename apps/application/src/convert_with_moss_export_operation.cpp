@@ -447,6 +447,8 @@ Result<void> bind_export_operation(OperationRegistry &registry, const Sandbox &s
 
                 report_percent(context, axk::ProgressPhase::writing, 10U,
                                "Building temporary A-Series image for ConvertWithMoss");
+                emit_job_output(context, JobOutputStream::stdout_stream,
+                                "[axklib] Building temporary A-Series image for ConvertWithMoss…");
                 auto populated_hds = synthesize_temporary_hds(*bundle, *run_dir, input_dir, context);
                 if (!populated_hds)
                     return std::unexpected(populated_hds.error());
@@ -461,6 +463,7 @@ Result<void> bind_export_operation(OperationRegistry &registry, const Sandbox &s
                                      destination_format,
                                      axk::text::path_to_utf8(*populated_hds),
                                      axk::text::path_to_utf8(output_dir)};
+                cli_req.command_summary = "[axklib] Running ConvertWithMoss (-s aseries -d " + destination_format + ")";
                 cli_req.progress_phase = axk::ProgressPhase::exporting;
                 cli_req.progress_start = 20U;
                 cli_req.progress_end = 90U;
@@ -485,6 +488,8 @@ Result<void> bind_export_operation(OperationRegistry &registry, const Sandbox &s
                             {"warnings", std::move(cli_outcome->warnings)}};
 
                 report_percent(context, axk::ProgressPhase::publishing, 92U, "Publishing exported files");
+                emit_job_output(context, JobOutputStream::stdout_stream,
+                                "[axklib] Publishing " + std::to_string(file_count) + " exported file(s)…");
                 if (destination->kind == "WORKSPACE") {
                     if (auto published = sandbox.publish_directory(
                             *destination->workspace_output, destination->overwrite, publish_root, context.cancellation);

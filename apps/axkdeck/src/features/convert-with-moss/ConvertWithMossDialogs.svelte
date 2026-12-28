@@ -28,6 +28,7 @@
             )}
             sampleOutput={importWorkflow.request.sampleOutput}
             libraryName={importWorkflow.request.libraryName}
+            libraryNameAutoFilled={importWorkflow.request.libraryNameAutoFilled}
             error={importWorkflow.request.error}
             onchoosefiles={() => void importWorkflow.chooseFiles()}
             onchoosefolder={() => void importWorkflow.chooseFolder()}
@@ -37,6 +38,9 @@
             oncancel={() => void importWorkflow.cancel()}
         />
     {:else if importWorkflow.request.phase === 'running' || importWorkflow.request.phase === 'error'}
+        {@const libraryPart = importWorkflow.request.libraryName.trim()
+            ? ` · Library: ${importWorkflow.request.libraryName.trim()}`
+            : ''}
         <ConvertWithMossProgressDialog
             mode="import"
             title={importWorkflow.request.phase === 'running'
@@ -46,11 +50,14 @@
             percent={importWorkflow.request.percent}
             phaseLabel={importWorkflow.request.phaseLabel}
             detailLabel={importWorkflow.request.detailLabel}
-            retainedSummary={`Source: ${importWorkflow.selectedSourceLabel()} · Output: ${
+            retainedSummary={`Source: ${importWorkflow.selectedSourceLabel()}${libraryPart} · Output: ${
                 importWorkflow.request.sampleOutput === 'EFFECT1' ? 'Effect 1' : 'Stereo Out'
             }`}
             cancelling={importWorkflow.request.cancelling}
             error={importWorkflow.request.error}
+            consoleLines={importWorkflow.request.consoleLines}
+            consoleTruncated={importWorkflow.request.consoleTruncated}
+            stagingCleanedUp={importWorkflow.request.stagingCleanedUp}
             oncancel={() => void importWorkflow.cancel()}
             onretry={() => importWorkflow.backToPrompt()}
         />
@@ -80,6 +87,8 @@
             retainedSummary={`Source: ${exportWorkflow.request.sourceLabel} · Format: ${exportWorkflow.request.format.label}`}
             cancelling={exportWorkflow.request.cancelling}
             error={exportWorkflow.request.error}
+            consoleLines={exportWorkflow.request.consoleLines}
+            consoleTruncated={exportWorkflow.request.consoleTruncated}
             oncancel={() => void exportWorkflow.cancel()}
             onretry={() => void exportWorkflow.retry()}
         />

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -22,6 +23,7 @@ namespace axk::app {
 enum class HttpMethod : std::uint8_t { get, post };
 enum class ExecutionMode : std::uint8_t { request, job };
 enum class OperationClass : std::uint8_t { read, write };
+enum class JobOutputStream : std::uint8_t { stdout_stream, stderr_stream };
 
 struct OperationDescriptor {
     std::string id;
@@ -47,6 +49,7 @@ struct OperationContext {
     std::function<void(const nlohmann::json &)> diagnostic{};
     std::string mutation_id{};
     std::function<bool(diagnostic_level)> diagnostic_enabled{};
+    std::function<void(JobOutputStream, std::string_view)> output{};
 };
 
 struct OperationEntry {

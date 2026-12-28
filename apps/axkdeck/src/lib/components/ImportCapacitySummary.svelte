@@ -21,7 +21,7 @@
                 return `${report.volumeName}: ${profile.status === 'FITS' ? 'Fits' : 'Does not fit'} · ${profile.peakBytes !== null ? `${formatStoredSize(profile.peakBytes)} peak` : profile.minimumResidentBytes !== null ? `at least ${formatStoredSize(profile.minimumResidentBytes)}` : 'parameter memory unavailable'} / ${formatStoredSize(profile.parameterByteLimit)} · ${profile.peakSlots === null ? 'shared slots unavailable' : `${profile.peakSlots} / ${profile.sharedObjectSlotLimit} shared slots`}${profile.reasons.length ? `. ${profile.reasons.map((reason) => reason.message).join(' ')}` : ''}`;
             })
             .filter(Boolean)
-            .join('\n') ??
+            .join('\n') ||
             'Fresh power-on, Wipe, then full Volume Load. Parameter memory is separate from audio RAM and disk space.',
     );
 </script>
@@ -44,7 +44,8 @@
 
 <style>
     .capacity-summary {
-        height: 34px;
+        min-height: 16px;
+        max-height: 36px;
         min-width: 0;
         overflow: auto;
         white-space: pre-line;

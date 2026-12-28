@@ -3157,12 +3157,17 @@
             "minimum": 1,
             "type": "integer"
           },
-          "packages": {
+          "items": {
             "items": {
-              "$ref": "#/components/schemas/StagedConvertWithMossPackage"
+              "$ref": "#/components/schemas/StagedConvertWithMossItem"
             },
             "minItems": 1,
             "type": "array"
+          },
+          "libraryName": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
           },
           "sourceFormat": {
             "maxLength": 64,
@@ -3174,6 +3179,13 @@
             "minLength": 1,
             "type": "string"
           },
+          "volumes": {
+            "items": {
+              "$ref": "#/components/schemas/StagedConvertWithMossItem"
+            },
+            "minItems": 1,
+            "type": "array"
+          },
           "warnings": {
             "items": {
               "type": "string"
@@ -3184,9 +3196,11 @@
         "required": [
           "stagedImportId",
           "sourceFormat",
+          "libraryName",
           "expiresInSeconds",
           "warnings",
-          "packages"
+          "volumes",
+          "items"
         ],
         "type": "object"
       },
@@ -13966,6 +13980,16 @@
           "operationId": {
             "type": "string"
           },
+          "output": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/JobOutputSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "progress": {
             "oneOf": [
               {
@@ -13994,7 +14018,8 @@
           "latestSequence",
           "progress",
           "result",
-          "error"
+          "error",
+          "output"
         ],
         "type": "object"
       },
@@ -14012,6 +14037,12 @@
           },
           "operationId": {
             "type": "string"
+          },
+          "outputLines": {
+            "items": {
+              "$ref": "#/components/schemas/JobOutputLine"
+            },
+            "type": "array"
           },
           "progress": {
             "oneOf": [
@@ -14057,6 +14088,7 @@
           "timestampUnixMs",
           "state",
           "progress",
+          "outputLines",
           "jobUrl"
         ],
         "type": "object"
@@ -14105,6 +14137,57 @@
           "meta"
         ],
         "type": "object"
+      },
+      "JobOutputLine": {
+        "additionalProperties": false,
+        "properties": {
+          "lineNumber": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "stream": {
+            "$ref": "#/components/schemas/JobOutputStream"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "lineNumber",
+          "stream",
+          "text"
+        ],
+        "type": "object"
+      },
+      "JobOutputSnapshot": {
+        "additionalProperties": false,
+        "properties": {
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/JobOutputLine"
+            },
+            "type": "array"
+          },
+          "totalLineCount": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "lines",
+          "totalLineCount",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "JobOutputStream": {
+        "enum": [
+          "STDOUT",
+          "STDERR"
+        ]
       },
       "JobProgress": {
         "additionalProperties": false,
@@ -17815,27 +17898,143 @@
         ],
         "type": "object"
       },
-      "StagedConvertWithMossPackage": {
+      "StagedConvertWithMossItem": {
         "additionalProperties": false,
         "properties": {
-          "inspection": {
-            "$ref": "#/components/schemas/PackageInspection"
+          "displayName": {
+            "type": "string"
+          },
+          "issues": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "fatal": {
+                  "type": "boolean"
+                },
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "message",
+                "fatal"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "objectCount": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "objectCounts": {
+            "$ref": "#/components/schemas/StagedConvertWithMossObjectCounts"
+          },
+          "packageKind": {
+            "enum": [
+              "VOLUME",
+              "PROGRAM",
+              "SBAC",
+              "SBNK",
+              "SMPL",
+              "SEQUENCE",
+              "BUNDLE"
+            ]
+          },
+          "parentVolumeItemId": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rootKind": {
+            "enum": [
+              "VOLUME",
+              "PROG",
+              "SBAC",
+              "SBNK",
+              "SMPL",
+              "SEQU"
+            ]
           },
           "sourceFilename": {
             "maxLength": 256,
             "minLength": 1,
             "type": "string"
           },
-          "stagedPackageId": {
+          "sourceImageIndex": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sourceVolumeName": {
+            "type": "string"
+          },
+          "stagedItemId": {
             "maxLength": 64,
             "minLength": 1,
             "type": "string"
+          },
+          "totalPayloadBytes": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "valid": {
+            "type": "boolean"
           }
         },
         "required": [
-          "stagedPackageId",
+          "stagedItemId",
+          "sourceImageIndex",
           "sourceFilename",
-          "inspection"
+          "packageKind",
+          "rootKind",
+          "displayName",
+          "sourceVolumeName",
+          "parentVolumeItemId",
+          "objectCount",
+          "objectCounts",
+          "totalPayloadBytes",
+          "valid",
+          "issues"
+        ],
+        "type": "object"
+      },
+      "StagedConvertWithMossObjectCounts": {
+        "additionalProperties": false,
+        "properties": {
+          "programs": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sampleBanks": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "samples": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sequences": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "waveData": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "programs",
+          "sampleBanks",
+          "samples",
+          "waveData",
+          "sequences"
         ],
         "type": "object"
       },
@@ -17847,15 +18046,20 @@
             "minLength": 1,
             "type": "string"
           },
-          "stagedPackageId": {
-            "maxLength": 64,
-            "minLength": 1,
-            "type": "string"
+          "stagedItemIds": {
+            "items": {
+              "maxLength": 64,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 1024,
+            "minItems": 1,
+            "type": "array"
           }
         },
         "required": [
           "stagedImportId",
-          "stagedPackageId"
+          "stagedItemIds"
         ],
         "type": "object"
       },
@@ -20391,6 +20595,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -20412,6 +20621,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -20904,6 +21118,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -20925,6 +21144,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -21267,6 +21491,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -21288,6 +21517,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -21636,6 +21870,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -21657,6 +21896,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -22150,6 +22394,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -22171,6 +22420,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -22565,6 +22819,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -22586,6 +22845,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -23001,6 +23265,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -23022,6 +23291,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -23709,6 +23983,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -23730,6 +24009,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -24068,6 +24352,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -24089,6 +24378,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -24427,6 +24721,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -24448,6 +24747,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -25843,6 +26147,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -25864,6 +26173,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -26203,6 +26517,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -26224,6 +26543,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -26565,6 +26889,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -26586,6 +26915,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -27316,6 +27650,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -27337,6 +27676,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -29264,6 +29608,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -29285,6 +29634,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -29637,6 +29991,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -29658,6 +30017,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -30398,6 +30762,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -30419,6 +30788,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -31108,6 +31482,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -31129,6 +31508,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -32043,6 +32427,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -32064,6 +32453,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -34011,6 +34405,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -34032,6 +34431,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -34811,6 +35215,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -34832,6 +35241,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -35572,6 +35986,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -35593,6 +36012,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -36306,6 +36730,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -36327,6 +36756,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -36675,6 +37109,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -36696,6 +37135,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -37474,6 +37918,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -37495,6 +37944,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -38257,6 +38711,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -38278,6 +38737,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -38996,6 +39460,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -39017,6 +39486,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -40088,6 +40562,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -40109,6 +40588,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -41187,6 +41671,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -41208,6 +41697,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -41916,6 +42410,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -41937,6 +42436,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -42671,6 +43175,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -42692,6 +43201,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -43045,6 +43559,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -43066,6 +43585,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -43412,6 +43936,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -43433,6 +43962,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -44166,6 +44700,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -44187,6 +44726,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -44539,6 +45083,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -44560,6 +45109,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -45690,6 +46244,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -45711,6 +46270,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -46060,6 +46624,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -46081,6 +46650,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -46804,6 +47378,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -46825,6 +47404,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -47564,6 +48148,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -47585,6 +48174,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -49094,6 +49688,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -49115,6 +49714,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -49460,6 +50064,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -49481,6 +50090,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -52113,6 +52727,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -52134,6 +52753,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -53223,6 +53847,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -53244,6 +53873,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -54405,6 +55039,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -54426,6 +55065,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -54771,6 +55415,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -54792,6 +55441,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -55138,6 +55792,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -55159,6 +55818,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -55505,6 +56169,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -55526,6 +56195,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -55872,6 +56546,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -55893,6 +56572,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -56239,6 +56923,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -56260,6 +56949,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -56606,6 +57300,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -56627,6 +57326,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -57021,6 +57725,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -57042,6 +57751,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -57396,6 +58110,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",
@@ -57417,6 +58136,11 @@
                         "jobId": "x",
                         "latestSequence": 1,
                         "operationId": "x",
+                        "output": {
+                          "lines": [],
+                          "totalLineCount": 0,
+                          "truncated": false
+                        },
                         "progress": {
                           "completed": 0,
                           "message": "x",

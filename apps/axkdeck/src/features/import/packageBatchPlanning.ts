@@ -1,3 +1,4 @@
+import { stagedConvertWithMossPackageLocation } from '../../lib/storageLocations';
 import type {
     ImageSessionPackageImportDestination,
     ImageSessionPackageImportPlan,
@@ -5,8 +6,13 @@ import type {
     PackageProgramSlotAssignment,
     PackageRename,
 } from '../../lib/transport';
-import type { BatchPackageItem, PackageBatchImportRequest } from './packageBatchTypes';
-import { importDestination, suggestedPackageVolumeName, type ImportDestinations } from './packageDestinations';
+import type {
+    BatchPackageItem,
+    PackageBatchDestinationStrategy,
+    PackageBatchImportRequest,
+    StagedConvertWithMossOrigin,
+} from './packageBatchTypes';
+import { importDestination, type ImportDestinations } from './packageDestinations';
 
 export interface BatchPlanArguments {
     destination: ImageSessionPackageImportDestination;
@@ -22,18 +28,122 @@ export function batchDecisionKey(itemId: string, nodeId: string): string {
 export function separateVolumesAvailable(items: readonly BatchPackageItem[]): boolean {
     return (
         items.length > 0 &&
-        items.every(
-            (item) =>
-                item.inspection.packageKind === 'VOLUME' &&
-                item.inspection.roots.length === 1 &&
-                item.inspection.roots[0]?.kind === 'VOLUME',
-        )
+        items.every((item) => item.summary.packageKind === 'VOLUME' && item.summary.rootKind === 'VOLUME')
     );
 }
 
 export function suggestedSharedVolumeName(items: readonly BatchPackageItem[]): string {
     const selected = items.filter((item) => item.selected);
-    return selected.length === 1 ? suggestedPackageVolumeName(selected[0].sourceName, selected[0].inspection) : '';
+    if (selected.length !== 1) return '';
+    const first = selected[0]!;
+    if (first.summary.stagedItemId !== null) {
+        return (first.summary.rootDisplayName || first.summary.sourceVolumeName).trim().slice(0, 16);
+    }
+    const extension = first.sourceName.split('.').pop()?.toLowerCase() ?? '';
+    if (extension !== 'a3k' && extension !== 'axkvol') return '';
+    return first.summary.rootDisplayName.trim().slice(0, 16);
+}
+
+export function isCompiledConvertWithMossSelection(
+    origin: StagedConvertWithMossOrigin | null | undefined,
+    strategy: PackageBatchDestinationStrategy,
+): boolean {
+    return Boolean(origin && strategy === 'shared');
+}
+
+export function batchSelectionPlanKey(
+    origin: StagedConvertWithMossOrigin | null | undefined,
+    strategy: PackageBatchDestinationStrategy,
+    selectedItems: readonly BatchPackageItem[],
+): string {
+    if (origin && strategy === 'shared') {
+        return `cwm-shared:${origin.stagedImportId}:${origin.granularity}:${selectedItems
+            .map((item) => item.summary.stagedItemId ?? item.id)
+            .join(',')}`;
+    }
+    return `direct:${strategy}:${selectedItems.map((item) => item.id).join(',')}`;
+}
+
+export const maxCompiledStagedItemsPerImage = 1024;
+
+export function compiledSelectionExceedsLimit(
+    origin: StagedConvertWithMossOrigin | null | undefined,
+    strategy: PackageBatchDestinationStrategy,
+    selectedItems: readonly BatchPackageItem[],
+): boolean {
+    if (!isCompiledConvertWithMossSelection(origin, strategy)) return false;
+    const counts = new Map<number, number>();
+    for (const item of selectedItems) {
+        const imageIndex = item.summary.sourceImageIndex ?? 0;
+        const next = (counts.get(imageIndex) ?? 0) + 1;
+        if (next > maxCompiledStagedItemsPerImage) return true;
+        counts.set(imageIndex, next);
+    }
+    return false;
+}
+
+export function buildPlannedBatchTargets(
+    origin: StagedConvertWithMossOrigin | null | undefined,
+    strategy: PackageBatchDestinationStrategy,
+    selectedItems: readonly BatchPackageItem[],
+): BatchPackageItem[] {
+    if (!origin || strategy !== 'shared') {
+        return [...selectedItems];
+    }
+    const groups = new Map<number, BatchPackageItem[]>();
+    for (const item of selectedItems) {
+        const imageIndex = item.summary.sourceImageIndex ?? 0;
+        let list = groups.get(imageIndex);
+        if (!list) {
+            list = [];
+            groups.set(imageIndex, list);
+        }
+        list.push(item);
+    }
+    const itemsArePrograms = origin.items.some((entry) => entry.rootKind === 'PROG');
+    const noun = origin.granularity === 'volumes' ? 'volumes' : itemsArePrograms ? 'programs' : 'items';
+    return Array.from(groups.entries()).map(([imageIndex, groupItems]) => {
+        const stagedItemIds = groupItems
+            .map((item) => item.summary.stagedItemId)
+            .filter((id): id is string => Boolean(id));
+        const bundleId = `cwm-bundle-${imageIndex}`;
+        const label =
+            groupItems.length === 1
+                ? groupItems[0]!.sourceName
+                : `${origin.libraryName || groupItems[0]!.summary.sourceVolumeName || 'Library'} (${groupItems.length} ${noun})`;
+        return {
+            id: bundleId,
+            selected: true,
+            source: stagedConvertWithMossPackageLocation(origin.stagedImportId, stagedItemIds, label),
+            sourceName: label,
+            summary: {
+                packageId: bundleId,
+                packageKind: 'BUNDLE',
+                rootKind: null,
+                rootDisplayName: label,
+                objectCount: groupItems.reduce((total, item) => total + item.summary.objectCount, 0),
+                objectCounts: null,
+                totalPayloadBytes: groupItems.reduce((total, item) => total + item.summary.totalPayloadBytes, 0),
+                sourceVolumeName: groupItems[0]!.summary.sourceVolumeName,
+                sourceImageIndex: imageIndex,
+                stagedItemId: null,
+                valid: groupItems.every((item) => item.summary.valid),
+            },
+            upload: null,
+            localPath: null,
+        };
+    });
+}
+
+export function filterBatchItems(items: readonly BatchPackageItem[], query: string): BatchPackageItem[] {
+    const needle = query.trim().toLocaleLowerCase();
+    if (!needle) return [...items];
+    return items.filter(
+        (item) =>
+            item.sourceName.toLocaleLowerCase().includes(needle) ||
+            item.summary.rootDisplayName.toLocaleLowerCase().includes(needle) ||
+            item.summary.sourceVolumeName.toLocaleLowerCase().includes(needle),
+    );
 }
 
 export function batchDestinationName(request: PackageBatchImportRequest, itemId: string): string {
@@ -47,7 +157,7 @@ export function batchDestinationName(request: PackageBatchImportRequest, itemId:
         (!request.hasUnvalidatedChanges && packageIndex >= 0
             ? request.plan?.packages.find((candidate) => candidate.packageIndex === packageIndex)?.destinationVolumeName
             : undefined) ??
-        item.inspection.roots[0]?.displayName ??
+        item.summary.rootDisplayName ??
         ''
     );
 }
@@ -76,7 +186,7 @@ export function normalizedBatchDestination(
 
 export function batchPlanArguments(
     request: PackageBatchImportRequest,
-    selectedItems: BatchPackageItem[],
+    planTargets: BatchPackageItem[],
 ): BatchPlanArguments | null {
     const sharedDestination = importDestination(
         request.destinationMode,
@@ -86,11 +196,11 @@ export function batchPlanArguments(
     if (
         request.destinationPartitionIndex === null ||
         (request.destinationStrategy === 'shared' && !sharedDestination) ||
-        (request.destinationStrategy === 'separate' && !separateVolumesAvailable(selectedItems))
+        (request.destinationStrategy === 'separate' && !separateVolumesAvailable(planTargets))
     ) {
         return null;
     }
-    const packageEntries = new Map(selectedItems.map((item, packageIndex) => [item.id, packageIndex]));
+    const packageEntries = new Map(planTargets.map((item, packageIndex) => [item.id, packageIndex]));
     const decisions = <T, R>(
         values: Record<string, T>,
         convert: (packageIndex: number, nodeId: string, value: T) => R,
@@ -102,7 +212,7 @@ export function batchPlanArguments(
                 ? []
                 : [convert(packageIndex, key.slice(separator + 1), value)];
         });
-    const volumeNameOverrides = selectedItems
+    const volumeNameOverrides = planTargets
         .map((item, packageIndex) => ({
             packageIndex,
             volumeName: request.volumeNames[item.id]?.trim() ?? '',
@@ -142,25 +252,25 @@ export function batchPlanArguments(
 
 export function mergeBatchPlanSuggestions(
     request: PackageBatchImportRequest,
-    selectedItems: BatchPackageItem[],
+    planTargets: BatchPackageItem[],
     plan: ImageSessionPackageImportPlan,
 ): Pick<PackageBatchImportRequest, 'volumeNames' | 'renames' | 'programSlots'> & { suggestedSlotsAdded: boolean } {
     const volumeNames = { ...request.volumeNames };
     for (const summary of plan.packages) {
-        const item = selectedItems[summary.packageIndex];
+        const item = planTargets[summary.packageIndex];
         if (item) volumeNames[item.id] ??= summary.destinationVolumeName;
     }
     const placementKeys = new Set(
         plan.programSlotPlacements.flatMap((placement) =>
             placement.mappings.flatMap((mapping) => {
-                const item = selectedItems[mapping.packageIndex];
+                const item = planTargets[mapping.packageIndex];
                 return item ? [batchDecisionKey(item.id, mapping.nodeId)] : [];
             }),
         ),
     );
     const renames = Object.fromEntries(Object.entries(request.renames).filter(([key]) => !placementKeys.has(key)));
     for (const action of plan.actions) {
-        const item = selectedItems[action.packageIndex];
+        const item = planTargets[action.packageIndex];
         if (!item) continue;
         const key = batchDecisionKey(item.id, action.nodeId);
         if (
@@ -177,7 +287,7 @@ export function mergeBatchPlanSuggestions(
     let suggestedSlotsAdded = false;
     for (const placement of plan.programSlotPlacements) {
         for (const mapping of placement.mappings) {
-            const item = selectedItems[mapping.packageIndex];
+            const item = planTargets[mapping.packageIndex];
             if (!item) continue;
             const key = batchDecisionKey(item.id, mapping.nodeId);
             if (programSlots[key] === undefined) {
@@ -187,4 +297,75 @@ export function mergeBatchPlanSuggestions(
         }
     }
     return { volumeNames, renames, programSlots, suggestedSlotsAdded };
+}
+
+export function applySelectionToRequest(
+    request: PackageBatchImportRequest,
+    items: BatchPackageItem[],
+): PackageBatchImportRequest {
+    const nextStrategy =
+        request.destinationStrategy === 'separate' && !separateVolumesAvailable(items.filter((e) => e.selected))
+            ? 'shared'
+            : request.destinationStrategy;
+    const resetCompiledDecisions = isCompiledConvertWithMossSelection(
+        request.stagedConvertWithMossOrigin,
+        nextStrategy,
+    );
+    return {
+        ...request,
+        items,
+        destinationStrategy: nextStrategy,
+        ...(resetCompiledDecisions
+            ? {
+                  renames: {},
+                  programSlots: {},
+                  opaqueSequenceActions: {},
+              }
+            : {}),
+        hasUnvalidatedChanges: true,
+        error: '',
+    };
+}
+
+export function applyProgramStartToRequest(
+    request: PackageBatchImportRequest,
+    placementId: string,
+    start: number,
+): PackageBatchImportRequest | null {
+    if (request.status !== 'ready' || !Number.isInteger(start)) return null;
+    const placement = request.plan?.programSlotPlacements.find((candidate) => candidate.placementId === placementId);
+    if (!placement || placement.mode !== 'CONTIGUOUS' || start < 1 || start + placement.requiredSlotCount - 1 > 128) {
+        return null;
+    }
+    const planTargets =
+        request.plannedPackages.length > 0 ? request.plannedPackages : request.items.filter((item) => item.selected);
+    const programSlots = { ...request.programSlots };
+    for (const [offset, mapping] of placement.mappings.entries()) {
+        const item = planTargets[mapping.packageIndex];
+        if (item) programSlots[batchDecisionKey(item.id, mapping.nodeId)] = start + offset;
+    }
+    return { ...request, programSlots, hasUnvalidatedChanges: true };
+}
+
+export function applyDestinationUpdateToRequest(
+    request: PackageBatchImportRequest,
+    update: Partial<
+        Pick<
+            PackageBatchImportRequest,
+            'destinationStrategy' | 'destinationMode' | 'destinationPartitionIndex' | 'destinationVolumeName'
+        >
+    >,
+): PackageBatchImportRequest {
+    return {
+        ...request,
+        ...update,
+        plan: null,
+        plannedPackages: [],
+        plannedSelectionKey: null,
+        renames: {},
+        programSlots: {},
+        hasUnvalidatedChanges: true,
+        status: request.items.length > 0 ? ('ready' as const) : request.status,
+        error: '',
+    };
 }

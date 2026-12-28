@@ -10,6 +10,7 @@
         sourceIsDirectory: boolean;
         sampleOutput: ConvertWithMossSampleOutput;
         libraryName: string;
+        libraryNameAutoFilled?: boolean;
         error: string;
         onchoosefiles: () => void;
         onchoosefolder: () => void;
@@ -26,6 +27,7 @@
         sourceIsDirectory,
         sampleOutput,
         libraryName,
+        libraryNameAutoFilled = false,
         error,
         onchoosefiles,
         onchoosefolder,
@@ -107,18 +109,28 @@
                     </div>
                 </div>
 
-                <label class="cwm-field">
-                    <span>Library name (optional)</span>
+                <div class="cwm-field">
+                    <div class="cwm-field-header">
+                        <label for="cwm-library-name-input">Library name</label>
+                        {#if libraryNameAutoFilled && libraryName.trim()}
+                            <span class="cwm-autofill-cue">Auto-filled from source</span>
+                        {/if}
+                    </div>
                     <input
+                        id="cwm-library-name-input"
                         class="dialog-field-control"
-                        aria-label="Library name"
+                        aria-describedby="cwm-library-name-hint"
                         type="text"
                         maxlength="64"
                         value={libraryName}
-                        placeholder="Leave blank to use source folder name"
+                        placeholder={canSubmit ? 'Enter library name' : 'Derived from source'}
                         oninput={(event) => onlibraryname((event.currentTarget as HTMLInputElement).value)}
                     />
-                </label>
+                    <small id="cwm-library-name-hint" class="cwm-field-hint">
+                        ConvertWithMoss packs converted programs into a combined A-Series disk image with shared
+                        waveforms deduplicated (128 programs per volume).
+                    </small>
+                </div>
 
                 {#if error}
                     <div class="cwm-error-banner" role="alert">
@@ -186,6 +198,23 @@
         gap: 6px;
         color: var(--color-text-muted);
         font-size: var(--dialog-label-font-size);
+    }
+    .cwm-field-header {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 8px;
+    }
+    .cwm-autofill-cue {
+        color: var(--color-accent);
+        font-size: var(--dialog-metadata-font-size);
+        font-weight: 500;
+    }
+    .cwm-field-hint {
+        margin: 0;
+        color: var(--color-text-muted);
+        font-size: var(--dialog-metadata-font-size);
+        line-height: 1.4;
     }
     .cwm-source-buttons {
         display: flex;

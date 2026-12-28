@@ -53,6 +53,7 @@ describe('ConvertWithMoss dialogs', () => {
             sourceIsDirectory: false,
             sampleOutput: 'EFFECT1',
             libraryName: 'Strings',
+            libraryNameAutoFilled: true,
             error: '',
             onchoosefiles,
             onchoosefolder,
@@ -62,12 +63,13 @@ describe('ConvertWithMoss dialogs', () => {
             oncancel,
         });
 
+        expect(screen.getByText('Auto-filled from source')).toBeTruthy();
         expect(submitButton.disabled).toBe(false);
         await fireEvent.click(submitButton);
         expect(onconfirm).toHaveBeenCalledOnce();
     });
 
-    it('renders running determinate progress and error recovery states in ConvertWithMossProgressDialog', async () => {
+    it('renders running determinate progress, live collapsible console output, and error recovery states in ConvertWithMossProgressDialog', async () => {
         const oncancel = vi.fn();
         const onretry = vi.fn();
 
@@ -82,6 +84,11 @@ describe('ConvertWithMoss dialogs', () => {
                 retainedSummary: 'Source: GrandPiano.sf2 · Output: Stereo Out',
                 cancelling: false,
                 error: '',
+                consoleLines: [
+                    { lineNumber: 1, stream: 'STDOUT', text: 'Analyzing: GrandPiano.sf2' },
+                    { lineNumber: 2, stream: 'STDERR', text: 'Clamped loop end' },
+                ],
+                consoleTruncated: false,
                 oncancel,
                 onretry,
             },
@@ -90,6 +97,12 @@ describe('ConvertWithMoss dialogs', () => {
         expect(screen.getByText('62%')).toBeTruthy();
         const progress = screen.getByRole('progressbar') as HTMLProgressElement;
         expect(progress.value).toBe(62);
+        expect(screen.getByRole('log').textContent).toContain('Analyzing: GrandPiano.sf2');
+        expect(screen.getByRole('log').textContent).toContain('[stderr] Clamped loop end');
+        await fireEvent.click(screen.getByRole('button', { name: 'Hide' }));
+        expect(screen.queryByRole('log')).toBeNull();
+        await fireEvent.click(screen.getByRole('button', { name: 'Show' }));
+        expect(screen.getByRole('log')).toBeTruthy();
         expect((screen.getByRole('button', { name: 'Close' }) as HTMLButtonElement).disabled).toBe(false);
         await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
         expect(oncancel).toHaveBeenCalledOnce();
@@ -104,11 +117,19 @@ describe('ConvertWithMoss dialogs', () => {
             retainedSummary: 'Source: GrandPiano.sf2 · Output: Stereo Out',
             cancelling: false,
             error: 'ConvertWithMoss exited with code 1: Unsupported compressed sample.',
+            consoleLines: [
+                { lineNumber: 1, stream: 'STDOUT', text: 'Analyzing: GrandPiano.sf2' },
+                { lineNumber: 2, stream: 'STDERR', text: 'IOException: Unsupported compressed sample' },
+            ],
+            consoleTruncated: false,
+            stagingCleanedUp: false,
             oncancel,
             onretry,
         });
 
         expect(screen.getByRole('alert').textContent).toContain('Unsupported compressed sample.');
+        expect(screen.getByRole('alert').textContent).not.toContain('cleaned up automatically');
+        expect(screen.getByRole('log').textContent).toContain('IOException: Unsupported compressed sample');
         expect(screen.getByText('Retained selection')).toBeTruthy();
         expect(screen.getByText('Source: GrandPiano.sf2 · Output: Stereo Out')).toBeTruthy();
         await waitFor(() => {

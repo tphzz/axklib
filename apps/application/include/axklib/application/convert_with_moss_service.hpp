@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -32,11 +33,36 @@ struct ConvertWithMossRuntimeConfig {
 
 using ConvertWithMossRuntimeProvider = std::function<Result<ConvertWithMossRuntimeConfig>(const CancellationToken &)>;
 
-struct StagedConvertWithMossPackage {
-    std::string staged_package_id;
+struct StagedConvertWithMossObjectCounts {
+    std::size_t programs{};
+    std::size_t sample_banks{};
+    std::size_t samples{};
+    std::size_t wave_data{};
+    std::size_t sequences{};
+};
+
+struct StagedConvertWithMossItem {
+    std::string staged_item_id;
+    std::size_t source_image_index{};
     std::string source_filename;
-    axk::PortablePackage package;
-    std::uint64_t retained_payload_bytes{};
+    axk::PackageKind package_kind{axk::PackageKind::volume};
+    axk::PackageRootKind root_kind{axk::PackageRootKind::volume};
+    std::string display_name;
+    std::string source_volume_name;
+    std::optional<std::string> parent_volume_item_id;
+    axk::PackageRootSelector selector;
+    std::size_t object_count{};
+    StagedConvertWithMossObjectCounts object_counts;
+    std::uint64_t total_payload_bytes{};
+    bool valid{true};
+    std::vector<axk::PackageIssue> issues;
+};
+
+struct StagedConvertWithMossImportData {
+    std::filesystem::path run_directory;
+    std::vector<std::filesystem::path> hds_files;
+    std::uint64_t total_disk_bytes{};
+    std::vector<StagedConvertWithMossItem> items;
 };
 
 struct StoredConvertWithMossImport {
@@ -51,17 +77,18 @@ class ConvertWithMossStagingStore {
     explicit ConvertWithMossStagingStore(std::chrono::seconds retention = std::chrono::minutes{30},
                                          std::size_t maximum_imports_per_owner = 16U,
                                          std::size_t maximum_total_imports = 32U,
-                                         std::uint64_t maximum_retained_bytes = 1024ULL * 1024ULL * 1024ULL);
+                                         std::uint64_t maximum_retained_bytes = 4ULL * 1024ULL * 1024ULL * 1024ULL);
     ~ConvertWithMossStagingStore();
     ConvertWithMossStagingStore(const ConvertWithMossStagingStore &) = delete;
     ConvertWithMossStagingStore &operator=(const ConvertWithMossStagingStore &) = delete;
     ConvertWithMossStagingStore(ConvertWithMossStagingStore &&) noexcept;
     ConvertWithMossStagingStore &operator=(ConvertWithMossStagingStore &&) noexcept;
 
-    [[nodiscard]] Result<StoredConvertWithMossImport> store(std::string owner_id,
-                                                            std::vector<StagedConvertWithMossPackage> packages);
-    [[nodiscard]] Result<axk::PortablePackage>
-    clone_package(std::string_view staged_import_id, std::string_view staged_package_id, std::string_view owner_id);
+    [[nodiscard]] Result<StoredConvertWithMossImport> store(std::string owner_id, StagedConvertWithMossImportData data);
+    [[nodiscard]] Result<axk::PortablePackage> build_selection_package(std::string_view staged_import_id,
+                                                                       std::span<const std::string> staged_item_ids,
+                                                                       std::string_view owner_id,
+                                                                       const CancellationToken &cancellation = {});
     [[nodiscard]] Result<void> release(std::string_view staged_import_id, std::string_view owner_id);
     void cleanup_expired();
 

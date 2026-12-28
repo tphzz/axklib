@@ -3134,9 +3134,11 @@ export interface components {
         };
         ConvertWithMossImportResult: {
             expiresInSeconds: number;
-            packages: components['schemas']['StagedConvertWithMossPackage'][];
+            items: components['schemas']['StagedConvertWithMossItem'][];
+            libraryName: string;
             sourceFormat: string;
             stagedImportId: string;
+            volumes: components['schemas']['StagedConvertWithMossItem'][];
             warnings: string[];
         };
         ConvertWithMossImportSource:
@@ -5482,6 +5484,7 @@ export interface components {
             jobId: string;
             latestSequence: number;
             operationId: string;
+            output: components['schemas']['JobOutputSnapshot'] | null;
             progress: components['schemas']['JobProgress'] | null;
             result: unknown;
             /** @enum {unknown} */
@@ -5492,6 +5495,7 @@ export interface components {
             jobId: string;
             jobUrl: string;
             operationId: string;
+            outputLines: components['schemas']['JobOutputLine'][];
             progress: components['schemas']['JobProgress'] | null;
             /** @constant */
             schemaVersion: '1';
@@ -5510,6 +5514,18 @@ export interface components {
                 requestId: string;
             };
         };
+        JobOutputLine: {
+            lineNumber: number;
+            stream: components['schemas']['JobOutputStream'];
+            text: string;
+        };
+        JobOutputSnapshot: {
+            lines: components['schemas']['JobOutputLine'][];
+            totalLineCount: number;
+            truncated: boolean;
+        };
+        /** @enum {unknown} */
+        JobOutputStream: 'STDOUT' | 'STDERR';
         JobProgress: {
             completed: number;
             message: string;
@@ -6287,14 +6303,37 @@ export interface components {
             totalRecordSlots: number;
             usedRecordSlots: number;
         };
-        StagedConvertWithMossPackage: {
-            inspection: components['schemas']['PackageInspection'];
+        StagedConvertWithMossItem: {
+            displayName: string;
+            issues: {
+                code: string;
+                fatal: boolean;
+                message: string;
+            }[];
+            objectCount: number;
+            objectCounts: components['schemas']['StagedConvertWithMossObjectCounts'];
+            /** @enum {unknown} */
+            packageKind: 'VOLUME' | 'PROGRAM' | 'SBAC' | 'SBNK' | 'SMPL' | 'SEQUENCE' | 'BUNDLE';
+            parentVolumeItemId: string | null;
+            /** @enum {unknown} */
+            rootKind: 'VOLUME' | 'PROG' | 'SBAC' | 'SBNK' | 'SMPL' | 'SEQU';
             sourceFilename: string;
-            stagedPackageId: string;
+            sourceImageIndex: number;
+            sourceVolumeName: string;
+            stagedItemId: string;
+            totalPayloadBytes: number;
+            valid: boolean;
+        };
+        StagedConvertWithMossObjectCounts: {
+            programs: number;
+            sampleBanks: number;
+            samples: number;
+            sequences: number;
+            waveData: number;
         };
         StagedConvertWithMossPackageRef: {
             stagedImportId: string;
-            stagedPackageId: string;
+            stagedItemIds: string[];
         };
         Su700ExtraSelection: string[];
         Su700ImportDestination: {

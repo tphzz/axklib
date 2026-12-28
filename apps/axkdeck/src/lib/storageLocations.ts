@@ -38,7 +38,7 @@ export interface ClientUploadLocation {
 
 export interface StagedConvertWithMossPackageLocation {
     kind: 'staged-convert-with-moss';
-    reference: { stagedImportId: string; stagedPackageId: string };
+    reference: { stagedImportId: string; stagedItemIds: string[] };
     displayName: string;
 }
 
@@ -89,12 +89,12 @@ export function clientUploadLocation(
 
 export function stagedConvertWithMossPackageLocation(
     stagedImportId: string,
-    stagedPackageId: string,
+    stagedItemIds: readonly string[],
     displayName: string,
 ): StagedConvertWithMossPackageLocation {
     return {
         kind: 'staged-convert-with-moss',
-        reference: { stagedImportId, stagedPackageId },
+        reference: { stagedImportId, stagedItemIds: [...stagedItemIds] },
         displayName,
     };
 }

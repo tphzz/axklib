@@ -20,6 +20,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <type_traits>
 #include <unordered_map>
@@ -45,6 +46,12 @@ struct axk::app::JobManager::Impl {
         std::optional<nlohmann::json> result;
         std::optional<Error> error;
         std::deque<JobEvent> events;
+        std::deque<JobOutputLine> output_lines;
+        std::size_t retained_output_bytes{};
+        std::uint64_t total_output_lines{};
+        bool output_truncated{};
+        std::vector<JobOutputLine> pending_output_lines;
+        std::optional<Clock::time_point> last_output_emitted_at;
         CancellationSource cancellation;
         bool cancellation_requested{};
         bool preempted{};
@@ -157,18 +164,37 @@ struct axk::app::JobManager::Impl {
         return "job-" + std::move(*suffix);
     }
 
+    static constexpr std::size_t kMaxRetainedOutputLines = 500U;
+    static constexpr std::size_t kMaxRetainedOutputBytes = 64U * 1024U;
+    static constexpr std::size_t kMaxSingleOutputLineBytes = 512U;
+    static constexpr std::size_t kMaxPendingOutputBatchLines = 32U;
+    static constexpr auto kOutputFlushInterval = std::chrono::milliseconds{200};
+
+    static std::string sanitize_output_line(std::string_view raw) {
+        return job_runtime_detail::sanitize_utf8_line(raw, kMaxSingleOutputLineBytes);
+    }
+
     JobSnapshot snapshot(const std::shared_ptr<Record> &record) const {
         const std::scoped_lock lock{record->mutex};
+        std::optional<JobOutputSnapshot> output;
+        if (record->total_output_lines > 0U) {
+            output = JobOutputSnapshot{
+                .lines = std::vector<JobOutputLine>{record->output_lines.begin(), record->output_lines.end()},
+                .total_line_count = record->total_output_lines,
+                .truncated = record->output_truncated};
+        }
         return {.job_id = record->job_id,
                 .operation_id = record->operation_id,
                 .state = record->state,
                 .latest_sequence = record->latest_sequence,
                 .progress = record->progress,
                 .result = record->result,
-                .error = record->error};
+                .error = record->error,
+                .output = std::move(output)};
     }
 
-    JobEvent append_event_locked(Record &record, std::string type, std::optional<JobProgress> progress = std::nullopt) {
+    JobEvent append_event_locked(Record &record, std::string type, std::optional<JobProgress> progress = std::nullopt,
+                                 std::vector<JobOutputLine> output_lines = {}) {
         ++record.latest_sequence;
         JobEvent event{.event_id = record.job_id + '-' + std::to_string(record.latest_sequence),
                        .sequence = record.latest_sequence,
@@ -178,7 +204,8 @@ struct axk::app::JobManager::Impl {
                        .type = std::move(type),
                        .state = record.state,
                        .timestamp_unix_ms = job_runtime_detail::timestamp_unix_ms(),
-                       .progress = std::move(progress)};
+                       .progress = std::move(progress),
+                       .output_lines = std::move(output_lines)};
         record.events.push_back(event);
         while (record.events.size() > maximum_replay)
             record.events.pop_front();
@@ -277,7 +304,12 @@ struct axk::app::JobManager::Impl {
             record->result = std::move(result);
             record->error = std::move(error);
             record_transition_locked(*record, previous, state);
-            event = append_event_locked(*record, std::move(type), record->progress);
+            std::vector<JobOutputLine> flushed_output;
+            if (!record->pending_output_lines.empty()) {
+                flushed_output = std::move(record->pending_output_lines);
+                record->pending_output_lines.clear();
+            }
+            event = append_event_locked(*record, std::move(type), record->progress, std::move(flushed_output));
             terminal_jobs.push_back({now(), record->job_id});
         } else {
             const std::scoped_lock lock{record->mutex};
@@ -322,7 +354,46 @@ struct axk::app::JobManager::Impl {
             if (!record->progress_publication.admit(update, current))
                 return;
             progress_events.fetch_add(1U, std::memory_order_relaxed);
-            event = append_event_locked(*record, "progress", update);
+            std::vector<JobOutputLine> flushed_output;
+            if (!record->pending_output_lines.empty()) {
+                flushed_output = std::move(record->pending_output_lines);
+                record->pending_output_lines.clear();
+                record->last_output_emitted_at = current;
+            }
+            event = append_event_locked(*record, "progress", update, std::move(flushed_output));
+        }
+        emit(*event);
+    }
+
+    void report_output(const std::shared_ptr<Record> &record, JobOutputStream stream, std::string_view raw_line) {
+        std::string cleaned = sanitize_output_line(raw_line);
+        if (cleaned.empty())
+            return;
+        std::optional<JobEvent> event;
+        {
+            const std::scoped_lock lock{record->mutex};
+            if (record->state != JobState::running)
+                return;
+            const auto current = now();
+            JobOutputLine entry{++record->total_output_lines, stream, std::move(cleaned)};
+            record->retained_output_bytes += entry.text.size();
+            record->output_lines.push_back(entry);
+            while (record->output_lines.size() > kMaxRetainedOutputLines ||
+                   (record->retained_output_bytes > kMaxRetainedOutputBytes && record->output_lines.size() > 1U)) {
+                record->retained_output_bytes -= record->output_lines.front().text.size();
+                record->output_lines.pop_front();
+                record->output_truncated = true;
+            }
+            record->pending_output_lines.push_back(std::move(entry));
+            const bool should_flush = !record->last_output_emitted_at ||
+                                      current - *record->last_output_emitted_at >= kOutputFlushInterval ||
+                                      record->pending_output_lines.size() >= kMaxPendingOutputBatchLines;
+            if (!should_flush)
+                return;
+            auto batch = std::move(record->pending_output_lines);
+            record->pending_output_lines.clear();
+            record->last_output_emitted_at = current;
+            event = append_event_locked(*record, "output", record->progress, std::move(batch));
         }
         emit(*event);
     }
@@ -474,6 +545,9 @@ struct axk::app::JobManager::Impl {
             auto context = record->context;
             context.cancellation = record->cancellation.token();
             context.progress = &progress;
+            context.output = [this, record](JobOutputStream stream, std::string_view line) {
+                report_output(record, stream, line);
+            };
 
             auto result = invoke_diagnostic_job(registry, record->operation_id, record->request, std::move(context),
                                                 record->job_id);

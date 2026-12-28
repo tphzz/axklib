@@ -1,11 +1,20 @@
 <script lang="ts">
     import { untrack } from 'svelte';
     import { ASeriesPreferences } from '../lib/aSeriesPreferences.svelte';
-    import { groupConvertWithMossFormats, type ConvertWithMossSettings } from '../lib/convertWithMoss';
-    import { serverFileLocation } from '../lib/storageLocations';
-    import type { ImageSessionPackageImportPlan, ImageTransport, PackageInspection } from '../lib/transport';
+    import {
+        groupConvertWithMossFormats,
+        type ConvertWithMossSettings,
+        type StagedConvertWithMossItem,
+    } from '../lib/convertWithMoss';
+    import type { JobOutputLine } from '../lib/jobOutput';
+    import { stagedConvertWithMossPackageLocation } from '../lib/storageLocations';
+    import type { ImageSessionPackageImportPlan, ImageTransport } from '../lib/transport';
     import type { DiskTreeItem } from '../lib/types';
-    import type { BatchPackageItem } from '../features/import/packageBatchTypes';
+    import {
+        buildStagedConvertWithMossItems,
+        packageSummaryFromStagedItem,
+    } from '../features/import/packageBatchSources';
+    import type { BatchPackageItem, ConvertWithMossReviewGranularity } from '../features/import/packageBatchTypes';
     import { ImportCompletion } from '../features/import/importCompletion.svelte';
     import { JobController } from '../features/jobs/actions';
     import ConvertWithMossImportSourceDialog from '../lib/components/ConvertWithMossImportSourceDialog.svelte';
@@ -22,7 +31,9 @@
         | 'source-prompt'
         | 'progress-running'
         | 'progress-error'
-        | 'batch-handoff';
+        | 'batch-handoff'
+        | 'batch-handoff-programs'
+        | 'batch-handoff-unselected';
 
     const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
     const mode = untrack(() => (params?.get('mode') as HarnessMode | null) ?? 'settings-available');
@@ -106,46 +117,163 @@
         partitionIndex: 0,
     };
 
-    function makeInspection(packageId: string, volumeName: string, bytes: number): PackageInspection {
-        return {
-            schemaVersion: '1.0',
-            packageId,
-            packageKind: 'VOLUME',
-            requiredExtension: '.axkvol',
-            sourceMediaKind: 'SFS',
-            valid: true,
-            payloadsVerified: true,
-            totalPayloadBytes: bytes,
-            roots: [{ kind: 'VOLUME', displayName: volumeName, nodeIds: [] }],
-            objects: [],
-            relationships: [],
-            relationshipCount: 0,
-            issues: [],
-        };
-    }
-
-    const stagedItems: BatchPackageItem[] = [
+    const runningConsoleLines: JobOutputLine[] = [
         {
-            id: 'cwm-0',
-            selected: true,
-            source: serverFileLocation({ rootId: 'ws', relativePath: 'GrandPiano.axkvol' }, 'GrandPiano.axkvol'),
-            sourceName: 'GrandPiano.axkvol',
-            inspection: makeInspection('cwm-pkg-0', 'Grand Piano', 1245184),
-            upload: null,
-            localPath: null,
+            lineNumber: 1,
+            stream: 'STDOUT',
+            text: '[axklib] Running ConvertWithMoss (-s akai -d aseries -l Orchestral-Library)',
+        },
+        { lineNumber: 2, stream: 'STDOUT', text: 'Analyzing: Orchestral-Library.iso' },
+        { lineNumber: 3, stream: 'STDOUT', text: 'Collecting: Partition A / VOL 01 STRINGS (38 programs)' },
+        { lineNumber: 4, stream: 'STDOUT', text: 'Writing program: 001 STR Ensemble' },
+        { lineNumber: 5, stream: 'STDOUT', text: 'Writing program: 002 STR Chamber' },
+        { lineNumber: 6, stream: 'STDERR', text: 'Skipped empty zone in program 003 Plucked Strings' },
+        { lineNumber: 7, stream: 'STDOUT', text: 'Writing program: 004 Solo Cello' },
+        { lineNumber: 8, stream: 'STDOUT', text: 'Storing deduplicated wave data (148 unique waveforms)...' },
+    ];
+
+    const errorConsoleLines: JobOutputLine[] = [
+        {
+            lineNumber: 1,
+            stream: 'STDOUT',
+            text: '[axklib] Running ConvertWithMoss (-s akai -d aseries -l Orchestral-Library)',
+        },
+        { lineNumber: 2, stream: 'STDOUT', text: 'Analyzing: Orchestral-Library.iso' },
+        { lineNumber: 3, stream: 'STDOUT', text: 'Collecting: Partition A / VOL 01 STRINGS' },
+        { lineNumber: 4, stream: 'STDERR', text: 'Warning: unexpected loop end clamped to sample length' },
+        {
+            lineNumber: 5,
+            stream: 'STDERR',
+            text: 'java.io.IOException: Unsupported or corrupt Akai sector at 0x004A8000',
+        },
+        { lineNumber: 6, stream: 'STDERR', text: '[axklib] ConvertWithMoss exited with code 1' },
+    ];
+
+    const stagedVolumes: StagedConvertWithMossItem[] = [
+        {
+            stagedItemId: 'vol-1',
+            sourceImageIndex: 0,
+            sourceFilename: 'Orchestral-Library.hds',
+            packageKind: 'VOLUME',
+            rootKind: 'VOLUME',
+            displayName: 'Orchestral-Library',
+            sourceVolumeName: 'Orchestral-Library',
+            parentVolumeItemId: null,
+            objectCount: 1808,
+            objectCounts: { programs: 128, sampleBanks: 128, samples: 912, waveData: 640, sequences: 0 },
+            totalPayloadBytes: 149526937,
+            valid: true,
+            issues: [],
         },
         {
-            id: 'cwm-1',
-            selected: true,
-            source: serverFileLocation({ rootId: 'ws', relativePath: 'WarmPad.axkvol' }, 'WarmPad.axkvol'),
-            sourceName: 'WarmPad.axkvol',
-            inspection: makeInspection('cwm-pkg-1', 'Warm Pad', 642048),
-            upload: null,
-            localPath: null,
+            stagedItemId: 'vol-2',
+            sourceImageIndex: 0,
+            sourceFilename: 'Orchestral-Library.hds',
+            packageKind: 'VOLUME',
+            rootKind: 'VOLUME',
+            displayName: 'Orchestral-Library 2',
+            sourceVolumeName: 'Orchestral-Library 2',
+            parentVolumeItemId: null,
+            objectCount: 1752,
+            objectCounts: { programs: 128, sampleBanks: 128, samples: 884, waveData: 612, sequences: 0 },
+            totalPayloadBytes: 176265625,
+            valid: true,
+            issues: [],
+        },
+        {
+            stagedItemId: 'vol-3',
+            sourceImageIndex: 0,
+            sourceFilename: 'Orchestral-Library.hds',
+            packageKind: 'VOLUME',
+            rootKind: 'VOLUME',
+            displayName: 'Orchestral-Library 3',
+            sourceVolumeName: 'Orchestral-Library 3',
+            parentVolumeItemId: null,
+            objectCount: 616,
+            objectCounts: { programs: 44, sampleBanks: 44, samples: 310, waveData: 218, sequences: 0 },
+            totalPayloadBytes: 64382566,
+            valid: true,
+            issues: [],
         },
     ];
 
-    const stagedPlan: ImageSessionPackageImportPlan = {
+    const stagedProgramTemplates = [
+        { name: '001 STR Ensemble', vol: 'Orchestral-Library', volId: 'vol-1', samples: 12, waves: 12, bytes: 5033164 },
+        { name: '002 STR Chamber', vol: 'Orchestral-Library', volId: 'vol-1', samples: 14, waves: 14, bytes: 5452595 },
+        { name: '009 STR Pad', vol: 'Orchestral-Library 2', volId: 'vol-2', samples: 10, waves: 10, bytes: 4299161 },
+        {
+            name: '010 STR Marcato',
+            vol: 'Orchestral-Library 2',
+            volId: 'vol-2',
+            samples: 11,
+            waves: 11,
+            bytes: 4508876,
+        },
+        {
+            name: '014 STR Pizzicato',
+            vol: 'Orchestral-Library 2',
+            volId: 'vol-2',
+            samples: 8,
+            waves: 8,
+            bytes: 2726297,
+        },
+    ];
+
+    const stagedPrograms: StagedConvertWithMossItem[] = Array.from({ length: 40 }, (_, index) => {
+        const template = stagedProgramTemplates[index];
+        if (template) {
+            return {
+                stagedItemId: `prog-${index + 1}`,
+                sourceImageIndex: 0,
+                sourceFilename: 'Orchestral-Library.hds',
+                packageKind: 'PROGRAM',
+                rootKind: 'PROG',
+                displayName: template.name,
+                sourceVolumeName: template.vol,
+                parentVolumeItemId: template.volId,
+                objectCount: 2 + template.samples + template.waves,
+                objectCounts: {
+                    programs: 1,
+                    sampleBanks: 1,
+                    samples: template.samples,
+                    waveData: template.waves,
+                    sequences: 0,
+                },
+                totalPayloadBytes: template.bytes,
+                valid: true,
+                issues: [],
+            };
+        }
+        const volIndex = index < 16 ? 0 : index < 30 ? 1 : 2;
+        const vol = stagedVolumes[volIndex]!;
+        return {
+            stagedItemId: `prog-${index + 1}`,
+            sourceImageIndex: 0,
+            sourceFilename: 'Orchestral-Library.hds',
+            packageKind: 'PROGRAM',
+            rootKind: 'PROG',
+            displayName: `${String(20 + index).padStart(3, '0')} Brass Section ${index + 1}`,
+            sourceVolumeName: vol.displayName,
+            parentVolumeItemId: vol.stagedItemId,
+            objectCount: 18,
+            objectCounts: { programs: 1, sampleBanks: 1, samples: 8, waveData: 8, sequences: 0 },
+            totalPayloadBytes: 3145728,
+            valid: true,
+            issues: [],
+        };
+    });
+
+    const volumeBatchItems: BatchPackageItem[] = stagedVolumes.map((vol, index) => ({
+        id: `cwm-vol-${index}`,
+        selected: true,
+        source: stagedConvertWithMossPackageLocation('staged-1', [vol.stagedItemId], vol.displayName),
+        sourceName: vol.displayName,
+        summary: packageSummaryFromStagedItem(vol),
+        upload: null,
+        localPath: null,
+    }));
+
+    const volumePlan: ImageSessionPackageImportPlan = {
         schemaVersion: '1.0',
         imageId: 'image-1',
         documentId: 'document-a-series-source-1',
@@ -157,26 +285,15 @@
         planId: 'plan-cwm-1-id',
         targetKind: 'SFS',
         targetSnapshotId: 'snapshot-1',
-        packages: [
-            {
-                packageIndex: 0,
-                packageId: 'cwm-pkg-0',
-                sourceVolumeName: 'Grand Piano',
-                destinationVolumeName: 'Grand Piano',
-                objectCount: 14,
-                payloadBytes: 1245184,
-                objectCounts: { programs: 1, sampleBanks: 1, samples: 6, waveData: 6, sequences: 0 },
-            },
-            {
-                packageIndex: 1,
-                packageId: 'cwm-pkg-1',
-                sourceVolumeName: 'Warm Pad',
-                destinationVolumeName: 'Warm Pad',
-                objectCount: 8,
-                payloadBytes: 642048,
-                objectCounts: { programs: 1, sampleBanks: 1, samples: 3, waveData: 3, sequences: 0 },
-            },
-        ],
+        packages: stagedVolumes.map((vol, packageIndex) => ({
+            packageIndex,
+            packageId: vol.stagedItemId,
+            sourceVolumeName: vol.displayName,
+            destinationVolumeName: vol.displayName,
+            objectCount: vol.objectCount,
+            payloadBytes: vol.totalPayloadBytes,
+            objectCounts: vol.objectCounts,
+        })),
         valid: true,
         warnings: [],
         conflicts: [],
@@ -198,7 +315,17 @@
     batchCompletion.capacity.target = 'A3000';
 
     let sampleOutput = $state<'STEREO' | 'EFFECT1'>('STEREO');
-    let libraryName = $state('');
+    let libraryName = $state('Orchestral-Library');
+    let libraryNameAutoFilled = $state(true);
+
+    let programItems = $state<BatchPackageItem[]>(
+        buildStagedConvertWithMossItems(1, 'staged-1', stagedPrograms, false).map((item, idx) => ({
+            ...item,
+            selected: mode === 'batch-handoff-programs' ? idx < 4 : false,
+        })),
+    );
+    let programFilterQuery = $state(mode === 'batch-handoff-programs' ? 'STR' : '');
+    let activeGranularity = $state<ConvertWithMossReviewGranularity>(mode === 'batch-handoff' ? 'volumes' : 'programs');
 </script>
 
 <main class="fixture-stage">
@@ -239,49 +366,58 @@
         />
     {:else if mode === 'source-prompt'}
         <ConvertWithMossImportSourceDialog
-            format={{ id: 'sf2', label: 'SoundFont 2 (.sf2)', group: 'Software & Open' }}
-            targetLabel="HD00_512_studio.hds · Partition 1"
-            sourceLabel="GrandPiano.sf2"
+            format={{ id: 'akai', label: 'Akai S1000 / S3000', group: 'Akai' }}
+            targetLabel="Yamaha A5000 HD · PARTITION 1 / Strings"
+            sourceLabel="Orchestral-Library.iso"
             sourceIsDirectory={false}
             {sampleOutput}
             {libraryName}
+            {libraryNameAutoFilled}
             error=""
             onchoosefiles={() => undefined}
             onchoosefolder={() => undefined}
             onsampleoutput={(value) => (sampleOutput = value)}
-            onlibraryname={(value) => (libraryName = value)}
+            onlibraryname={(value) => {
+                libraryName = value;
+                libraryNameAutoFilled = false;
+            }}
             onconfirm={() => undefined}
             oncancel={() => undefined}
         />
     {:else if mode === 'progress-running'}
         <ConvertWithMossProgressDialog
             mode="import"
-            title="Importing SoundFont 2 via ConvertWithMoss"
+            title="Importing Akai S1000 / S3000 via ConvertWithMoss"
             phase="running"
-            percent={62}
+            percent={18}
             phaseLabel="Converting with ConvertWithMoss"
-            detailLabel="Converting zone 14/22: GrandPiano_C3.wav"
-            retainedSummary="Source: GrandPiano.sf2 · Output: Stereo Out"
+            detailLabel="Writing program: 004 Solo Cello (Orchestral-Library.hds)"
+            retainedSummary="Source: Orchestral-Library.iso · Library: Orchestral-Library · Output: Stereo Out"
             cancelling={false}
             error=""
+            consoleLines={runningConsoleLines}
+            consoleTruncated={false}
             oncancel={() => undefined}
             onretry={() => undefined}
         />
     {:else if mode === 'progress-error'}
         <ConvertWithMossProgressDialog
             mode="import"
-            title="Import SoundFont 2 via ConvertWithMoss"
+            title="Import Akai S1000 / S3000 via ConvertWithMoss"
             phase="error"
-            percent={62}
+            percent={18}
             phaseLabel=""
             detailLabel=""
-            retainedSummary="Source: GrandPiano.sf2 · Output: Stereo Out"
+            retainedSummary="Source: Orchestral-Library.iso · Library: Orchestral-Library · Output: Stereo Out"
             cancelling={false}
-            error="ConvertWithMoss exited with code 1: Unsupported 24-bit compressed preset chunk."
+            error="ConvertWithMoss failed (exit code 1): Unsupported or corrupt Akai sector in source image."
+            consoleLines={errorConsoleLines}
+            consoleTruncated={false}
+            stagingCleanedUp={true}
             oncancel={() => undefined}
             onretry={() => undefined}
         />
-    {:else if mode === 'batch-handoff'}
+    {:else if mode === 'batch-handoff' || mode === 'batch-handoff-programs' || mode === 'batch-handoff-unselected'}
         <PackageBatchImportDialog
             completion={batchCompletion}
             onrecover={() => undefined}
@@ -289,28 +425,38 @@
             canChangeSources={false}
             stagedConvertWithMossOrigin={{
                 stagedImportId: 'staged-1',
-                sourceFormatLabel: 'SoundFont 2 (.sf2)',
-                warnings: ['Rounded 1 sample loop boundary to A-Series frame alignment'],
+                sourceFormatLabel: 'Akai S1000 / S3000',
+                libraryName: 'Orchestral-Library',
+                volumes: stagedVolumes,
+                items: stagedPrograms,
+                granularity: activeGranularity,
+                warnings:
+                    mode === 'batch-handoff' ? ['Rounded 1 sample loop boundary to A-Series frame alignment'] : [],
             }}
-            items={stagedItems}
-            plan={stagedPlan}
+            items={activeGranularity === 'volumes' ? volumeBatchItems : programItems}
+            filterQuery={activeGranularity === 'programs' ? programFilterQuery : ''}
+            plan={activeGranularity === 'volumes' ? volumePlan : null}
             partitionOptions={[{ partitionIndex: 0, name: 'Partition 1' }]}
             volumeOptions={[
-                { partitionIndex: 0, name: 'Partition 1', volumeName: 'Existing', label: 'Partition 1 / Existing' },
+                { partitionIndex: 0, name: 'Partition 1', volumeName: 'Strings', label: 'Partition 1 / Strings' },
             ]}
-            separateVolumesAvailable={true}
-            destinationStrategy="separate"
-            destinationMode="create"
+            separateVolumesAvailable={activeGranularity === 'volumes'}
+            destinationStrategy={activeGranularity === 'volumes' ? 'separate' : 'shared'}
+            destinationMode={activeGranularity === 'volumes' ? 'create' : 'existing'}
             destinationPartitionIndex={0}
-            destinationVolumeName=""
-            volumeNames={{ 'cwm-0': 'Grand Piano', 'cwm-1': 'Warm Pad' }}
+            destinationVolumeName={activeGranularity === 'volumes' ? '' : 'Strings'}
+            volumeNames={{
+                'cwm-vol-0': 'Orchestral-Library',
+                'cwm-vol-1': 'Orchestral-Library 2',
+                'cwm-vol-2': 'Orchestral-Library 3',
+            }}
             renames={{}}
             programSlots={{}}
             opaqueSequenceActions={{}}
-            hasUnvalidatedChanges={false}
+            hasUnvalidatedChanges={activeGranularity !== 'volumes'}
             status="ready"
-            completedFiles={2}
-            totalFiles={2}
+            completedFiles={activeGranularity === 'volumes' ? 3 : 40}
+            totalFiles={activeGranularity === 'volumes' ? 3 : 40}
             progress={1}
             error=""
             onchooseworkspace={() => undefined}
@@ -324,8 +470,18 @@
             onrename={() => undefined}
             onprogramslot={() => undefined}
             onprogramstart={() => undefined}
-            ontoggleselected={() => undefined}
-            ontoggleall={() => undefined}
+            ontoggleselected={(id, selected) => {
+                programItems = programItems.map((item) => (item.id === id ? { ...item, selected } : item));
+            }}
+            ontoggleall={(selected) => {
+                programItems = programItems.map((item) => ({ ...item, selected }));
+            }}
+            onsetitemsselected={(ids, selected) => {
+                const set = new Set(ids);
+                programItems = programItems.map((item) => (set.has(item.id) ? { ...item, selected } : item));
+            }}
+            onfilterquery={(query) => (programFilterQuery = query)}
+            ongranularity={(granularity) => (activeGranularity = granularity)}
             onopaquesequenceaction={() => undefined}
             onreplan={async () => undefined}
             onconfirm={() => undefined}

@@ -102,6 +102,18 @@ function isJobProgress(value: unknown): boolean {
     );
 }
 
+function isJobOutputLine(value: unknown): boolean {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+    const line = value as Record<string, unknown>;
+    return (
+        Object.keys(line).every((key) => ['lineNumber', 'stream', 'text'].includes(key)) &&
+        Number.isSafeInteger(line.lineNumber) &&
+        Number(line.lineNumber) > 0 &&
+        (line.stream === 'STDOUT' || line.stream === 'STDERR') &&
+        typeof line.text === 'string'
+    );
+}
+
 export function isJobEvent(value: unknown): value is ApiJobEvent {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
     const event = value as Record<string, unknown>;
@@ -117,6 +129,7 @@ export function isJobEvent(value: unknown): value is ApiJobEvent {
                 'timestampUnixMs',
                 'state',
                 'progress',
+                'outputLines',
                 'jobUrl',
             ].includes(key),
         ) &&
@@ -131,6 +144,8 @@ export function isJobEvent(value: unknown): value is ApiJobEvent {
         Number.isSafeInteger(event.timestampUnixMs) &&
         Number(event.timestampUnixMs) >= 0 &&
         ['QUEUED', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED'].includes(String(event.state)) &&
-        (event.progress === null || isJobProgress(event.progress))
+        (event.progress === null || isJobProgress(event.progress)) &&
+        Array.isArray(event.outputLines) &&
+        event.outputLines.every(isJobOutputLine)
     );
 }

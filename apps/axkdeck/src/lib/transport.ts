@@ -2,6 +2,8 @@ import type { DiskTreeItem } from './types';
 import type { ObjectEditingTransport } from './objectEditing';
 import type { ImportMutationTransport } from './importCapacity';
 import type { ConversionTransport } from './conversions';
+import type { JobOutputLine, JobOutputSnapshot } from './jobOutput';
+export type * from './jobOutput';
 import type { ConvertWithMossTransport } from './convertWithMoss';
 export type * from './convertWithMoss';
 import type { HardDiskCreationProfile, HardDiskCreationProfileId } from './hardDiskCreation';
@@ -320,6 +322,8 @@ export interface JobState {
     kind: string;
     status: 'queued' | 'running' | 'cancelling' | 'cancelled' | 'failed' | 'completed';
     progress?: { phase: number; completed: number; total?: number; label: string; outputPath?: string };
+    outputLines?: JobOutputLine[];
+    output?: JobOutputSnapshot | null;
     result?: unknown;
     error?: string;
     errorCode?: string;

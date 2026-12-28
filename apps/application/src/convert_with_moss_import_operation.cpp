@@ -1,14 +1,13 @@
 #include "convert_with_moss_operations_internal.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <functional>
-#include <map>
+#include <limits>
 #include <optional>
 #include <set>
 #include <string>
@@ -17,8 +16,6 @@
 #include <utility>
 #include <vector>
 
-#include "axklib/catalog.hpp"
-#include "axklib/media.hpp"
 #include "axklib/package.hpp"
 #include "axklib/utf8.hpp"
 #include "directory_cleanup.hpp"
@@ -28,14 +25,13 @@
 namespace axk::app::convert_with_moss_internal {
 namespace {
 
-using package_operations_internal::core_error;
 using package_operations_internal::operation_error;
-using package_operations_internal::package_json;
-using package_operations_internal::retained_package_bytes;
 
 struct PreparedImportInputs {
     std::vector<std::filesystem::path> source_paths;
     std::vector<UploadLease> upload_leases;
+    std::string default_library_source_name;
+    std::optional<std::filesystem::path> temporary_upload_input_dir;
 };
 
 bool has_hds_extension(const std::filesystem::path &path) {
@@ -45,9 +41,52 @@ bool has_hds_extension(const std::filesystem::path &path) {
 }
 
 bool is_valid_library_name(std::string_view value) noexcept {
-    if (value.empty() || value.size() > 64U || value.front() == '-')
+    if (value.empty() || value.size() > 64U)
         return false;
-    return std::ranges::none_of(value, [](unsigned char ch) { return ch < 0x20U || ch == 0x7FU; });
+    if (value == "." || value == "..")
+        return false;
+    const auto first = static_cast<unsigned char>(value.front());
+    const auto last = static_cast<unsigned char>(value.back());
+    if (first == '-' || first == '.' || std::isspace(first) != 0 || last == '.' || std::isspace(last) != 0)
+        return false;
+    if (!axk::text::is_valid_utf8(value))
+        return false;
+    const bool has_forbidden = std::ranges::any_of(value, [](char ch) {
+        const auto byte = static_cast<unsigned char>(ch);
+        return byte < 0x20U || byte == 0x7FU || ch == '/' || ch == '\\' || ch == '<' || ch == '>' || ch == ':' ||
+               ch == '"' || ch == '|' || ch == '?' || ch == '*';
+    });
+    if (has_forbidden || is_windows_reserved_basename(value))
+        return false;
+    return true;
+}
+
+std::string derive_library_name(std::string_view raw_source_name) {
+    std::string cleaned = safe_filename_component(raw_source_name, "Converted");
+    while (!cleaned.empty() && (cleaned.front() == '-' || cleaned.front() == ' ' || cleaned.front() == '.'))
+        cleaned.erase(cleaned.begin());
+    if (cleaned.size() > 64U) {
+        std::size_t end = 64U;
+        while (end > 0U && (static_cast<unsigned char>(cleaned[end]) & 0xC0U) == 0x80U)
+            --end;
+        cleaned.resize(end);
+    }
+    while (!cleaned.empty() && (cleaned.back() == ' ' || cleaned.back() == '.'))
+        cleaned.pop_back();
+    if (cleaned.empty() || !is_valid_library_name(cleaned))
+        return "Converted";
+    return cleaned;
+}
+
+std::string source_stem_from_path(const std::filesystem::path &path) {
+    std::filesystem::path normalized = path.lexically_normal();
+    if (normalized.filename().empty() && normalized.has_parent_path())
+        normalized = normalized.parent_path();
+    std::error_code ec;
+    const auto st = std::filesystem::status(normalized, ec);
+    if (!ec && std::filesystem::is_directory(st))
+        return axk::text::path_to_utf8(normalized.filename());
+    return axk::text::path_to_utf8(normalized.stem());
 }
 
 std::string sanitize_upload_extension(std::string_view raw_ext) {
@@ -93,6 +132,7 @@ Result<PreparedImportInputs> prepare_import_inputs(const Json &source, const Ope
             auto resolved = sandbox.resolve_file(file_ref);
             if (!resolved)
                 return std::unexpected(resolved.error());
+            prepared.default_library_source_name = source_stem_from_path(*resolved);
             prepared.source_paths.push_back(std::move(*resolved));
             return prepared;
         }
@@ -102,6 +142,7 @@ Result<PreparedImportInputs> prepare_import_inputs(const Json &source, const Ope
             auto resolved = sandbox.resolve_directory(dir_ref);
             if (!resolved)
                 return std::unexpected(resolved.error());
+            prepared.default_library_source_name = source_stem_from_path(*resolved);
             prepared.source_paths.push_back(std::move(*resolved));
             return prepared;
         }
@@ -112,6 +153,7 @@ Result<PreparedImportInputs> prepare_import_inputs(const Json &source, const Ope
             const auto input_dir = run_dir / "input";
             if (auto made = detail::prepare_private_directory(input_dir); !made)
                 return std::unexpected(made.error());
+            prepared.temporary_upload_input_dir = input_dir;
             std::set<std::string, std::less<>> used_names;
             for (const auto &ref_value : refs) {
                 const UploadRef upload_ref{ref_value.at("uploadId").get<std::string>()};
@@ -125,6 +167,8 @@ Result<PreparedImportInputs> prepare_import_inputs(const Json &source, const Ope
                     return std::unexpected(lease.error());
                 const std::filesystem::path raw_name = axk::text::path_from_utf8(snapshot->filename).value_or("source");
                 const auto stem = safe_filename_component(axk::text::path_to_utf8(raw_name.stem()), "source");
+                if (prepared.default_library_source_name.empty())
+                    prepared.default_library_source_name = stem;
                 const auto ext = sanitize_upload_extension(axk::text::path_to_utf8(raw_name.extension()));
                 std::string candidate = stem + ext;
                 for (std::size_t suffix = 2U; !used_names.insert(candidate).second; ++suffix)
@@ -166,6 +210,8 @@ Result<PreparedImportInputs> prepare_import_inputs(const Json &source, const Ope
                     return std::unexpected(
                         operation_error("entry_not_found", "Selected local path could not be resolved."));
                 }
+                if (prepared.default_library_source_name.empty())
+                    prepared.default_library_source_name = source_stem_from_path(canonical);
                 prepared.source_paths.push_back(canonical);
             }
             return prepared;
@@ -188,67 +234,6 @@ std::vector<std::filesystem::path> collect_generated_hds_files(const std::filesy
         return axk::text::path_to_utf8(left) < axk::text::path_to_utf8(right);
     });
     return files;
-}
-
-Result<void> extract_packages_from_hds(const std::filesystem::path &hds_path, const OperationContext &context,
-                                       std::size_t &next_package_index,
-                                       std::vector<StagedConvertWithMossPackage> &staged_packages,
-                                       std::vector<std::string> &warnings) {
-    auto media = axk::open_media(hds_path, context.cancellation);
-    if (!media)
-        return std::unexpected(core_error(media.error()));
-    if (media->kind() != axk::MediaKind::sfs) {
-        warnings.push_back("Skipped non-SFS image produced by ConvertWithMoss: " +
-                           axk::text::path_to_utf8(hds_path.filename()));
-        return {};
-    }
-    auto catalog = axk::build_object_catalog(*media, 64U * 1024U * 1024U, context.cancellation);
-    if (!catalog)
-        return std::unexpected(core_error(catalog.error()));
-
-    std::map<std::pair<std::uint8_t, std::uint32_t>, std::string> volumes;
-    for (const auto &obj : catalog->objects) {
-        if (!obj.placement)
-            continue;
-        volumes.try_emplace({obj.placement->partition.value, obj.placement->volume_directory.value},
-                            obj.placement->volume_name);
-    }
-    if (volumes.empty()) {
-        warnings.push_back("Converted image contained no A-Series volumes: " +
-                           axk::text::path_to_utf8(hds_path.filename()));
-        return {};
-    }
-
-    const std::string hds_stem = safe_filename_component(axk::text::path_to_utf8(hds_path.stem()), "Converted");
-    const bool multi_volume = volumes.size() > 1U;
-    for (const auto &[key, volume_name] : volumes) {
-        if (const auto checked = context.cancellation.check(); !checked)
-            return std::unexpected(core_error(checked.error()));
-        axk::PackageRootSelector selector;
-        selector.kind = axk::PackageRootKind::volume;
-        selector.partition_index = key.first;
-        selector.volume_directory_id = key.second;
-        const std::array selectors{selector};
-        auto built = axk::build_portable_graph(*media, selectors, context.cancellation);
-        if (!built)
-            return std::unexpected(core_error(built.error()));
-        if (const auto verified = axk::verify_portable_package(*built); !verified)
-            return std::unexpected(core_error(verified.error()));
-        auto bytes = retained_package_bytes(*built);
-        if (!bytes)
-            return std::unexpected(bytes.error());
-
-        const std::string display_vol = safe_filename_component(volume_name, hds_stem);
-        const std::string source_filename =
-            multi_volume ? (hds_stem + " - " + display_vol + ".axkvol") : (hds_stem + ".axkvol");
-        StagedConvertWithMossPackage entry;
-        entry.staged_package_id = "pkg-" + std::to_string(next_package_index++);
-        entry.source_filename = source_filename;
-        entry.package = std::move(*built);
-        entry.retained_payload_bytes = *bytes;
-        staged_packages.push_back(std::move(entry));
-    }
-    return {};
 }
 
 } // namespace
@@ -286,7 +271,9 @@ Result<void> bind_import_operation(OperationRegistry &registry, const Sandbox &s
                 }
                 if (library_name && !is_valid_library_name(*library_name)) {
                     return std::unexpected(
-                        operation_error("invalid_request", "libraryName must be 1 to 64 printable characters."));
+                        operation_error("invalid_request",
+                                        "libraryName must be 1 to 64 safe filename characters without path separators "
+                                        "or leading hyphens."));
                 }
 
                 auto runtime = provider(context.cancellation);
@@ -325,9 +312,14 @@ Result<void> bind_import_operation(OperationRegistry &registry, const Sandbox &s
                     return std::unexpected(made.error());
 
                 report_percent(context, axk::ProgressPhase::reading, 0U, "Preparing source for ConvertWithMoss");
+                emit_job_output(context, JobOutputStream::stdout_stream,
+                                "[axklib] Preparing source for ConvertWithMoss…");
                 auto prepared = prepare_import_inputs(source_json, context, sandbox, uploads, *runtime, *run_dir);
                 if (!prepared)
                     return std::unexpected(prepared.error());
+
+                const std::string effective_library_name =
+                    library_name ? *library_name : derive_library_name(prepared->default_library_source_name);
 
                 std::vector<std::string> warnings;
                 const std::string sample_out_param = sample_output == "EFFECT1" ? "effect1" : "stereo";
@@ -341,6 +333,11 @@ Result<void> bind_import_operation(OperationRegistry &registry, const Sandbox &s
                     }
                     const std::size_t start_pct = (idx * 85U) / input_count;
                     const std::size_t end_pct = ((idx + 1U) * 85U) / input_count;
+                    const std::string item_library_name =
+                        input_count == 1U
+                            ? effective_library_name
+                            : (library_name ? *library_name
+                                            : derive_library_name(source_stem_from_path(prepared->source_paths[idx])));
 
                     RunConversionRequest cli_req;
                     cli_req.executable = *runtime->inspection.resolved_executable;
@@ -352,13 +349,13 @@ Result<void> bind_import_operation(OperationRegistry &registry, const Sandbox &s
                                          "-p",
                                          "ASeriesOutputFormat=image",
                                          "-p",
-                                         "ASeriesSampleOutput=" + sample_out_param};
-                    if (library_name) {
-                        cli_req.arguments.push_back("-l");
-                        cli_req.arguments.push_back(*library_name);
-                    }
-                    cli_req.arguments.push_back(axk::text::path_to_utf8(prepared->source_paths[idx]));
-                    cli_req.arguments.push_back(axk::text::path_to_utf8(item_output));
+                                         "ASeriesSampleOutput=" + sample_out_param,
+                                         "-l",
+                                         item_library_name,
+                                         axk::text::path_to_utf8(prepared->source_paths[idx]),
+                                         axk::text::path_to_utf8(item_output)};
+                    cli_req.command_summary = "[axklib] Running ConvertWithMoss (-s " + source_format +
+                                              " -d aseries -l " + item_library_name + ")";
                     cli_req.progress_phase = axk::ProgressPhase::writing;
                     cli_req.progress_start = start_pct;
                     cli_req.progress_end = end_pct;
@@ -373,6 +370,10 @@ Result<void> bind_import_operation(OperationRegistry &registry, const Sandbox &s
                     }
                 }
                 prepared->upload_leases.clear();
+                if (prepared->temporary_upload_input_dir) {
+                    std::error_code ignored;
+                    std::filesystem::remove_all(*prepared->temporary_upload_input_dir, ignored);
+                }
 
                 const auto hds_files = collect_generated_hds_files(output_dir);
                 if (hds_files.empty()) {
@@ -381,36 +382,75 @@ Result<void> bind_import_operation(OperationRegistry &registry, const Sandbox &s
                                         "ConvertWithMoss completed without producing any A-Series disk image (.hds)."));
                 }
 
-                std::vector<StagedConvertWithMossPackage> staged_packages;
-                std::size_t next_package_index = 1U;
-                for (std::size_t i = 0U; i < hds_files.size(); ++i) {
-                    const std::size_t pct = 85U + ((i * 13U) / hds_files.size());
-                    report_percent(context, axk::ProgressPhase::validating, pct,
-                                   "Inspecting converted image " + axk::text::path_to_utf8(hds_files[i].filename()));
-                    if (auto extracted = extract_packages_from_hds(hds_files[i], context, next_package_index,
-                                                                   staged_packages, warnings);
-                        !extracted) {
-                        return std::unexpected(extracted.error());
+                std::uint64_t total_disk_bytes = 0U;
+                for (const auto &hds_path : hds_files) {
+                    std::error_code ec;
+                    const auto sz = std::filesystem::file_size(hds_path, ec);
+                    if (!ec) {
+                        if (sz > std::numeric_limits<std::uint64_t>::max() - total_disk_bytes) {
+                            return std::unexpected(
+                                operation_error("staged_import_capacity_exhausted", "Staged import size overflows."));
+                        }
+                        total_disk_bytes += sz;
                     }
                 }
 
-                Json packages_json = Json::array();
-                for (const auto &pkg : staged_packages) {
-                    packages_json.push_back({{"stagedPackageId", pkg.staged_package_id},
-                                             {"sourceFilename", pkg.source_filename},
-                                             {"inspection", package_json(pkg.package)}});
+                std::vector<StagedConvertWithMossItem> all_items;
+                std::size_t next_volume_index = 1U;
+                std::size_t next_item_index = 1U;
+                for (std::size_t i = 0U; i < hds_files.size(); ++i) {
+                    const std::size_t pct = 85U + ((i * 13U) / hds_files.size());
+                    const std::string hds_name = axk::text::path_to_utf8(hds_files[i].filename());
+                    report_percent(context, axk::ProgressPhase::validating, pct,
+                                   "Inspecting converted image " + hds_name);
+                    emit_job_output(context, JobOutputStream::stdout_stream,
+                                    "[axklib] Inspecting converted image " + hds_name);
+                    if (auto indexed = index_items_from_hds(hds_files[i], i, context, next_volume_index,
+                                                            next_item_index, all_items, warnings);
+                        !indexed) {
+                        return std::unexpected(indexed.error());
+                    }
                 }
 
-                auto stored = staging_store.store(context.owner_id, std::move(staged_packages));
+                Json volumes_json = Json::array();
+                Json items_json = Json::array();
+                for (const auto &item : all_items) {
+                    if (item.root_kind == axk::PackageRootKind::volume)
+                        volumes_json.push_back(staged_item_json(item));
+                    else
+                        items_json.push_back(staged_item_json(item));
+                }
+                if (volumes_json.empty()) {
+                    return std::unexpected(
+                        operation_error("external_tool_execution_failed",
+                                        "ConvertWithMoss did not produce any importable A-Series volumes."));
+                }
+                if (items_json.empty())
+                    items_json = volumes_json;
+
+                StagedConvertWithMossImportData import_data;
+                import_data.run_directory = *run_dir;
+                import_data.hds_files = hds_files;
+                import_data.total_disk_bytes = total_disk_bytes;
+                import_data.items = std::move(all_items);
+
+                auto stored = staging_store.store(context.owner_id, std::move(import_data));
                 if (!stored)
                     return std::unexpected(stored.error());
+                cleanup.release();
 
+                emit_job_output(context, JobOutputStream::stdout_stream,
+                                "[axklib] Staged " + std::to_string(items_json.size()) + " items across " +
+                                    std::to_string(volumes_json.size()) + " volumes (" +
+                                    std::to_string(hds_files.size()) + " .hds).");
                 report_percent(context, axk::ProgressPhase::validating, 100U, "Converted volumes ready for review");
                 return Json{{"stagedImportId", stored->staged_import_id},
                             {"sourceFormat", source_format},
+                            {"libraryName", effective_library_name},
                             {"expiresInSeconds", stored->expires_in_seconds},
                             {"warnings", std::move(warnings)},
-                            {"packages", std::move(packages_json)}};
+                            {"volumes", std::move(volumes_json)},
+                            {"items", std::move(items_json)}};
             });
         if (!bound)
             return bound;

@@ -10,6 +10,7 @@ import {
     selectLocalDirectoryExportDestination,
 } from '../../lib/nativeDirectoryExports';
 import type { DirectoryLocation, DirectoryRef } from '../../lib/storageLocations';
+import { mergeJobConsoleOutput, type JobOutputLine } from '../../lib/jobOutput';
 import type { ImageTransport, OpenedImage } from '../../lib/transport';
 import type { DiskTreeItem, PackageExportObject } from '../../lib/types';
 import { userFacingMessage } from '../../lib/userFacingMessage';
@@ -31,6 +32,8 @@ export interface ConvertWithMossExportSession {
     percent: number;
     phaseLabel: string;
     detailLabel: string;
+    consoleLines: readonly JobOutputLine[];
+    consoleTruncated: boolean;
     error: string;
 }
 
@@ -109,6 +112,8 @@ export class ConvertWithMossExportWorkflow {
             percent: 0,
             phaseLabel: '',
             detailLabel: '',
+            consoleLines: [],
+            consoleTruncated: false,
             error: '',
         };
 
@@ -232,6 +237,8 @@ export class ConvertWithMossExportWorkflow {
             percent: 0,
             phaseLabel: 'Building temporary A-Series image',
             detailLabel: request.sourceLabel,
+            consoleLines: [],
+            consoleTruncated: false,
             error: '',
         };
         this.dependencies.setStatus(`Exporting ${request.sourceLabel} to ${request.format.label}…`);
@@ -247,21 +254,38 @@ export class ConvertWithMossExportWorkflow {
                         destination,
                     ),
                 (update) => {
-                    if (generation !== this.generation || !this.request || !update.progress) return;
-                    const total = update.progress.total && update.progress.total > 0 ? update.progress.total : 100;
-                    const pct = Math.max(0, Math.min(100, Math.round((update.progress.completed / total) * 100)));
-                    this.request = {
-                        ...this.request,
-                        percent: pct,
-                        phaseLabel:
-                            pct < 20
-                                ? 'Building temporary A-Series image'
-                                : pct < 90
-                                  ? `Exporting to ${request.format.label} with ConvertWithMoss`
-                                  : 'Publishing exported files',
-                        detailLabel: update.progress.label || this.request.detailLabel,
-                    };
-                    if (update.progress.label) this.dependencies.setStatus(update.progress.label);
+                    if (generation !== this.generation || !this.request) return;
+                    const consoleState = mergeJobConsoleOutput(
+                        { lines: this.request.consoleLines, truncated: this.request.consoleTruncated },
+                        update,
+                    );
+                    if (update.progress) {
+                        const total = update.progress.total && update.progress.total > 0 ? update.progress.total : 100;
+                        const pct = Math.max(0, Math.min(100, Math.round((update.progress.completed / total) * 100)));
+                        this.request = {
+                            ...this.request,
+                            percent: pct,
+                            phaseLabel:
+                                pct < 20
+                                    ? 'Building temporary A-Series image'
+                                    : pct < 90
+                                      ? `Exporting to ${request.format.label} with ConvertWithMoss`
+                                      : 'Publishing exported files',
+                            detailLabel: update.progress.label || this.request.detailLabel,
+                            consoleLines: consoleState.lines,
+                            consoleTruncated: consoleState.truncated,
+                        };
+                        if (update.progress.label) this.dependencies.setStatus(update.progress.label);
+                    } else if (
+                        consoleState.lines !== this.request.consoleLines ||
+                        consoleState.truncated !== this.request.consoleTruncated
+                    ) {
+                        this.request = {
+                            ...this.request,
+                            consoleLines: consoleState.lines,
+                            consoleTruncated: consoleState.truncated,
+                        };
+                    }
                 },
                 async (job) => {
                     if (generation !== this.generation || !this.request) {
@@ -280,6 +304,22 @@ export class ConvertWithMossExportWorkflow {
                     : undefined;
             retainedDownload = result?.download ?? null;
             if (generation !== this.generation) return;
+            if (this.request) {
+                const finalConsole = mergeJobConsoleOutput(
+                    { lines: this.request.consoleLines, truncated: this.request.consoleTruncated },
+                    completed,
+                );
+                if (
+                    finalConsole.lines !== this.request.consoleLines ||
+                    finalConsole.truncated !== this.request.consoleTruncated
+                ) {
+                    this.request = {
+                        ...this.request,
+                        consoleLines: finalConsole.lines,
+                        consoleTruncated: finalConsole.truncated,
+                    };
+                }
+            }
             if (completed.status === 'cancelled') {
                 this.releaseNativeCandidate();
                 this.request = null;

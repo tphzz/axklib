@@ -1,10 +1,6 @@
+import type { StagedConvertWithMossItem, StagedConvertWithMossObjectCounts } from '../../lib/convertWithMoss';
 import type { ClientUploadLocation, PackageImportSourceLocation } from '../../lib/storageLocations';
-import type {
-    ImageSessionPackageImportPlan,
-    ImageTransport,
-    PackageInspection,
-    PackageOpaqueSequenceDecision,
-} from '../../lib/transport';
+import type { ImageSessionPackageImportPlan, ImageTransport, PackageOpaqueSequenceDecision } from '../../lib/transport';
 import type { DiskTreeItem } from '../../lib/types';
 import type { PickerController } from '../dialogs/picker';
 import type { JobController } from '../jobs/actions';
@@ -12,13 +8,28 @@ import type { ImportDestinationMode } from './packageDestinations';
 import type { PackagePickerHistory } from './packagePickerHistory';
 
 export type PackageBatchDestinationStrategy = 'shared' | 'separate';
+export type ConvertWithMossReviewGranularity = 'programs' | 'volumes';
+
+export interface BatchPackageSummary {
+    packageId: string;
+    packageKind: StagedConvertWithMossItem['packageKind'];
+    rootKind: StagedConvertWithMossItem['rootKind'] | null;
+    rootDisplayName: string;
+    objectCount: number;
+    objectCounts: StagedConvertWithMossObjectCounts | null;
+    totalPayloadBytes: number;
+    sourceVolumeName: string;
+    sourceImageIndex: number | null;
+    stagedItemId: string | null;
+    valid: boolean;
+}
 
 export interface BatchPackageItem {
     id: string;
     selected: boolean;
     source: PackageImportSourceLocation;
     sourceName: string;
-    inspection: PackageInspection;
+    summary: BatchPackageSummary;
     upload: ClientUploadLocation | null;
     localPath: string | null;
 }
@@ -26,6 +37,10 @@ export interface BatchPackageItem {
 export interface StagedConvertWithMossOrigin {
     stagedImportId: string;
     sourceFormatLabel: string;
+    libraryName: string;
+    volumes: readonly StagedConvertWithMossItem[];
+    items: readonly StagedConvertWithMossItem[];
+    granularity: ConvertWithMossReviewGranularity;
     warnings: string[];
 }
 
@@ -34,6 +49,9 @@ export interface PackageBatchImportRequest {
     canChangeSources: boolean;
     stagedConvertWithMossOrigin?: StagedConvertWithMossOrigin | null;
     items: BatchPackageItem[];
+    filterQuery: string;
+    plannedPackages: BatchPackageItem[];
+    plannedSelectionKey: string | null;
     plan: ImageSessionPackageImportPlan | null;
     destinationStrategy: PackageBatchDestinationStrategy;
     destinationMode: ImportDestinationMode;

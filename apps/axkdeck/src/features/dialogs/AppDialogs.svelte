@@ -29,7 +29,7 @@
     import PackageImportDialog from '../../lib/components/PackageImportDialog.svelte';
     import FloppyImportDialog from '../../lib/components/FloppyImportDialog.svelte';
     import type { FloppyImportWorkflow } from '../import/floppyWorkflow.svelte';
-    import PackageBatchImportDialog from '../../lib/components/PackageBatchImportDialog.svelte';
+    import PackageBatchImportHost from './PackageBatchImportHost.svelte';
     import PlacementRepairDialog from '../../lib/components/PlacementRepairDialog.svelte';
     import ProgramGenerationDialog from '../../lib/components/ProgramGenerationDialog.svelte';
     import ProgramAssignmentCleanupDialog from '../../lib/components/ProgramAssignmentCleanupDialog.svelte';
@@ -364,51 +364,7 @@
     />
 {/if}
 {#if packageBatchImport.request && pickerRequest?.parentDialog !== 'package-import' && directChoiceVisible('package-batch-import', packageBatchImport.request.status !== 'choosing' || packageBatchImport.request.items.length > 0 || Boolean(packageBatchImport.request.error))}
-    <PackageBatchImportDialog
-        completion={packageBatchImport.completion}
-        onrecover={() => void packageBatchImport.recoverCompletion()}
-        desktop={isDesktop}
-        canChangeSources={packageBatchImport.request.canChangeSources}
-        stagedConvertWithMossOrigin={packageBatchImport.request.stagedConvertWithMossOrigin}
-        items={packageBatchImport.request.items}
-        plan={packageBatchImport.request.plan}
-        destinationStrategy={packageBatchImport.request.destinationStrategy}
-        destinationMode={packageBatchImport.request.destinationMode}
-        destinationPartitionIndex={packageBatchImport.request.destinationPartitionIndex}
-        destinationVolumeName={packageBatchImport.request.destinationVolumeName}
-        partitionOptions={packageBatchImport.partitionOptions()}
-        volumeOptions={packageBatchImport.volumeOptions()}
-        separateVolumesAvailable={packageBatchImport.canUseSeparateVolumes()}
-        volumeNames={packageBatchImport.request.volumeNames}
-        renames={packageBatchImport.request.renames}
-        programSlots={packageBatchImport.request.programSlots}
-        opaqueSequenceActions={packageBatchImport.request.opaqueSequenceActions}
-        hasUnvalidatedChanges={packageBatchImport.request.hasUnvalidatedChanges}
-        status={packageBatchImport.request.status}
-        completedFiles={packageBatchImport.request.completedFiles}
-        totalFiles={packageBatchImport.request.totalFiles}
-        progress={packageBatchImport.request.progress}
-        error={packageBatchImport.request.error}
-        onchooseworkspace={() => void packageBatchImport.chooseWorkspace()}
-        onchooselocal={() => void packageBatchImport.chooseLocal()}
-        ondestinationstrategy={(strategy) => packageBatchImport.setDestinationStrategy(strategy)}
-        ondestinationmode={(mode) => packageBatchImport.setDestinationMode(mode)}
-        ondestinationvolume={(partitionIndex, volumeName) =>
-            packageBatchImport.setExistingVolume(partitionIndex, volumeName)}
-        ondestinationpartition={(partitionIndex) => packageBatchImport.setDestinationPartition(partitionIndex)}
-        ondestinationname={(name) => packageBatchImport.setDestinationVolumeName(name)}
-        onrenamevolume={(itemId, name) => packageBatchImport.renameVolume(itemId, name)}
-        onrename={(itemId, nodeId, name) => packageBatchImport.rename(itemId, nodeId, name)}
-        onprogramslot={(itemId, nodeId, slot) => packageBatchImport.programSlot(itemId, nodeId, slot)}
-        onprogramstart={(placementId, start) => packageBatchImport.programStart(placementId, start)}
-        ontoggleselected={(itemId, selected) => packageBatchImport.setSelected(itemId, selected)}
-        ontoggleall={(selected) => packageBatchImport.setAllSelected(selected)}
-        onopaquesequenceaction={(itemId, nodeId, action) =>
-            packageBatchImport.opaqueSequenceAction(itemId, nodeId, action)}
-        onreplan={() => packageBatchImport.replan()}
-        oncancel={() => void packageBatchImport.close()}
-        onconfirm={() => void packageBatchImport.apply()}
-    />
+    <PackageBatchImportHost desktop={isDesktop} workflow={packageBatchImport} />
 {/if}
 {#if exports.packageRequest && !exports.packageRequest.busy && pickerRequest?.parentDialog !== 'package-export' && !companionRequest && directChoiceVisible('package-export', Boolean(exports.packageRequest.error))}
     <PackageExportDialog

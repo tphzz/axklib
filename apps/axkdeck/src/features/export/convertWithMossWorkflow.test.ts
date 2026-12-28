@@ -184,11 +184,26 @@ describe('ConvertWithMossExportWorkflow', () => {
             deleteRetainedPackage: vi.fn().mockResolvedValue(undefined),
         } as unknown as ImageTransport;
         const jobs = {
-            run: vi.fn(async (start): Promise<JobState> => ({
-                ...(await start()),
-                status: 'failed',
-                error: 'Disk full during ConvertWithMoss export',
-            })),
+            run: vi.fn(async (start, onProgress): Promise<JobState> => {
+                const job = await start();
+                onProgress?.({
+                    ...job,
+                    outputLines: [{ lineNumber: 1, stream: 'STDOUT', text: '[axklib] Running ConvertWithMoss' }],
+                });
+                return {
+                    ...job,
+                    status: 'failed',
+                    error: 'Disk full during ConvertWithMoss export',
+                    output: {
+                        lines: [
+                            { lineNumber: 1, stream: 'STDOUT', text: '[axklib] Running ConvertWithMoss' },
+                            { lineNumber: 2, stream: 'STDERR', text: 'No space left on device' },
+                        ],
+                        totalLineCount: 2,
+                        truncated: false,
+                    },
+                };
+            }),
             cancel: vi.fn(),
         } as unknown as JobController;
 
@@ -210,5 +225,9 @@ describe('ConvertWithMossExportWorkflow', () => {
         expect(cancelRetainedDirectoryExport).toHaveBeenCalledWith('dir-cand-fail');
         expect(workflow.request?.phase).toBe('error');
         expect(workflow.request?.error).toContain('Disk full during ConvertWithMoss export');
+        expect(workflow.request?.consoleLines.map((line) => line.text)).toEqual([
+            '[axklib] Running ConvertWithMoss',
+            'No space left on device',
+        ]);
     });
 });

@@ -11,7 +11,8 @@ export type ConvertWithMossSettingsUpdateRequest = components['schemas']['Conver
 export type ConvertWithMossImportSource = components['schemas']['ConvertWithMossImportSource'];
 export type ConvertWithMossImportRequest = components['schemas']['ConvertWithMossImportRequest'];
 export type ConvertWithMossImportResult = components['schemas']['ConvertWithMossImportResult'];
-export type StagedConvertWithMossPackage = components['schemas']['StagedConvertWithMossPackage'];
+export type StagedConvertWithMossObjectCounts = components['schemas']['StagedConvertWithMossObjectCounts'];
+export type StagedConvertWithMossItem = components['schemas']['StagedConvertWithMossItem'];
 export type ImageSessionConvertWithMossExportRoot = components['schemas']['ImageSessionConvertWithMossExportRoot'];
 export type ConvertWithMossExportDestination = components['schemas']['ConvertWithMossExportDestination'];
 export type ConvertWithMossExportRequest = components['schemas']['ConvertWithMossExportRequest'];
@@ -297,6 +298,34 @@ export function describeConvertWithMossPathFields(
             ? `Default (${settings.effectiveStagingDirectory})`
             : 'Default (<state>/convertwithmoss-staging)',
     };
+}
+
+const windowsReservedBasenamePattern = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)/i;
+
+export function deriveConvertWithMossLibraryName(displayName: string, isDirectory: boolean): string {
+    let base = displayName.trim();
+    if (!base) return '';
+    // Strip multi-file selection suffixes such as " (+2 more)" or " (3 files)".
+    base = base
+        .replace(/\s+\(\+\d+\s+more\)$/i, '')
+        .replace(/\s+\(\d+\s+files\)$/i, '')
+        .trim();
+    // Strip trailing separators before taking the final path component.
+    base = base.replace(/[/\\]+$/, '');
+    const slash = Math.max(base.lastIndexOf('/'), base.lastIndexOf('\\'));
+    if (slash >= 0) base = base.slice(slash + 1);
+    if (!isDirectory) {
+        const dot = base.lastIndexOf('.');
+        if (dot > 0) base = base.slice(0, dot);
+    }
+    base = base
+        .replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g, '_')
+        .replace(/\s+/g, ' ')
+        .replace(/^[-.\s]+/, '')
+        .replace(/[.\s]+$/, '');
+    if (!base || base === '.' || base === '..') return '';
+    if (windowsReservedBasenamePattern.test(base)) base = `_${base}`;
+    return base.slice(0, 64).replace(/[.\s]+$/, '');
 }
 
 export function isConvertWithMossImportReady(settings: ConvertWithMossSettings | null): boolean {

@@ -92,9 +92,11 @@ axk::app::Result<PackageInput> parse_package_input(const Json &input) {
         if (input.contains("uploadRef"))
             return PackageInput{axk::app::UploadRef{input.at("uploadRef").at("uploadId").get<std::string>()}};
         if (input.contains("stagedConvertWithMossPackage")) {
-            const auto &v = input.at("stagedConvertWithMossPackage");
-            return PackageInput{package_plan_internal::StagedConvertWithMossPackageRef{
-                v.at("stagedImportId").get<std::string>(), v.at("stagedPackageId").get<std::string>()}};
+            auto parsed =
+                package_plan_internal::parse_staged_convert_with_moss_ref(input.at("stagedConvertWithMossPackage"));
+            if (!parsed)
+                return std::unexpected(parsed.error());
+            return PackageInput{std::move(*parsed)};
         }
     } catch (const Json::exception &) {
         return std::unexpected(operation_error("invalid_request", "package input reference is malformed"));

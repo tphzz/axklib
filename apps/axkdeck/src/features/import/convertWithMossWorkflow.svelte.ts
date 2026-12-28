@@ -1,9 +1,11 @@
-import type {
-    ConvertWithMossFormatDescriptor,
-    ConvertWithMossImportResult,
-    ConvertWithMossImportSource,
-    ConvertWithMossSampleOutput,
+import {
+    deriveConvertWithMossLibraryName,
+    type ConvertWithMossFormatDescriptor,
+    type ConvertWithMossImportResult,
+    type ConvertWithMossImportSource,
+    type ConvertWithMossSampleOutput,
 } from '../../lib/convertWithMoss';
+import { mergeJobConsoleOutput, type JobOutputLine } from '../../lib/jobOutput';
 import {
     selectLocalConvertWithMossImportFiles,
     selectLocalConvertWithMossImportFolder,
@@ -28,11 +30,15 @@ export interface ConvertWithMossImportSession {
     workspaceDirectory: DirectoryLocation | null;
     sampleOutput: ConvertWithMossSampleOutput;
     libraryName: string;
+    libraryNameAutoFilled: boolean;
     jobId: number | null;
     cancelling: boolean;
     percent: number;
     phaseLabel: string;
     detailLabel: string;
+    consoleLines: readonly JobOutputLine[];
+    consoleTruncated: boolean;
+    stagingCleanedUp: boolean;
     error: string;
 }
 
@@ -87,11 +93,15 @@ export class ConvertWithMossImportWorkflow {
             workspaceDirectory: null,
             sampleOutput: 'STEREO',
             libraryName: '',
+            libraryNameAutoFilled: false,
             jobId: null,
             cancelling: false,
             percent: 0,
             phaseLabel: '',
             detailLabel: '',
+            consoleLines: [],
+            consoleTruncated: false,
+            stagingCleanedUp: true,
             error: '',
         };
     }
@@ -103,7 +113,24 @@ export class ConvertWithMossImportWorkflow {
 
     setLibraryName(value: string): void {
         if (!this.request || this.request.phase === 'running') return;
-        this.request = { ...this.request, libraryName: value.slice(0, 64), error: '' };
+        this.request = {
+            ...this.request,
+            libraryName: value.slice(0, 64),
+            libraryNameAutoFilled: false,
+            error: '',
+        };
+    }
+
+    private applyDerivedLibraryName(
+        current: ConvertWithMossImportSession,
+        sourceName: string,
+        isDirectory: boolean,
+    ): Pick<ConvertWithMossImportSession, 'libraryName' | 'libraryNameAutoFilled'> {
+        if (current.libraryName.trim().length > 0 && !current.libraryNameAutoFilled) {
+            return { libraryName: current.libraryName, libraryNameAutoFilled: false };
+        }
+        const derived = deriveConvertWithMossLibraryName(sourceName, isDirectory);
+        return { libraryName: derived, libraryNameAutoFilled: derived.length > 0 };
     }
 
     async chooseFiles(): Promise<void> {
@@ -116,6 +143,7 @@ export class ConvertWithMossImportWorkflow {
                 if (!candidate || generation !== this.generation || !this.request) return;
                 this.request = {
                     ...this.request,
+                    ...this.applyDerivedLibraryName(this.request, candidate.displayName, candidate.isDirectory),
                     phase: 'prompt',
                     localCandidate: candidate,
                     workspaceFile: null,
@@ -134,6 +162,7 @@ export class ConvertWithMossImportWorkflow {
             if (!selected || selected.kind !== 'server-file' || generation !== this.generation || !this.request) return;
             this.request = {
                 ...this.request,
+                ...this.applyDerivedLibraryName(this.request, selected.displayName, false),
                 phase: 'prompt',
                 localCandidate: null,
                 workspaceFile: selected,
@@ -156,6 +185,7 @@ export class ConvertWithMossImportWorkflow {
                 if (!candidate || generation !== this.generation || !this.request) return;
                 this.request = {
                     ...this.request,
+                    ...this.applyDerivedLibraryName(this.request, candidate.displayName, candidate.isDirectory),
                     phase: 'prompt',
                     localCandidate: candidate,
                     workspaceFile: null,
@@ -175,6 +205,7 @@ export class ConvertWithMossImportWorkflow {
                 return;
             this.request = {
                 ...this.request,
+                ...this.applyDerivedLibraryName(this.request, selected.displayName, true),
                 phase: 'prompt',
                 localCandidate: null,
                 workspaceFile: null,
@@ -200,10 +231,15 @@ export class ConvertWithMossImportWorkflow {
             percent: 0,
             phaseLabel: 'Preparing source for ConvertWithMoss',
             detailLabel: this.selectedSourceLabel(),
+            consoleLines: [],
+            consoleTruncated: false,
+            stagingCleanedUp: true,
             error: '',
         };
         this.dependencies.setStatus(`Converting ${request.format.label} with ConvertWithMoss…`);
 
+        let serverConfirmedCleanup = false;
+        let pendingStagedImportId: string | null = null;
         try {
             const completed = await this.dependencies.jobs.run(
                 async (): Promise<JobState> => {
@@ -228,18 +264,34 @@ export class ConvertWithMossImportWorkflow {
                 },
                 (update) => {
                     if (generation !== this.generation || !this.request) return;
+                    const consoleState = mergeJobConsoleOutput(
+                        { lines: this.request.consoleLines, truncated: this.request.consoleTruncated },
+                        update,
+                    );
                     const progress = update.progress;
-                    if (!progress) return;
-                    const total = progress.total && progress.total > 0 ? progress.total : 100;
-                    const pct = Math.max(0, Math.min(100, Math.round((progress.completed / total) * 100)));
-                    this.request = {
-                        ...this.request,
-                        percent: pct,
-                        phaseLabel:
-                            pct >= 85 ? 'Inspecting converted A-Series volumes' : 'Converting with ConvertWithMoss',
-                        detailLabel: progress.label || this.request.detailLabel,
-                    };
-                    if (progress.label) this.dependencies.setStatus(progress.label);
+                    if (progress) {
+                        const total = progress.total && progress.total > 0 ? progress.total : 100;
+                        const pct = Math.max(0, Math.min(100, Math.round((progress.completed / total) * 100)));
+                        this.request = {
+                            ...this.request,
+                            percent: pct,
+                            phaseLabel:
+                                pct >= 85 ? 'Inspecting converted A-Series volumes' : 'Converting with ConvertWithMoss',
+                            detailLabel: progress.label || this.request.detailLabel,
+                            consoleLines: consoleState.lines,
+                            consoleTruncated: consoleState.truncated,
+                        };
+                        if (progress.label) this.dependencies.setStatus(progress.label);
+                    } else if (
+                        consoleState.lines !== this.request.consoleLines ||
+                        consoleState.truncated !== this.request.consoleTruncated
+                    ) {
+                        this.request = {
+                            ...this.request,
+                            consoleLines: consoleState.lines,
+                            consoleTruncated: consoleState.truncated,
+                        };
+                    }
                 },
                 async (job) => {
                     if (generation !== this.generation || !this.request) {
@@ -264,6 +316,22 @@ export class ConvertWithMossImportWorkflow {
                 }
                 return;
             }
+            if (this.request) {
+                const finalConsole = mergeJobConsoleOutput(
+                    { lines: this.request.consoleLines, truncated: this.request.consoleTruncated },
+                    completed,
+                );
+                if (
+                    finalConsole.lines !== this.request.consoleLines ||
+                    finalConsole.truncated !== this.request.consoleTruncated
+                ) {
+                    this.request = {
+                        ...this.request,
+                        consoleLines: finalConsole.lines,
+                        consoleTruncated: finalConsole.truncated,
+                    };
+                }
+            }
             if (completed.status === 'cancelled') {
                 this.request = null;
                 this.dependencies.setStatus('ConvertWithMoss import cancelled');
@@ -274,20 +342,38 @@ export class ConvertWithMossImportWorkflow {
                     ? (completed.result as ConvertWithMossImportResult | undefined)
                     : undefined;
             if (!result) {
+                serverConfirmedCleanup = completed.status === 'failed';
                 throw new Error(completed.error ?? 'ConvertWithMoss conversion did not complete.');
             }
-            this.request = null;
-            this.dependencies.setStatus(
-                `Converted ${result.packages.length} ${result.packages.length === 1 ? 'volume' : 'volumes'} from ${request.format.label}`,
-            );
+            pendingStagedImportId = result.stagedImportId;
+            const itemCount = result.items.length;
+            const volumeCount = result.volumes.length;
             this.dependencies.packageBatchImport.openStagedConvertWithMoss({
                 stagedImportId: result.stagedImportId,
                 sourceFormatLabel: request.format.label,
-                packages: result.packages,
+                libraryName: result.libraryName,
+                volumes: result.volumes,
+                items: result.items,
                 warnings: result.warnings ?? [],
                 target: request.target,
             });
+            pendingStagedImportId = null;
+            this.request = null;
+            this.dependencies.setStatus(
+                volumeCount > 0 && itemCount > 0
+                    ? `Converted ${itemCount} ${itemCount === 1 ? 'item' : 'items'} across ${volumeCount} ${volumeCount === 1 ? 'volume' : 'volumes'} from ${request.format.label}`
+                    : `Converted ${volumeCount || itemCount} ${(volumeCount || itemCount) === 1 ? 'item' : 'items'} from ${request.format.label}`,
+            );
         } catch (reason) {
+            let cleanedUp = serverConfirmedCleanup;
+            if (pendingStagedImportId) {
+                const stagedId = pendingStagedImportId;
+                pendingStagedImportId = null;
+                cleanedUp = await this.dependencies.transport
+                    .releaseConvertWithMossStagedImport(stagedId)
+                    .then(() => true)
+                    .catch(() => false);
+            }
             if (generation !== this.generation || !this.request) return;
             const message = userFacingMessage(reason);
             this.request = {
@@ -295,6 +381,7 @@ export class ConvertWithMossImportWorkflow {
                 phase: 'error',
                 jobId: null,
                 cancelling: false,
+                stagingCleanedUp: cleanedUp,
                 error: message,
             };
             this.dependencies.setStatus(message);

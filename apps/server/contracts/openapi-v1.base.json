@@ -19614,6 +19614,57 @@
           }
         }
       },
+      "JobOutputStream": {
+        "enum": [
+          "STDOUT",
+          "STDERR"
+        ]
+      },
+      "JobOutputLine": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "lineNumber",
+          "stream",
+          "text"
+        ],
+        "properties": {
+          "lineNumber": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "stream": {
+            "$ref": "#/components/schemas/JobOutputStream"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "JobOutputSnapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "lines",
+          "totalLineCount",
+          "truncated"
+        ],
+        "properties": {
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobOutputLine"
+            }
+          },
+          "totalLineCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        }
+      },
       "Job": {
         "type": "object",
         "additionalProperties": false,
@@ -19624,7 +19675,8 @@
           "latestSequence",
           "progress",
           "result",
-          "error"
+          "error",
+          "output"
         ],
         "properties": {
           "jobId": {
@@ -19662,6 +19714,16 @@
               "object",
               "null"
             ]
+          },
+          "output": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/JobOutputSnapshot"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -19694,6 +19756,7 @@
           "timestampUnixMs",
           "state",
           "progress",
+          "outputLines",
           "jobUrl"
         ],
         "properties": {
@@ -19738,6 +19801,12 @@
                 "type": "null"
               }
             ]
+          },
+          "outputLines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobOutputLine"
+            }
           },
           "jobUrl": {
             "type": "string"
@@ -21022,7 +21091,7 @@
         "additionalProperties": false,
         "required": [
           "stagedImportId",
-          "stagedPackageId"
+          "stagedItemIds"
         ],
         "properties": {
           "stagedImportId": {
@@ -21030,10 +21099,15 @@
             "minLength": 1,
             "maxLength": 128
           },
-          "stagedPackageId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 64
+          "stagedItemIds": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1024,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
           }
         }
       },
@@ -21394,27 +21468,143 @@
           }
         }
       },
-      "StagedConvertWithMossPackage": {
+      "StagedConvertWithMossObjectCounts": {
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "stagedPackageId",
-          "sourceFilename",
-          "inspection"
+          "programs",
+          "sampleBanks",
+          "samples",
+          "waveData",
+          "sequences"
         ],
         "properties": {
-          "stagedPackageId": {
+          "programs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sampleBanks": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "samples": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "waveData": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sequences": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "StagedConvertWithMossItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "stagedItemId",
+          "sourceImageIndex",
+          "sourceFilename",
+          "packageKind",
+          "rootKind",
+          "displayName",
+          "sourceVolumeName",
+          "parentVolumeItemId",
+          "objectCount",
+          "objectCounts",
+          "totalPayloadBytes",
+          "valid",
+          "issues"
+        ],
+        "properties": {
+          "stagedItemId": {
             "type": "string",
             "minLength": 1,
             "maxLength": 64
+          },
+          "sourceImageIndex": {
+            "type": "integer",
+            "minimum": 0
           },
           "sourceFilename": {
             "type": "string",
             "minLength": 1,
             "maxLength": 256
           },
-          "inspection": {
-            "$ref": "#/components/schemas/PackageInspection"
+          "packageKind": {
+            "enum": [
+              "VOLUME",
+              "PROGRAM",
+              "SBAC",
+              "SBNK",
+              "SMPL",
+              "SEQUENCE",
+              "BUNDLE"
+            ]
+          },
+          "rootKind": {
+            "enum": [
+              "VOLUME",
+              "PROG",
+              "SBAC",
+              "SBNK",
+              "SMPL",
+              "SEQU"
+            ]
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "sourceVolumeName": {
+            "type": "string"
+          },
+          "parentVolumeItemId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "objectCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "objectCounts": {
+            "$ref": "#/components/schemas/StagedConvertWithMossObjectCounts"
+          },
+          "totalPayloadBytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "valid": {
+            "type": "boolean"
+          },
+          "issues": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "code",
+                "message",
+                "fatal"
+              ],
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "fatal": {
+                  "type": "boolean"
+                }
+              }
+            }
           }
         }
       },
@@ -21424,9 +21614,11 @@
         "required": [
           "stagedImportId",
           "sourceFormat",
+          "libraryName",
           "expiresInSeconds",
           "warnings",
-          "packages"
+          "volumes",
+          "items"
         ],
         "properties": {
           "stagedImportId": {
@@ -21435,6 +21627,11 @@
             "maxLength": 128
           },
           "sourceFormat": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "libraryName": {
             "type": "string",
             "minLength": 1,
             "maxLength": 64
@@ -21449,11 +21646,18 @@
               "type": "string"
             }
           },
-          "packages": {
+          "volumes": {
             "type": "array",
             "minItems": 1,
             "items": {
-              "$ref": "#/components/schemas/StagedConvertWithMossPackage"
+              "$ref": "#/components/schemas/StagedConvertWithMossItem"
+            }
+          },
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/StagedConvertWithMossItem"
             }
           }
         }

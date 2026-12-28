@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+    deriveConvertWithMossLibraryName,
     groupConvertWithMossFormats,
     isConvertWithMossExportReady,
     isConvertWithMossImportReady,
     shouldCloseConvertWithMossSettingsOnSave,
     type ConvertWithMossSettings,
 } from './convertWithMoss';
+import { mergeJobConsoleOutput } from './jobOutput';
 
 function makeSettings(overrides: Partial<ConvertWithMossSettings> = {}): ConvertWithMossSettings {
     return {
@@ -87,5 +89,50 @@ describe('convertWithMoss helpers', () => {
                 makeSettings({ status: 'AVAILABLE', configurationIssue: 'Config file corrupted' }),
             ),
         ).toBe(false);
+    });
+
+    it('derives sanitized library names from source files and directories', () => {
+        expect(deriveConvertWithMossLibraryName('Orchestral-Library.iso', false)).toBe('Orchestral-Library');
+        expect(deriveConvertWithMossLibraryName('Studio.Rhythm.Section.Vol.1.iso', false)).toBe(
+            'Studio.Rhythm.Section.Vol.1',
+        );
+        expect(deriveConvertWithMossLibraryName('GrandPiano.sf2 (+3 more)', false)).toBe('GrandPiano');
+        expect(deriveConvertWithMossLibraryName('My.Sound.Folder/', true)).toBe('My.Sound.Folder');
+        expect(deriveConvertWithMossLibraryName('---weird.sfz', false)).toBe('weird');
+        expect(deriveConvertWithMossLibraryName('Brass:Kit*01?.sf2', false)).toBe('Brass_Kit_01_');
+        expect(deriveConvertWithMossLibraryName('CON.sf2', false)).toBe('_CON');
+    });
+
+    it('merges live console delta lines and snapshot tails without duplicates and enforces maxLines', () => {
+        const s1 = mergeJobConsoleOutput(
+            { lines: [], truncated: false },
+            {
+                outputLines: [
+                    { lineNumber: 1, stream: 'STDOUT', text: 'line 1' },
+                    { lineNumber: 2, stream: 'STDERR', text: 'warn 2' },
+                ],
+            },
+            3,
+        );
+        expect(s1.lines.map((l) => l.lineNumber)).toEqual([1, 2]);
+        expect(s1.truncated).toBe(false);
+
+        const s2 = mergeJobConsoleOutput(
+            s1,
+            {
+                output: {
+                    lines: [
+                        { lineNumber: 2, stream: 'STDERR', text: 'warn 2' },
+                        { lineNumber: 3, stream: 'STDOUT', text: 'line 3' },
+                        { lineNumber: 4, stream: 'STDOUT', text: 'line 4' },
+                    ],
+                    totalLineCount: 4,
+                    truncated: false,
+                },
+            },
+            3,
+        );
+        expect(s2.lines.map((l) => l.lineNumber)).toEqual([2, 3, 4]);
+        expect(s2.truncated).toBe(true);
     });
 });

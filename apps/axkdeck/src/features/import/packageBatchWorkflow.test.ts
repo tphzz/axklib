@@ -980,17 +980,43 @@ describe('PackageBatchImportWorkflow', () => {
             childCount: 1,
             partitionIndex: 0,
         };
+        const stagedVolume = {
+            stagedItemId: 'vol-1',
+            sourceImageIndex: 0,
+            sourceFilename: 'Grand Piano.hds',
+            packageKind: 'VOLUME' as const,
+            rootKind: 'VOLUME' as const,
+            displayName: 'Grand Piano',
+            sourceVolumeName: 'Grand Piano',
+            parentVolumeItemId: null,
+            objectCount: 2,
+            objectCounts: { programs: 1, sampleBanks: 0, samples: 1, waveData: 0, sequences: 0 },
+            totalPayloadBytes: 4096,
+            valid: true,
+            issues: [],
+        };
+        const stagedProgram = {
+            stagedItemId: 'prog-1',
+            sourceImageIndex: 0,
+            sourceFilename: 'Grand Piano.hds',
+            packageKind: 'PROGRAM' as const,
+            rootKind: 'PROG' as const,
+            displayName: '001 Grand Piano',
+            sourceVolumeName: 'Grand Piano',
+            parentVolumeItemId: 'vol-1',
+            objectCount: 2,
+            objectCounts: { programs: 1, sampleBanks: 0, samples: 1, waveData: 0, sequences: 0 },
+            totalPayloadBytes: 4096,
+            valid: true,
+            issues: [],
+        };
 
         workflow.openStagedConvertWithMoss({
             stagedImportId: 'staged-42',
             sourceFormatLabel: 'SoundFont 2',
-            packages: [
-                {
-                    stagedPackageId: 'cwm-pkg-0',
-                    sourceFilename: 'Grand Piano.axkvol',
-                    inspection: inspection('cwm-pkg-0', 'Grand Piano', 2),
-                },
-            ],
+            libraryName: 'Grand Piano',
+            volumes: [stagedVolume],
+            items: [stagedProgram],
             warnings: ['Normalized sample rate'],
             target: partition,
         });
@@ -998,6 +1024,10 @@ describe('PackageBatchImportWorkflow', () => {
         expect(workflow.request?.stagedConvertWithMossOrigin).toEqual({
             stagedImportId: 'staged-42',
             sourceFormatLabel: 'SoundFont 2',
+            libraryName: 'Grand Piano',
+            volumes: [stagedVolume],
+            items: [stagedProgram],
+            granularity: 'volumes',
             warnings: ['Normalized sample rate'],
         });
         expect(workflow.request?.items).toHaveLength(1);
@@ -1005,9 +1035,9 @@ describe('PackageBatchImportWorkflow', () => {
             kind: 'staged-convert-with-moss',
             reference: {
                 stagedImportId: 'staged-42',
-                stagedPackageId: 'cwm-pkg-0',
+                stagedItemIds: ['vol-1'],
             },
-            displayName: 'Grand Piano.axkvol',
+            displayName: 'Grand Piano',
         });
 
         await workflow.replan();
@@ -1018,9 +1048,9 @@ describe('PackageBatchImportWorkflow', () => {
                     kind: 'staged-convert-with-moss',
                     reference: {
                         stagedImportId: 'staged-42',
-                        stagedPackageId: 'cwm-pkg-0',
+                        stagedItemIds: ['vol-1'],
                     },
-                    displayName: 'Grand Piano.axkvol',
+                    displayName: 'Grand Piano',
                 },
             ],
             expect.objectContaining({ kind: 'CREATE_VOLUMES_FROM_HINTS', partitionIndex: 0 }),
@@ -1034,5 +1064,236 @@ describe('PackageBatchImportWorkflow', () => {
         await workflow.close();
         expect(releaseConvertWithMossStagedImport).toHaveBeenCalledWith('staged-42');
         expect(workflow.request).toBeNull();
+    });
+
+    it('starts large staged libraries unselected in Programs mode and compiles selected programs into one package per HDS', async () => {
+        const planImagePackageImport = vi.fn().mockResolvedValue(plan(['Strings'], 'cwm-bundle-plan'));
+        const releaseImagePackageImportPlan = vi.fn().mockResolvedValue(undefined);
+        const releaseConvertWithMossStagedImport = vi.fn().mockResolvedValue(undefined);
+        const volumeItem: DiskTreeItem = {
+            id: 'vol-target',
+            name: 'Strings',
+            kind: 'volume',
+            childCount: 0,
+            partitionIndex: 0,
+        };
+        const partitionItem: DiskTreeItem = {
+            id: 'partition-0',
+            name: 'Partition 1',
+            kind: 'partition',
+            childCount: 1,
+            partitionIndex: 0,
+            children: [volumeItem],
+        };
+        const workflow = new PackageBatchImportWorkflow({
+            transport: {
+                planImagePackageImport,
+                releaseImagePackageImportPlan,
+                releaseConvertWithMossStagedImport,
+            } as never,
+            jobs: { run: vi.fn() } as never,
+            picker: {} as never,
+            pickerHistory: new PackagePickerHistory(),
+            isDesktop: true,
+            sessionId: () => 21,
+            invalidateSession: vi.fn(),
+            refreshSession: vi.fn(),
+            setStatus: vi.fn(),
+            sourceItems: () => [partitionItem],
+        });
+
+        const volumes = [
+            {
+                stagedItemId: 'vol-1',
+                sourceImageIndex: 0,
+                sourceFilename: 'Akai.hds',
+                packageKind: 'VOLUME' as const,
+                rootKind: 'VOLUME' as const,
+                displayName: 'Akai',
+                sourceVolumeName: 'Akai',
+                parentVolumeItemId: null,
+                objectCount: 200,
+                objectCounts: { programs: 40, sampleBanks: 40, samples: 60, waveData: 60, sequences: 0 },
+                totalPayloadBytes: 200000,
+                valid: true,
+                issues: [],
+            },
+        ];
+        const programs = Array.from({ length: 40 }, (_, index) => ({
+            stagedItemId: `prog-${index + 1}`,
+            sourceImageIndex: 0,
+            sourceFilename: 'Akai.hds',
+            packageKind: 'PROGRAM' as const,
+            rootKind: 'PROG' as const,
+            displayName: `Program ${index + 1}`,
+            sourceVolumeName: 'Akai',
+            parentVolumeItemId: 'vol-1',
+            objectCount: 5,
+            objectCounts: { programs: 1, sampleBanks: 1, samples: 2, waveData: 1, sequences: 0 },
+            totalPayloadBytes: 5000,
+            valid: true,
+            issues: [],
+        }));
+
+        workflow.openStagedConvertWithMoss({
+            stagedImportId: 'staged-big',
+            sourceFormatLabel: 'Akai S1000 / S3000',
+            libraryName: 'Akai',
+            volumes,
+            items: programs,
+            warnings: [],
+            target: volumeItem,
+        });
+
+        expect(workflow.request?.stagedConvertWithMossOrigin?.granularity).toBe('programs');
+        expect(workflow.request?.items).toHaveLength(40);
+        expect(workflow.request?.items.every((item) => !item.selected)).toBe(true);
+        expect(planImagePackageImport).not.toHaveBeenCalled();
+
+        workflow.setItemsSelected([workflow.request!.items[0]!.id, workflow.request!.items[2]!.id], true);
+        await workflow.replan();
+
+        expect(planImagePackageImport).toHaveBeenCalledWith(
+            21,
+            [
+                {
+                    kind: 'staged-convert-with-moss',
+                    reference: {
+                        stagedImportId: 'staged-big',
+                        stagedItemIds: ['prog-1', 'prog-3'],
+                    },
+                    displayName: 'Akai (2 programs)',
+                },
+            ],
+            { kind: 'EXISTING_VOLUME', partitionIndex: 0, volumeName: 'Strings' },
+            expect.any(Array),
+            expect.any(Array),
+            undefined,
+            expect.any(Array),
+            expect.any(Object),
+        );
+
+        workflow.setConvertWithMossGranularity('volumes');
+        expect(workflow.request?.stagedConvertWithMossOrigin?.granularity).toBe('volumes');
+        expect(workflow.request?.destinationStrategy).toBe('separate');
+        expect(workflow.request?.items).toHaveLength(1);
+        expect(workflow.request?.items[0]?.selected).toBe(true);
+    });
+
+    it('clears stale renames and program slot decisions when compiled ConvertWithMoss selection changes', async () => {
+        const volumeItem: DiskTreeItem = {
+            id: 'volume-0',
+            name: 'Strings',
+            kind: 'volume',
+            childCount: 0,
+            partitionIndex: 0,
+        };
+        const partitionItem: DiskTreeItem = {
+            id: 'partition-0',
+            name: 'Partition 1',
+            kind: 'partition',
+            childCount: 1,
+            partitionIndex: 0,
+            children: [volumeItem],
+        };
+        const firstPlan = plan(['Strings'], 'plan-prog-a');
+        firstPlan.programSlotPlacements = [
+            {
+                placementId: 'place-1',
+                partitionIndex: 0,
+                volumeName: 'Strings',
+                mode: 'CONTIGUOUS',
+                applied: true,
+                requiredSlotCount: 1,
+                availableSlotCount: 120,
+                suggestedStartSlot: 5,
+                sourceRanges: [{ first: 1, last: 1 }],
+                occupiedRanges: [],
+                destinationRanges: [{ first: 5, last: 5 }],
+                mappings: [
+                    {
+                        packageIndex: 0,
+                        nodeId: 'node-prog-a',
+                        sourceSlot: 1,
+                        destinationSlot: 5,
+                        requiresUserAction: false,
+                    },
+                ],
+            },
+        ];
+        const secondPlan = plan(['Strings'], 'plan-prog-b');
+        const planImagePackageImport = vi.fn().mockResolvedValueOnce(firstPlan).mockResolvedValueOnce(secondPlan);
+        const workflow = new PackageBatchImportWorkflow({
+            transport: {
+                planImagePackageImport,
+                releaseImagePackageImportPlan: vi.fn().mockResolvedValue(undefined),
+                releaseConvertWithMossStagedImport: vi.fn().mockResolvedValue(undefined),
+            } as never,
+            jobs: { run: vi.fn() } as never,
+            picker: {} as never,
+            pickerHistory: new PackagePickerHistory(),
+            isDesktop: true,
+            sessionId: () => 21,
+            invalidateSession: vi.fn(),
+            refreshSession: vi.fn(),
+            setStatus: vi.fn(),
+            sourceItems: () => [partitionItem],
+        });
+
+        const programs = Array.from({ length: 35 }, (_, idx) => ({
+            stagedItemId: `prog-${idx + 1}`,
+            sourceImageIndex: 0,
+            sourceFilename: 'SynthLib.hds',
+            packageKind: 'PROGRAM' as const,
+            rootKind: 'PROG' as const,
+            displayName: `Program ${idx + 1}`,
+            sourceVolumeName: 'SynthLib',
+            parentVolumeItemId: 'vol-1',
+            objectCount: 3,
+            objectCounts: { programs: 1, sampleBanks: 0, samples: 1, waveData: 1, sequences: 0 },
+            totalPayloadBytes: 4096,
+            valid: true,
+            issues: [],
+        }));
+
+        workflow.openStagedConvertWithMoss({
+            stagedImportId: 'staged-stale',
+            sourceFormatLabel: 'SFZ',
+            libraryName: 'SynthLib',
+            volumes: [],
+            items: programs,
+            warnings: [],
+            target: volumeItem,
+        });
+        // Select only Program 1, plan it (populating slot + rename on cwm-bundle-0).
+        workflow.setSelected(workflow.request!.items[0]!.id, true);
+        await workflow.replan();
+        workflow.rename('cwm-bundle-0', 'node-prog-a', 'Renamed A');
+        expect(Object.keys(workflow.request!.programSlots)).toContain('cwm-bundle-0:node-prog-a');
+        expect(Object.keys(workflow.request!.renames)).toContain('cwm-bundle-0:node-prog-a');
+
+        // Switch selection from Program 1 to Program 2 -> stale decisions must be cleared!
+        workflow.setSelected(workflow.request!.items[0]!.id, false);
+        workflow.setSelected(workflow.request!.items[1]!.id, true);
+        expect(workflow.request!.programSlots).toEqual({});
+        expect(workflow.request!.renames).toEqual({});
+
+        await workflow.replan();
+        expect(planImagePackageImport).toHaveBeenLastCalledWith(
+            21,
+            [
+                {
+                    kind: 'staged-convert-with-moss',
+                    reference: { stagedImportId: 'staged-stale', stagedItemIds: ['prog-2'] },
+                    displayName: 'Program 2',
+                },
+            ],
+            { kind: 'EXISTING_VOLUME', partitionIndex: 0, volumeName: 'Strings' },
+            [],
+            [],
+            undefined,
+            [],
+            expect.any(Object),
+        );
     });
 });

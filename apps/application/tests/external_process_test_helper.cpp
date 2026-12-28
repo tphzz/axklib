@@ -43,6 +43,7 @@ int run_fake_cwm(int argc, char **argv) {
 
     std::string source_fmt;
     std::string dest_fmt;
+    std::optional<std::string> library_name;
     bool machine_progress = get_env("CWM_MACHINE_PROGRESS").value_or("") == "1";
     std::vector<std::string> params;
     std::vector<std::string> positional;
@@ -74,7 +75,7 @@ int run_fake_cwm(int argc, char **argv) {
             continue;
         }
         if (arg == "-l" && i + 1 < argc) {
-            ++i;
+            library_name = argv[++i];
             continue;
         }
         positional.emplace_back(arg);
@@ -113,8 +114,19 @@ int run_fake_cwm(int argc, char **argv) {
     std::error_code ec;
     std::filesystem::create_directories(dest_dir, ec);
 
+    if (dest_fmt == "aseries" && get_env("AXK_FAKE_CWM_REQUIRE_LIBRARY").value_or("") == "1" && !library_name) {
+        std::cerr << "Missing required -l library name\n" << std::flush;
+        return 1;
+    }
+
     if (machine_progress) {
         std::cerr << "CWM_PROGRESS pct=0 phase=start detail=" << positional.front() << "\n" << std::flush;
+    }
+    std::cout << "Analyzing: " << positional.front() << "\n" << std::flush;
+    if (library_name) {
+        std::cout << "Writing library: " << *library_name << "\n" << std::flush;
+    }
+    if (machine_progress) {
         std::cerr << "CWM_PROGRESS pct=50 phase=convert detail=converting\n" << std::flush;
     }
 

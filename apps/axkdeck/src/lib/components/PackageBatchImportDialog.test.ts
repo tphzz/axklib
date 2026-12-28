@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { serverFileLocation } from '../storageLocations';
-import type { ImageSessionPackageImportPlan, PackageInspection } from '../transport';
-import type { BatchPackageItem } from '../../features/import/packageBatchTypes';
+import type { ImageSessionPackageImportPlan } from '../transport';
+import type { BatchPackageItem, BatchPackageSummary } from '../../features/import/packageBatchTypes';
 import PackageBatchImportDialog from './PackageBatchImportDialog.svelte';
 import { capacityConflict } from '../../test/importCapacityFixture';
 import { ImportCompletion } from '../../features/import/importCompletion.svelte';
@@ -24,21 +24,19 @@ function styleRule(styles: string, selector: string): string {
     return start < 0 || end < 0 ? '' : styles.slice(start, end + 1);
 }
 
-function inspection(packageId: string, volumeName: string): PackageInspection {
+function summary(packageId: string, volumeName: string): BatchPackageSummary {
     return {
-        schemaVersion: '1.0',
         packageId,
         packageKind: 'VOLUME',
-        requiredExtension: '.axkvol',
-        sourceMediaKind: 'SFS',
-        valid: true,
-        payloadsVerified: true,
+        rootKind: 'VOLUME',
+        rootDisplayName: volumeName,
+        objectCount: 0,
+        objectCounts: null,
         totalPayloadBytes: 4096,
-        roots: [{ kind: 'VOLUME', displayName: volumeName, nodeIds: [] }],
-        objects: [],
-        relationships: [],
-        relationshipCount: 0,
-        issues: [],
+        sourceVolumeName: volumeName,
+        sourceImageIndex: null,
+        stagedItemId: null,
+        valid: true,
     };
 }
 
@@ -47,7 +45,7 @@ const items: BatchPackageItem[] = ['one', 'two'].map((stem, packageIndex) => ({
     selected: true,
     source: serverFileLocation({ rootId: 'workspace', relativePath: `${stem}.axkvol` }, `${stem}.axkvol`),
     sourceName: `${stem}.axkvol`,
-    inspection: inspection(`package-${packageIndex}`, 'Drums'),
+    summary: summary(`package-${packageIndex}`, 'Drums'),
     upload: null,
     localPath: null,
 }));
@@ -196,7 +194,7 @@ function planWithRenameConflicts(): ImageSessionPackageImportPlan {
         message: `Directory already contains entry Sample ${packageIndex + 1}`,
         packageIndex,
         rootIndex: 0,
-        packageId: item.inspection.packageId,
+        packageId: item.summary.packageId,
         nodeId: `sample-${packageIndex + 1}`,
         partitionIndex: 0,
         groupName: '',
@@ -212,7 +210,7 @@ function planWithRenameConflicts(): ImageSessionPackageImportPlan {
         groupName: '',
         nodeId: `sample-${packageIndex + 1}`,
         objectType: 'SBNK',
-        packageId: item.inspection.packageId,
+        packageId: item.summary.packageId,
         packageIndex,
         partitionIndex: 0,
         rawGroup: '',
@@ -598,25 +596,119 @@ describe('PackageBatchImportDialog', () => {
         expect(screen.getByRole('button', { name: 'Import' }).hasAttribute('disabled')).toBe(true);
     });
 
-    it('renders the staged ConvertWithMoss origin banner and warnings when handed off from ConvertWithMoss', () => {
+    it('renders the staged ConvertWithMoss origin banner, granularity toggle, filter bar, and large-library guidance', async () => {
+        const ongranularity = vi.fn();
+        const onfilterquery = vi.fn();
+        const onsetitemsselected = vi.fn();
+        const stagedVolumes = [
+            {
+                stagedItemId: 'vol-1',
+                sourceImageIndex: 0,
+                sourceFilename: 'Akai.hds',
+                packageKind: 'VOLUME' as const,
+                rootKind: 'VOLUME' as const,
+                displayName: 'Akai',
+                sourceVolumeName: 'Akai',
+                parentVolumeItemId: null,
+                objectCount: 180,
+                objectCounts: { programs: 35, sampleBanks: 35, samples: 55, waveData: 55, sequences: 0 },
+                totalPayloadBytes: 120000,
+                valid: true,
+                issues: [],
+            },
+        ];
+        const stagedPrograms = Array.from({ length: 35 }, (_, idx) => ({
+            stagedItemId: `prog-${idx + 1}`,
+            sourceImageIndex: 0,
+            sourceFilename: 'Library.hds',
+            packageKind: 'PROGRAM' as const,
+            rootKind: 'PROG' as const,
+            displayName: idx === 0 ? '001 STR Ensemble' : `${String(idx + 2).padStart(3, '0')} Brass ${idx}`,
+            sourceVolumeName: 'Library',
+            parentVolumeItemId: 'vol-1',
+            objectCount: 14,
+            objectCounts: { programs: 1, sampleBanks: 1, samples: 6, waveData: 6, sequences: 0 },
+            totalPayloadBytes: 4096,
+            valid: true,
+            issues: [],
+        }));
+        const programRows: BatchPackageItem[] = stagedPrograms.map((entry, idx) => ({
+            id: `cwm-${idx}`,
+            selected: false,
+            source: serverFileLocation({ rootId: 'ws', relativePath: `${entry.displayName}.hds` }, entry.displayName),
+            sourceName: entry.displayName,
+            summary: {
+                packageId: entry.stagedItemId,
+                packageKind: 'PROGRAM',
+                rootKind: 'PROG',
+                rootDisplayName: entry.displayName,
+                objectCount: entry.objectCount,
+                objectCounts: entry.objectCounts,
+                totalPayloadBytes: entry.totalPayloadBytes,
+                sourceVolumeName: entry.sourceVolumeName,
+                sourceImageIndex: 0,
+                stagedItemId: entry.stagedItemId,
+                valid: true,
+            },
+            upload: null,
+            localPath: null,
+        }));
+
+        const oncancel = vi.fn();
         render(PackageBatchImportDialog, {
             props: {
                 ...props(),
+                oncancel,
+                items: programRows,
+                plan: null,
+                destinationStrategy: 'shared',
+                destinationMode: 'existing',
+                destinationVolumeName: 'Strings',
+                separateVolumesAvailable: false,
+                hasUnvalidatedChanges: true,
+                filterQuery: 'STR',
                 stagedConvertWithMossOrigin: {
                     stagedImportId: 'staged-1',
-                    sourceFormatLabel: 'SoundFont 2',
+                    sourceFormatLabel: 'Akai S1000 / S3000',
+                    libraryName: 'Orchestral-Library',
+                    volumes: stagedVolumes,
+                    items: stagedPrograms,
+                    granularity: 'programs',
                     warnings: ['Sample loop rounded to nearest frame'],
                 },
+                ongranularity,
+                onfilterquery,
+                onsetitemsselected,
             },
         });
 
         const banner = screen.getByLabelText('ConvertWithMoss source');
         const normalized = banner.textContent?.replace(/\s+/g, ' ').trim() ?? '';
-        expect(normalized).toContain('Converted from SoundFont 2 via ConvertWithMoss');
-        expect(normalized).toContain('2 A-Series volumes staged for import');
+        expect(normalized).toContain('Converted from Akai S1000 / S3000 via ConvertWithMoss');
+        expect(normalized).toContain('Orchestral-Library');
+        expect(normalized).toContain('35 programs across 1 volume in 1 deduplicated .hds');
         expect(normalized).toContain('Staging released automatically on close');
         expect(screen.getByLabelText('ConvertWithMoss warnings').textContent).toContain(
             'Sample loop rounded to nearest frame',
         );
+        expect(screen.getByLabelText('Large library selection guidance')).toBeTruthy();
+        expect(screen.getByText('Showing 1 of 35 programs')).toBeTruthy();
+        expect(screen.getByText('1 Program · 1 Bank · 6 Samples · 6 Waves')).toBeTruthy();
+
+        // Escape inside a non-empty filter input clears the filter without closing the dialog.
+        const filterInput = screen.getByRole('textbox', { name: 'Filter programs' });
+        await fireEvent.keyDown(filterInput, { key: 'Escape' });
+        expect(onfilterquery).toHaveBeenCalledWith('');
+        expect(oncancel).not.toHaveBeenCalled();
+
+        // Clicking Clear filter clears and restores focus to the filter input.
+        await fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }));
+        expect(document.activeElement).toBe(filterInput);
+
+        await fireEvent.click(screen.getByRole('button', { name: 'Select visible (1)' }));
+        expect(onsetitemsselected).toHaveBeenCalledWith(['cwm-0'], true);
+
+        await fireEvent.click(screen.getByRole('button', { name: 'Switch to Volumes (1)' }));
+        expect(ongranularity).toHaveBeenCalledWith('volumes');
     });
 });

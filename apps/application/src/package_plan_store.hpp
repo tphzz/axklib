@@ -12,6 +12,8 @@
 #include <variant>
 #include <vector>
 
+#include <nlohmann/json.hpp>
+
 #include "axklib/application/contracts.hpp"
 #include "axklib/application/operation_registry.hpp"
 #include "axklib/application/uploads.hpp"
@@ -24,7 +26,7 @@ using Clock = std::chrono::steady_clock;
 
 struct StagedConvertWithMossPackageRef {
     std::string staged_import_id;
-    std::string staged_package_id;
+    std::vector<std::string> staged_item_ids;
 
     friend bool operator==(const StagedConvertWithMossPackageRef &, const StagedConvertWithMossPackageRef &) = default;
 };
@@ -108,6 +110,7 @@ class Claim {
     bool active_{true};
 };
 
+[[nodiscard]] Result<StagedConvertWithMossPackageRef> parse_staged_convert_with_moss_ref(const nlohmann::json &value);
 [[nodiscard]] Result<Admission> admit(const std::shared_ptr<Store> &store, std::uint64_t source_bytes);
 [[nodiscard]] Result<RetainedSources> retain_sources(std::span<const PackageInput> inputs, std::string_view owner_id,
                                                      const Sandbox &sandbox, UploadStore &uploads);

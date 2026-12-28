@@ -23,6 +23,7 @@ inline constexpr auto kConversionTimeout = std::chrono::minutes{30};
 struct RunConversionRequest {
     std::filesystem::path executable;
     std::vector<std::string> arguments;
+    std::string command_summary;
     axk::ProgressPhase progress_phase{axk::ProgressPhase::writing};
     std::size_t progress_start{};
     std::size_t progress_end{100U};
@@ -35,11 +36,20 @@ struct RunConversionOutcome {
 
 [[nodiscard]] Result<std::filesystem::path> create_run_directory(const std::filesystem::path &staging_root,
                                                                  std::string_view prefix);
+[[nodiscard]] bool is_windows_reserved_basename(std::string_view name) noexcept;
 [[nodiscard]] std::string safe_filename_component(std::string_view value, std::string_view fallback);
 void report_percent(const OperationContext &context, axk::ProgressPhase phase, std::size_t completed,
                     std::string label);
+void emit_job_output(const OperationContext &context, JobOutputStream stream, std::string_view line);
 [[nodiscard]] Result<RunConversionOutcome> run_convert_with_moss_cli(const RunConversionRequest &request,
                                                                      const OperationContext &context);
+
+[[nodiscard]] Result<void> index_items_from_hds(const std::filesystem::path &hds_path, std::size_t source_image_index,
+                                                const OperationContext &context, std::size_t &next_volume_index,
+                                                std::size_t &next_item_index,
+                                                std::vector<StagedConvertWithMossItem> &all_items,
+                                                std::vector<std::string> &warnings);
+[[nodiscard]] Json staged_item_json(const StagedConvertWithMossItem &item);
 
 [[nodiscard]] Result<void> bind_import_operation(OperationRegistry &registry, const Sandbox &sandbox,
                                                  UploadStore &uploads, ConvertWithMossStagingStore &staging_store,

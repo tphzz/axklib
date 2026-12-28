@@ -26,6 +26,7 @@ const segmentedControls = [
     'src/lib/components/SettingsDialog.svelte',
     'src/lib/components/SfzExportDialog.svelte',
     'src/lib/components/ConvertWithMossImportSourceDialog.svelte',
+    'src/lib/components/ConvertWithMossStagedHeader.svelte',
     'src/lib/components/ExternalToolsSettingsTab.svelte',
 ];
 const componentDirectory = resolve(process.cwd(), 'src/lib/components');
@@ -70,6 +71,8 @@ describe('dialog visual contract', () => {
             'src/lib/components/SampleBankCapacityCard.svelte',
             'src/lib/components/ServerSettingsTab.svelte',
             'src/lib/components/ExternalToolsSettingsTab.svelte',
+            'src/lib/components/ConvertWithMossStagedHeader.svelte',
+            'src/lib/components/PackageBatchFilterBar.svelte',
         ]) {
             expect(source(path), path).not.toMatch(/font-size:\s*\d+px/);
         }
