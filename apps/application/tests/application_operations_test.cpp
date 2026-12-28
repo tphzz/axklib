@@ -32,7 +32,8 @@ bool session_operation(std::string_view id) {
            id == "images.filesystem.export.inspect" || id == "images.filesystem.export" ||
            id == "filesystem.inputs.inspect" || id == "filesystem.images.inspect" ||
            id == "filesystem.images.release" || id == "images.filesystem.import.inspect" ||
-           id == "images.su700.import.inspect" || id == "images.su700.import";
+           id == "images.su700.import.inspect" || id == "images.su700.import" || id == "convert_with_moss.import" ||
+           id == "images.convert_with_moss_export";
 }
 
 std::filesystem::path unique_temp_path(std::string_view prefix) {
