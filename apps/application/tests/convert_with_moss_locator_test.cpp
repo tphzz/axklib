@@ -47,6 +47,20 @@ TEST(ConvertWithMossFormatsTest, ParsesVersionAllowedFormatsProgressAndUnknownFa
               std::optional<std::string>{"22.2.0"});
     EXPECT_EQ(axk::app::parse_convert_with_moss_version("SomethingElse 1.0\n"), std::nullopt);
 
+    EXPECT_FALSE(axk::app::is_convert_with_moss_version_supported("21.9.9"));
+    EXPECT_FALSE(axk::app::is_convert_with_moss_version_supported("22.1.9"));
+    EXPECT_FALSE(axk::app::is_convert_with_moss_version_supported("22.1"));
+    EXPECT_FALSE(axk::app::is_convert_with_moss_version_supported("22.2.0-beta1"));
+    EXPECT_FALSE(axk::app::is_convert_with_moss_version_supported("22"));
+    EXPECT_FALSE(axk::app::is_convert_with_moss_version_supported("invalid"));
+    EXPECT_TRUE(axk::app::is_convert_with_moss_version_supported("22.2.0"));
+    EXPECT_TRUE(axk::app::is_convert_with_moss_version_supported("22.2"));
+    EXPECT_TRUE(axk::app::is_convert_with_moss_version_supported("22.2.0+build42"));
+    EXPECT_TRUE(axk::app::is_convert_with_moss_version_supported("22.2.1"));
+    EXPECT_TRUE(axk::app::is_convert_with_moss_version_supported("22.3.0"));
+    EXPECT_TRUE(axk::app::is_convert_with_moss_version_supported("23.0.0"));
+    EXPECT_TRUE(axk::app::is_convert_with_moss_version_supported("100.0.0"));
+
     const auto formats = axk::app::parse_convert_with_moss_allowed_formats(
         "Invalid value for source format: list\nAllowed values are: [sfz, aseries, nki, customfuture, sfz]\n");
     ASSERT_EQ(formats.size(), 4U);
@@ -107,9 +121,29 @@ TEST(ConvertWithMossLocatorTest, InspectsFakeExecutableDynamicallyAndFiltersASer
     EXPECT_EQ(inspected.export_destination_formats.back().group, "Other");
 }
 
+TEST(ConvertWithMossLocatorTest, RejectsVersionsBelowMinimum22_2_0EvenWithASeriesSupport) {
+    ScopedEnvVar fake_mode{"AXK_FAKE_CWM_MODE", "1"};
+    ScopedEnvVar fake_ver{"AXK_FAKE_CWM_VERSION", "22.1.9"};
+    ScopedEnvVar fake_src{"AXK_FAKE_CWM_SOURCES", "sfz, aseries"};
+    ScopedEnvVar fake_dst{"AXK_FAKE_CWM_DESTS", "sfz, aseries"};
+
+    axk::app::ConvertWithMossResolutionInput input;
+    input.mode = axk::app::ConvertWithMossMode::custom;
+    input.configured_executable = std::filesystem::path{AXK_EXTERNAL_PROCESS_TEST_HELPER};
+
+    const auto inspected = axk::app::inspect_convert_with_moss(input);
+    EXPECT_EQ(inspected.status, axk::app::ConvertWithMossStatus::unsupported_version);
+    EXPECT_EQ(inspected.version, std::optional<std::string>{"22.1.9"});
+    EXPECT_NE(inspected.status_message.find("22.2.0"), std::string::npos);
+    EXPECT_FALSE(inspected.supports_a_series_import);
+    EXPECT_FALSE(inspected.supports_a_series_export);
+    EXPECT_TRUE(inspected.import_source_formats.empty());
+    EXPECT_TRUE(inspected.export_destination_formats.empty());
+}
+
 TEST(ConvertWithMossLocatorTest, FlagsUnsupportedVersionWithoutASeriesSupport) {
     ScopedEnvVar fake_mode{"AXK_FAKE_CWM_MODE", "1"};
-    ScopedEnvVar fake_ver{"AXK_FAKE_CWM_VERSION", "21.0.0"};
+    ScopedEnvVar fake_ver{"AXK_FAKE_CWM_VERSION", "22.2.0"};
     ScopedEnvVar fake_src{"AXK_FAKE_CWM_SOURCES", "sfz, nki"};
     ScopedEnvVar fake_dst{"AXK_FAKE_CWM_DESTS", "sfz, sf2"};
 
@@ -119,6 +153,7 @@ TEST(ConvertWithMossLocatorTest, FlagsUnsupportedVersionWithoutASeriesSupport) {
 
     const auto inspected = axk::app::inspect_convert_with_moss(input);
     EXPECT_EQ(inspected.status, axk::app::ConvertWithMossStatus::unsupported_version);
+    EXPECT_NE(inspected.status_message.find("aseries"), std::string::npos);
     EXPECT_FALSE(inspected.supports_a_series_import);
     EXPECT_FALSE(inspected.supports_a_series_export);
     EXPECT_TRUE(inspected.import_source_formats.empty());

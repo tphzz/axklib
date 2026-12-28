@@ -305,6 +305,12 @@ inspect_convert_with_moss_executable(const std::filesystem::path &executable, Co
         return result;
     }
     result.version = std::move(*version);
+    if (!is_convert_with_moss_version_supported(*result.version)) {
+        result.status = ConvertWithMossStatus::unsupported_version;
+        result.status_message =
+            "ConvertWithMoss " + *result.version + " is unsupported (requires version 22.2.0 or newer).";
+        return result;
+    }
 
     auto inspect_dir_result = make_inspection_directory(inspection_scratch_root);
     if (!inspect_dir_result) {
@@ -411,16 +417,19 @@ ConvertWithMossInspectionResult inspect_convert_with_moss(const ConvertWithMossR
                                                     input.inspection_scratch_root, cancellation);
     }
 
+    std::optional<ConvertWithMossInspectionResult> first_unsupported;
     for (const auto &candidate : candidate_convert_with_moss_paths()) {
         if (!is_executable_regular_file(candidate))
             continue;
         auto inspected = inspect_convert_with_moss_executable(candidate, ConvertWithMossDetectionSource::auto_detected,
                                                               input.inspection_scratch_root, cancellation);
-        if (inspected.status == ConvertWithMossStatus::available ||
-            inspected.status == ConvertWithMossStatus::unsupported_version) {
+        if (inspected.status == ConvertWithMossStatus::available)
             return inspected;
-        }
+        if (inspected.status == ConvertWithMossStatus::unsupported_version && !first_unsupported)
+            first_unsupported = std::move(inspected);
     }
+    if (first_unsupported)
+        return std::move(*first_unsupported);
 
     ConvertWithMossInspectionResult not_found;
     not_found.status = ConvertWithMossStatus::unavailable;

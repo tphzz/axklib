@@ -189,6 +189,63 @@ std::optional<std::string> parse_convert_with_moss_version(std::string_view outp
     return std::nullopt;
 }
 
+bool is_convert_with_moss_version_supported(std::string_view version) noexcept {
+    constexpr std::uint32_t kMinMajor = 22U;
+    constexpr std::uint32_t kMinMinor = 2U;
+    constexpr std::uint32_t kMinPatch = 0U;
+
+    const auto trimmed = trim_ascii(version);
+    if (trimmed.empty())
+        return false;
+
+    const auto parse_u32 = [](std::string_view &cursor, std::uint32_t &out) noexcept -> bool {
+        if (cursor.empty() || cursor.front() < '0' || cursor.front() > '9')
+            return false;
+        std::size_t digits = 0U;
+        while (digits < cursor.size() && cursor[digits] >= '0' && cursor[digits] <= '9')
+            ++digits;
+        std::uint32_t parsed = 0U;
+        const auto [ptr, ec] = std::from_chars(cursor.data(), cursor.data() + digits, parsed);
+        if (ec != std::errc{} || ptr != cursor.data() + digits)
+            return false;
+        cursor.remove_prefix(digits);
+        out = parsed;
+        return true;
+    };
+
+    std::string_view cursor = trimmed;
+    std::uint32_t major = 0U;
+    std::uint32_t minor = 0U;
+    std::uint32_t patch = 0U;
+    if (!parse_u32(cursor, major))
+        return false;
+    if (cursor.empty() || cursor.front() != '.')
+        return false;
+    cursor.remove_prefix(1U);
+    if (!parse_u32(cursor, minor))
+        return false;
+    if (!cursor.empty() && cursor.front() == '.') {
+        cursor.remove_prefix(1U);
+        if (!parse_u32(cursor, patch))
+            return false;
+    }
+    bool has_prerelease = false;
+    if (!cursor.empty()) {
+        if (cursor.front() == '-')
+            has_prerelease = true;
+        else if (cursor.front() != '+')
+            return false;
+    }
+
+    if (major != kMinMajor)
+        return major > kMinMajor;
+    if (minor != kMinMinor)
+        return minor > kMinMinor;
+    if (patch != kMinPatch)
+        return patch > kMinPatch;
+    return !has_prerelease;
+}
+
 std::vector<std::string> parse_convert_with_moss_allowed_formats(std::string_view output) {
     constexpr std::string_view marker = "Allowed values are:";
     const auto marker_pos = output.find(marker);

@@ -57,6 +57,7 @@ struct ConvertWithMossResolutionInput {
 [[nodiscard]] std::optional<ConvertWithMossMode> parse_convert_with_moss_mode(std::string_view value) noexcept;
 
 [[nodiscard]] std::optional<std::string> parse_convert_with_moss_version(std::string_view output);
+[[nodiscard]] bool is_convert_with_moss_version_supported(std::string_view version) noexcept;
 [[nodiscard]] std::vector<std::string> parse_convert_with_moss_allowed_formats(std::string_view output);
 [[nodiscard]] std::optional<ConvertWithMossProgress> parse_convert_with_moss_progress_line(std::string_view line);
 [[nodiscard]] ConvertWithMossFormatDescriptor describe_convert_with_moss_format(std::string_view id);
