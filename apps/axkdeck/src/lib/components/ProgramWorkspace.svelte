@@ -18,6 +18,7 @@
     import CollectionToolbar from './CollectionToolbar.svelte';
     import Icon from './Icon.svelte';
     import ObjectContextMenu from './ObjectContextMenu.svelte';
+    import type { ConvertWithMossFormatDescriptor } from '../convertWithMoss';
     import { useConvertWithMoss } from '../../features/convert-with-moss/state.svelte';
     import ObjectSizeIdentity from './ObjectSizeIdentity.svelte';
     import ProgramFormatBadge from '../../features/object-editor/ProgramFormatBadge.svelte';
@@ -490,7 +491,12 @@
         onexportpackage={packageExportAvailable ? () => onexportobjects(objectMenu!.objects) : undefined}
         convertWithMossExportGroups={packageExportAvailable ? (convertWithMoss?.state.exportGroups ?? []) : []}
         onconvertwithmossexport={convertWithMoss
-            ? (format) => convertWithMoss.startObjectExport(format, objectMenu!.objects)
+            ? (format: ConvertWithMossFormatDescriptor) => {
+                  if (!objectMenu) return;
+                  const objects = objectMenu.objects;
+                  objectMenu = null;
+                  convertWithMoss.startObjectExport(format, objects);
+              }
             : undefined}
         convertLabel={`${programConversionTitle(programConversionTarget(objectMenu.program.object.programFormat?.format))}...`}
         onconvert={onconvertprogram &&

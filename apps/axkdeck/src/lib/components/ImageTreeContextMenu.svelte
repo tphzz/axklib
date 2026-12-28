@@ -588,8 +588,8 @@
         ariaLabel={activeSubmenu === 'import' ? 'ConvertWithMoss import formats' : 'ConvertWithMoss export formats'}
         onselect={(format) => {
             const action = activeSubmenu === 'import' ? onconvertwithmossimport : onconvertwithmossexport;
-            onclose();
             action?.(format);
+            onclose();
         }}
         onclose={() => closeCwmCascade(true)}
     />

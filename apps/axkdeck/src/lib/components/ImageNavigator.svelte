@@ -1,6 +1,7 @@
 <script lang="ts">
     import StructureNavigation from './StructureNavigation.svelte';
     import { useConvertWithMoss } from '../../features/convert-with-moss/state.svelte';
+    import type { ConvertWithMossFormatDescriptor } from '../convertWithMoss';
     import type { ImageLocation } from '../storageLocations';
     import type { ObjectSelectionMode } from '../objectSelection';
     import { orderSamplerTreeItems } from '../samplerTreeOrder';
@@ -172,6 +173,20 @@
         onimageaction(item, action);
     }
 
+    function chooseConvertWithMossImport(format: ConvertWithMossFormatDescriptor): void {
+        if (!treeMenu || !convertWithMoss) return;
+        const item = treeMenu.item;
+        treeMenu = null;
+        convertWithMoss.startImport(format, item);
+    }
+
+    function chooseConvertWithMossExport(format: ConvertWithMossFormatDescriptor): void {
+        if (!treeMenu || !convertWithMoss) return;
+        const item = treeMenu.item;
+        treeMenu = null;
+        convertWithMoss.startTreeExport(format, item);
+    }
+
     function chooseConvert(item: DiskTreeItem): void {
         treeMenu = null;
         onconvert?.(item);
@@ -288,12 +303,8 @@
             )
                 ? (convertWithMoss?.state.exportGroups ?? [])
                 : []}
-            onconvertwithmossimport={convertWithMoss
-                ? (format) => convertWithMoss.startImport(format, treeMenu!.item)
-                : undefined}
-            onconvertwithmossexport={convertWithMoss
-                ? (format) => convertWithMoss.startTreeExport(format, treeMenu!.item)
-                : undefined}
+            onconvertwithmossimport={convertWithMoss ? chooseConvertWithMossImport : undefined}
+            onconvertwithmossexport={convertWithMoss ? chooseConvertWithMossExport : undefined}
             onaction={chooseTreeAction}
             onconvert={onconvert ? chooseConvert : undefined}
             onclose={() => (treeMenu = null)}

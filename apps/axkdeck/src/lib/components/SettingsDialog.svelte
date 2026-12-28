@@ -124,7 +124,7 @@
     let alive = true;
     let unsubscribeScale: (() => void) | undefined;
 
-    const busy = $derived(generalBusy || serverBusy || externalToolsBusy);
+    const busy = $derived(generalBusy || (showServerTab && serverBusy) || (showExternalToolsTab && externalToolsBusy));
     const effectivePercent = $derived(Math.round((scaleState?.appliedZoom ?? 1) * 100));
     const scaleHint = $derived(
         scaleState?.mode === 'auto'
@@ -293,6 +293,7 @@
                 initialSettings={effectiveCwmState?.settings ?? null}
                 bind:busy={externalToolsBusy}
                 onupdated={(next) => effectiveCwmState?.applySettings(next)}
+                onsaved={() => onclose()}
                 oncancel={close}
             />
         {:else}

@@ -428,8 +428,8 @@
         anchorElement={cwmTrigger}
         ariaLabel="ConvertWithMoss export formats"
         onselect={(format) => {
-            onclose();
             onconvertwithmossexport?.(format);
+            onclose();
         }}
         onclose={() => closeCwmCascade(true)}
     />

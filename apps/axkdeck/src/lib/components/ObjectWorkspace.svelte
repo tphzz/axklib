@@ -23,6 +23,7 @@
     import WaveCollectionRow from './WaveCollectionRow.svelte';
     import type { WaveformReadDraw } from '../readDiagnostics';
     import ObjectContextMenu from './ObjectContextMenu.svelte';
+    import type { ConvertWithMossFormatDescriptor } from '../convertWithMoss';
     import { useConvertWithMoss } from '../../features/convert-with-moss/state.svelte';
     import ObjectSizeIdentity from './ObjectSizeIdentity.svelte';
 
@@ -412,7 +413,12 @@
         onexportsfz={audioExportAvailable ? () => onexportaudio(objectMenu!.objects) : undefined}
         convertWithMossExportGroups={packageExportAvailable ? (convertWithMoss?.state.exportGroups ?? []) : []}
         onconvertwithmossexport={convertWithMoss
-            ? (format) => convertWithMoss.startObjectExport(format, objectMenu!.objects)
+            ? (format: ConvertWithMossFormatDescriptor) => {
+                  if (!objectMenu) return;
+                  const objects = objectMenu.objects;
+                  objectMenu = null;
+                  convertWithMoss.startObjectExport(format, objects);
+              }
             : undefined}
         ondelete={objectDeletionAvailable ? () => ondeleteobjects(objectMenu!.objects) : undefined}
     />

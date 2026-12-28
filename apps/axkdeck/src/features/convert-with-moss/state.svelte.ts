@@ -11,7 +11,7 @@ import type { ImageTransport } from '../../lib/transport';
 import type { DiskTreeItem, PackageExportObject } from '../../lib/types';
 import { userFacingMessage } from '../../lib/userFacingMessage';
 
-const convertWithMossContextKey = Symbol('axkdeck.convertWithMoss');
+export const convertWithMossContextKey = Symbol('axkdeck.convertWithMoss');
 
 export class ConvertWithMossState {
     settings = $state<ConvertWithMossSettings | null>(null);

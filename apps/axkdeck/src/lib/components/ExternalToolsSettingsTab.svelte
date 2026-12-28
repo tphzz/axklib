@@ -1,13 +1,18 @@
 <script lang="ts">
     import { onDestroy, onMount, tick, untrack } from 'svelte';
     import {
+        buildConvertWithMossSettingsUpdateRequest,
+        buildLocalConvertWithMossSettingsCommit,
+        convertWithMossModeOptions,
         convertWithMossWebsiteUrl,
         describeConvertWithMossCapabilities,
+        describeConvertWithMossErrorNotice,
         describeConvertWithMossFooterStatus,
         describeConvertWithMossLockNotice,
         describeConvertWithMossPathFields,
         describeConvertWithMossStatusBadge,
         describeConvertWithMossWarningNotice,
+        shouldCloseConvertWithMossSettingsOnSave,
         type ConvertWithMossMode,
         type ConvertWithMossSettings,
     } from '../convertWithMoss';
@@ -27,14 +32,9 @@
         initialSettings?: ConvertWithMossSettings | null;
         busy?: boolean;
         onupdated?: (settings: ConvertWithMossSettings) => void;
+        onsaved?: (settings: ConvertWithMossSettings) => void;
         oncancel: () => void;
     }
-
-    const modeOptions: readonly { mode: ConvertWithMossMode; label: string }[] = [
-        { mode: 'AUTO', label: 'Auto-detect' },
-        { mode: 'CUSTOM', label: 'Custom path' },
-        { mode: 'DISABLED', label: 'Disabled' },
-    ];
 
     let {
         transport,
@@ -42,6 +42,7 @@
         initialSettings = null,
         busy = $bindable(false),
         onupdated,
+        onsaved,
         oncancel,
     }: Props = $props();
 
@@ -57,6 +58,7 @@
     let stagingDirectory = $state(startingSettings?.configuredStagingDirectory ?? '');
     let stagingCandidateId = $state<string | null>(null);
     let dirty = $state(false);
+    let savedRetention = $state(false);
     let panelEl = $state<HTMLDivElement | undefined>();
     let alive = true;
 
@@ -80,13 +82,13 @@
             modeEditable,
             stagingEditable,
             dirty,
+            savedRetention,
         }),
     );
 
     const lockNotice = $derived(describeConvertWithMossLockNotice(settings, editable));
-    const warningNotice = $derived(
-        describeConvertWithMossWarningNotice(settings, editable, Boolean(submitError || loadError)),
-    );
+    const errorNotice = $derived(describeConvertWithMossErrorNotice(settings, submitError, loadError));
+    const warningNotice = $derived(describeConvertWithMossWarningNotice(settings, editable, Boolean(errorNotice)));
     const canSave = $derived(
         editable &&
             (modeEditable || stagingEditable) &&
@@ -96,6 +98,12 @@
     );
     const pathFields = $derived(describeConvertWithMossPathFields(settings, mode, editable));
 
+    function markDirty(): void {
+        dirty = true;
+        savedRetention = false;
+        submitError = '';
+    }
+
     function syncFromSettings(next: ConvertWithMossSettings): void {
         settings = next;
         mode = next.mode;
@@ -104,6 +112,7 @@
         stagingDirectory = next.configuredStagingDirectory ?? '';
         stagingCandidateId = null;
         dirty = false;
+        savedRetention = false;
         onupdated?.(next);
     }
 
@@ -140,6 +149,7 @@
         refreshing = true;
         loadError = '';
         submitError = '';
+        savedRetention = false;
         try {
             const refreshed = await transport.refreshConvertWithMossSettings();
             if (!alive) return;
@@ -166,7 +176,7 @@
             mode = 'CUSTOM';
             executablePath = candidate.displayPath;
             executableCandidateId = candidate.candidateId;
-            dirty = true;
+            markDirty();
         } catch (reason) {
             if (!alive) return;
             submitError = userFacingMessage(reason);
@@ -183,7 +193,7 @@
             if (!alive || !candidate) return;
             stagingDirectory = candidate.displayPath;
             stagingCandidateId = candidate.candidateId;
-            dirty = true;
+            markDirty();
         } catch (reason) {
             if (!alive) return;
             submitError = userFacingMessage(reason);
@@ -194,8 +204,7 @@
         if (busyAny || !stagingEditable) return;
         stagingDirectory = '';
         stagingCandidateId = null;
-        dirty = true;
-        submitError = '';
+        markDirty();
     }
 
     async function submit(event: SubmitEvent): Promise<void> {
@@ -203,37 +212,34 @@
         if (!canSave || !settings) return;
         busy = true;
         submitError = '';
+        savedRetention = false;
+        let savedToClose: ConvertWithMossSettings | null = null;
         try {
-            const trimmedExec = executablePath.trim();
-            const trimmedStaging = stagingDirectory.trim();
-            let updated: ConvertWithMossSettings;
-            if (useNativeLocalBridge) {
-                updated = await commitLocalConvertWithMossSettings({
-                    mode,
-                    revision: settings.revision,
-                    executableCandidateId: mode === 'CUSTOM' ? executableCandidateId : null,
-                    executablePath: mode === 'CUSTOM' && !executableCandidateId ? trimmedExec || null : null,
-                    clearExecutable: mode !== 'CUSTOM',
-                    stagingCandidateId,
-                    stagingDirectory: !stagingCandidateId ? trimmedStaging || null : null,
-                    clearStaging: !stagingCandidateId && trimmedStaging.length === 0,
-                });
-            } else {
-                updated = await transport.updateConvertWithMossSettings({
-                    mode,
-                    revision: settings.revision,
-                    executablePath: mode === 'CUSTOM' ? trimmedExec || null : null,
-                    stagingDirectory: trimmedStaging || null,
-                });
-            }
+            const draft = {
+                mode,
+                revision: settings.revision,
+                executablePath,
+                executableCandidateId,
+                stagingDirectory,
+                stagingCandidateId,
+            };
+            const updated = useNativeLocalBridge
+                ? await commitLocalConvertWithMossSettings(buildLocalConvertWithMossSettingsCommit(draft))
+                : await transport.updateConvertWithMossSettings(buildConvertWithMossSettingsUpdateRequest(draft));
             if (!alive) return;
             syncFromSettings(updated);
+            if (shouldCloseConvertWithMossSettingsOnSave(updated)) {
+                savedToClose = updated;
+            } else {
+                savedRetention = true;
+            }
         } catch (reason) {
             if (!alive) return;
             submitError = userFacingMessage(reason);
         } finally {
             if (alive) busy = false;
         }
+        if (savedToClose && alive) onsaved?.(savedToClose);
         if (alive) await restoreFocus('button[type="submit"]');
     }
 
@@ -254,6 +260,7 @@
 
     onDestroy(() => {
         alive = false;
+        busy = false;
     });
 </script>
 
@@ -320,11 +327,11 @@
                 </div>
             {/if}
 
-            {#if loadError || submitError || settings?.configurationIssue}
+            {#if errorNotice}
                 <div class="cwm-notice cwm-notice-error" role="alert">
                     <Icon name="triangle-alert" size={14} />
-                    <span>{submitError || loadError || settings?.configurationIssue}</span>
-                    {#if loadError && !busyAny}
+                    <span>{errorNotice}</span>
+                    {#if loadError && !submitError && !busyAny}
                         <button class="secondary-button cwm-retry" type="button" onclick={() => void load()}
                             >Retry</button
                         >
@@ -335,7 +342,7 @@
             <div class="cwm-mode-row">
                 <span>Detection mode</span>
                 <div class="dialog-segmented-control" role="group" aria-label="ConvertWithMoss detection mode">
-                    {#each modeOptions as option (option.mode)}
+                    {#each convertWithMossModeOptions as option (option.mode)}
                         <button
                             type="button"
                             aria-pressed={mode === option.mode}
@@ -343,8 +350,7 @@
                             disabled={busyAny || !modeEditable}
                             onclick={() => {
                                 mode = option.mode;
-                                dirty = true;
-                                submitError = '';
+                                markDirty();
                             }}>{option.label}</button
                         >
                     {/each}
@@ -367,8 +373,7 @@
                             oninput={(event) => {
                                 executablePath = (event.currentTarget as HTMLInputElement).value;
                                 executableCandidateId = null;
-                                dirty = true;
-                                submitError = '';
+                                markDirty();
                             }}
                         />
                         {#if useNativeLocalBridge}
@@ -414,8 +419,7 @@
                         oninput={(event) => {
                             stagingDirectory = (event.currentTarget as HTMLInputElement).value;
                             stagingCandidateId = null;
-                            dirty = true;
-                            submitError = '';
+                            markDirty();
                         }}
                     />
                     {#if useNativeLocalBridge && stagingEditable}
@@ -439,7 +443,9 @@
         <footer class="dialog-footer">
             <span
                 class="dialog-footer-status"
-                class:dialog-error={Boolean(submitError || loadError)}
+                class:dialog-error={Boolean(
+                    submitError || loadError || (savedRetention && settings?.status === 'ERROR'),
+                )}
                 role="status"
                 title={footerStatus}>{footerStatus}</span
             >

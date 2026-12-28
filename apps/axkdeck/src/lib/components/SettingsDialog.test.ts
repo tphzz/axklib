@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import { describe, expect, it, vi } from 'vitest';
 
 import { ASeriesPreferences, type ASeriesGeneration } from '../aSeriesPreferences.svelte';
+import { ConvertWithMossState } from '../../features/convert-with-moss/state.svelte';
 import type { InterfaceScaleController, InterfaceScaleMode, InterfaceScaleState } from '../interfaceScale';
 import type { RemoteServerSettingsView } from '../serverSettings';
 import { hasOpenFloatingOverlay, isSettingsShortcut } from '../../features/workspace/shortcuts';
@@ -485,5 +486,158 @@ describe('SettingsDialog', () => {
         ).toEqual(['General', 'External tools']);
         await fireEvent.click(within(tablist).getByRole('tab', { name: 'External tools' }));
         await waitFor(() => expect(screen.getByText('Ready · v22.2.0')).toBeTruthy());
+    });
+
+    it('closes SettingsDialog after saving External tools, applies state before closing, locks while saving, and recovers focus on failure or verification warning', async () => {
+        const { preferences } = await createPreferences();
+        const initial = {
+            mode: 'AUTO' as const,
+            detectionSource: 'AUTO' as const,
+            status: 'AVAILABLE' as const,
+            statusMessage: '',
+            configurationEditable: true,
+            cliOverrideActive: false,
+            stagingOverriddenByCli: false,
+            configuredExecutablePath: null,
+            resolvedExecutablePath: '/opt/convertwithmoss/bin/ConvertWithMossCLI',
+            configuredStagingDirectory: null,
+            effectiveStagingDirectory: '/tmp/cwm',
+            version: '22.2.0',
+            supportsImport: true,
+            supportsExport: true,
+            importSourceFormats: [],
+            exportDestinationFormats: [],
+            configurationIssue: null,
+            revision: 1,
+        };
+        const unsupported = {
+            ...initial,
+            mode: 'CUSTOM' as const,
+            status: 'UNSUPPORTED_VERSION' as const,
+            configuredExecutablePath: '/opt/old/ConvertWithMossCLI',
+            resolvedExecutablePath: '/opt/old/ConvertWithMossCLI',
+            version: '22.1.0',
+            statusMessage: 'ConvertWithMoss 22.1.0 is older than minimum 22.2.0.',
+            supportsImport: false,
+            supportsExport: false,
+            revision: 2,
+        };
+        const updated = {
+            ...initial,
+            mode: 'DISABLED' as const,
+            status: 'DISABLED' as const,
+            supportsImport: false,
+            supportsExport: false,
+            revision: 3,
+        };
+        let resolveSave: (value: typeof updated) => void = () => undefined;
+        const updateConvertWithMossSettings = vi
+            .fn()
+            .mockRejectedValueOnce(new Error('Could not persist external tools settings'))
+            .mockResolvedValueOnce(unsupported)
+            .mockImplementationOnce(
+                () =>
+                    new Promise<typeof updated>((resolve) => {
+                        resolveSave = resolve;
+                    }),
+            );
+        const transport = {
+            connectionMode: 'local',
+            convertWithMossSettings: vi.fn().mockResolvedValue(initial),
+            refreshConvertWithMossSettings: vi.fn(),
+            updateConvertWithMossSettings,
+        };
+        const convertWithMoss = new ConvertWithMossState(transport as never);
+        const events: string[] = [];
+        const applySpy = vi.spyOn(convertWithMoss, 'applySettings').mockImplementation((next) => {
+            events.push(`apply:${next.revision}:${next.status}`);
+            convertWithMoss.settings = next;
+            convertWithMoss.loaded = true;
+        });
+        const onclose = vi.fn(() => {
+            events.push('close');
+        });
+        const first = render(SettingsDialog, {
+            props: {
+                isDesktop: false,
+                initialTab: 'external-tools',
+                preferences,
+                transport: transport as never,
+                convertWithMoss,
+                onclose,
+            },
+        });
+
+        await waitFor(() => expect(screen.getByText('Ready · v22.2.0')).toBeTruthy());
+        await fireEvent.click(screen.getByRole('button', { name: 'Disabled' }));
+
+        // 1. Rejected save keeps dialog open and restores focus inside dialog so Escape works.
+        const saveButton = screen.getByRole('button', { name: 'Save' });
+        saveButton.focus();
+        saveButton.blur();
+        await fireEvent.click(saveButton);
+        await waitFor(() =>
+            expect(screen.getByRole('alert').textContent).toContain('Could not persist external tools settings'),
+        );
+        expect(onclose).not.toHaveBeenCalled();
+        await waitFor(() =>
+            expect(screen.getByRole('dialog', { name: 'Settings' }).contains(document.activeElement)).toBe(true),
+        );
+
+        // 2. 200 OK save with UNSUPPORTED_VERSION updates state, stays open with warning, and keeps Escape working.
+        await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(screen.getByText('v22.1.0 unsupported')).toBeTruthy());
+        expect(document.querySelector('.dialog-footer-status')?.textContent).toBe('Saved — unsupported version');
+        expect(onclose).not.toHaveBeenCalled();
+        await waitFor(() =>
+            expect(screen.getByRole('dialog', { name: 'Settings' }).contains(document.activeElement)).toBe(true),
+        );
+
+        // 3. 200 OK save with DISABLED locks while busy, applies state strictly before onclose(), and closes.
+        await fireEvent.click(screen.getByRole('button', { name: 'Disabled' }));
+        await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(updateConvertWithMossSettings).toHaveBeenCalledTimes(3));
+        expect(onclose).not.toHaveBeenCalled();
+        expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+        expect((screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(true);
+        expect((screen.getByRole('button', { name: 'Close' }) as HTMLButtonElement).disabled).toBe(true);
+        expect((screen.getByRole('tab', { name: 'General' }) as HTMLButtonElement).disabled).toBe(true);
+        await fireEvent.keyDown(screen.getByRole('dialog', { name: 'Settings' }), { key: 'Escape' });
+        expect(onclose).not.toHaveBeenCalled();
+
+        resolveSave(updated);
+        await waitFor(() => expect(onclose).toHaveBeenCalledOnce());
+        expect(applySpy).toHaveBeenCalledWith(updated);
+        expect(events.slice(-2)).toEqual(['apply:3:DISABLED', 'close']);
+
+        // Also confirm Escape dismissal works after a retained verification warning in a fresh dialog.
+        const oncloseEsc = vi.fn();
+        const transportEsc = {
+            connectionMode: 'local',
+            convertWithMossSettings: vi.fn().mockResolvedValue(initial),
+            refreshConvertWithMossSettings: vi.fn(),
+            updateConvertWithMossSettings: vi.fn().mockResolvedValue(unsupported),
+        };
+        first.unmount();
+        render(SettingsDialog, {
+            props: {
+                isDesktop: false,
+                initialTab: 'external-tools',
+                preferences,
+                transport: transportEsc as never,
+                onclose: oncloseEsc,
+            },
+        });
+        await waitFor(() => expect(screen.getByText('Ready · v22.2.0')).toBeTruthy());
+        const save2 = screen.getByRole('button', { name: 'Save' });
+        save2.focus();
+        save2.blur();
+        await fireEvent.click(save2);
+        await waitFor(() => expect(screen.getByText('v22.1.0 unsupported')).toBeTruthy());
+        await waitFor(() =>
+            expect(screen.getByRole('dialog', { name: 'Settings' }).contains(document.activeElement)).toBe(true),
+        );
+        await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+        expect(oncloseEsc).toHaveBeenCalledOnce();
     });
 });

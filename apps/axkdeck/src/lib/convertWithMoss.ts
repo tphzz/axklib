@@ -70,6 +70,12 @@ export function groupConvertWithMossFormats(
 
 export const convertWithMossWebsiteUrl = 'https://www.mossgrabers.de/Software/ConvertWithMoss/ConvertWithMoss.html';
 
+export const convertWithMossModeOptions: readonly { mode: ConvertWithMossMode; label: string }[] = [
+    { mode: 'AUTO', label: 'Auto-detect' },
+    { mode: 'CUSTOM', label: 'Custom path' },
+    { mode: 'DISABLED', label: 'Disabled' },
+];
+
 export type ConvertWithMossBadgeTone = 'success' | 'warning' | 'danger' | 'muted';
 
 export function describeConvertWithMossStatusBadge(
@@ -119,7 +125,63 @@ export function describeConvertWithMossCapabilities(
         const hostNote = editable ? scope : 'Hosted by remote axklib-server';
         return `${importCount} import ${importNoun} · ${exportCount} export ${exportNoun} · ${hostNote}`;
     }
+    if (settings.status === 'ERROR') {
+        return editable
+            ? 'Install ConvertWithMoss 22.2.0+ or select a custom executable path.'
+            : 'ConvertWithMoss is currently unavailable on the remote server.';
+    }
+    if (
+        editable &&
+        !settings.cliOverrideActive &&
+        (settings.status === 'UNSUPPORTED_VERSION' || (settings.status === 'UNAVAILABLE' && settings.mode === 'CUSTOM'))
+    ) {
+        return 'Install ConvertWithMoss 22.2.0+ or select a custom executable path.';
+    }
     return settings.statusMessage || 'Install ConvertWithMoss 22.2.0+ or select a custom executable path.';
+}
+
+export function buildLocalConvertWithMossSettingsCommit(input: {
+    mode: ConvertWithMossMode;
+    revision: number;
+    executablePath: string;
+    executableCandidateId: string | null;
+    stagingDirectory: string;
+    stagingCandidateId: string | null;
+}) {
+    const trimmedExec = input.executablePath.trim();
+    const trimmedStaging = input.stagingDirectory.trim();
+    return {
+        mode: input.mode,
+        revision: input.revision,
+        executableCandidateId: input.mode === 'CUSTOM' ? input.executableCandidateId : null,
+        executablePath: input.mode === 'CUSTOM' && !input.executableCandidateId ? trimmedExec || null : null,
+        clearExecutable: input.mode !== 'CUSTOM',
+        stagingCandidateId: input.stagingCandidateId,
+        stagingDirectory: !input.stagingCandidateId ? trimmedStaging || null : null,
+        clearStaging: !input.stagingCandidateId && trimmedStaging.length === 0,
+    };
+}
+
+export function buildConvertWithMossSettingsUpdateRequest(input: {
+    mode: ConvertWithMossMode;
+    revision: number;
+    executablePath: string;
+    stagingDirectory: string;
+}): ConvertWithMossSettingsUpdateRequest {
+    const trimmedExec = input.executablePath.trim();
+    const trimmedStaging = input.stagingDirectory.trim();
+    return {
+        mode: input.mode,
+        revision: input.revision,
+        executablePath: input.mode === 'CUSTOM' ? trimmedExec || null : null,
+        stagingDirectory: trimmedStaging || null,
+    };
+}
+
+export function shouldCloseConvertWithMossSettingsOnSave(settings: ConvertWithMossSettings): boolean {
+    if (settings.configurationIssue) return false;
+    if (settings.status === 'AVAILABLE' || settings.status === 'DISABLED') return true;
+    return settings.cliOverrideActive && settings.status !== 'ERROR';
 }
 
 export function describeConvertWithMossFooterStatus(state: {
@@ -133,6 +195,7 @@ export function describeConvertWithMossFooterStatus(state: {
     modeEditable: boolean;
     stagingEditable: boolean;
     dirty: boolean;
+    savedRetention?: boolean;
 }): string {
     if (state.submitError) return state.submitError;
     if (state.loadError) return state.loadError;
@@ -142,7 +205,20 @@ export function describeConvertWithMossFooterStatus(state: {
     if (!state.settings) return '';
     if (!state.editable) return 'Read-only on remote server';
     if (!state.modeEditable && !state.stagingEditable) return 'Locked by server CLI flags';
-    return state.dirty ? 'Unsaved changes' : 'Saved on server';
+    if (state.dirty) return 'Unsaved changes';
+    if (state.savedRetention) {
+        switch (state.settings.status) {
+            case 'ERROR':
+                return 'Saved — verification failed';
+            case 'UNSUPPORTED_VERSION':
+                return 'Saved — unsupported version';
+            case 'UNAVAILABLE':
+                return 'Saved — ConvertWithMoss not found';
+            default:
+                return 'Saved on server';
+        }
+    }
+    return 'Saved on server';
 }
 
 export function describeConvertWithMossLockNotice(
@@ -165,6 +241,19 @@ export function describeConvertWithMossLockNotice(
     return null;
 }
 
+export function describeConvertWithMossErrorNotice(
+    settings: ConvertWithMossSettings | null,
+    submitError: string,
+    loadError: string,
+): string {
+    return (
+        submitError ||
+        loadError ||
+        settings?.configurationIssue ||
+        (settings?.status === 'ERROR' ? settings.statusMessage || 'ConvertWithMoss verification failed.' : '')
+    );
+}
+
 export function describeConvertWithMossWarningNotice(
     settings: ConvertWithMossSettings | null,
     editable: boolean,
@@ -178,6 +267,11 @@ export function describeConvertWithMossWarningNotice(
         );
     }
     if (settings.status === 'UNAVAILABLE') {
+        if (settings.mode === 'CUSTOM') {
+            return (
+                settings.statusMessage || 'Configured ConvertWithMoss executable was not found or is not executable.'
+            );
+        }
         return 'ConvertWithMoss was not found automatically. Browse to ConvertWithMossCLI.exe (Windows), ConvertWithMoss.app (macOS), or the Linux CLI binary.';
     }
     return null;

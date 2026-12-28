@@ -4,6 +4,7 @@ import {
     groupConvertWithMossFormats,
     isConvertWithMossExportReady,
     isConvertWithMossImportReady,
+    shouldCloseConvertWithMossSettingsOnSave,
     type ConvertWithMossSettings,
 } from './convertWithMoss';
 
@@ -62,5 +63,29 @@ describe('convertWithMoss helpers', () => {
         expect(isConvertWithMossExportReady(makeSettings({ supportsExport: false }))).toBe(false);
         expect(isConvertWithMossImportReady(makeSettings({ importSourceFormats: [] }))).toBe(false);
         expect(isConvertWithMossExportReady(makeSettings({ exportDestinationFormats: [] }))).toBe(false);
+    });
+
+    it('closes settings on save only when status is ready, disabled, or non-error CLI-locked', () => {
+        expect(shouldCloseConvertWithMossSettingsOnSave(makeSettings({ status: 'AVAILABLE' }))).toBe(true);
+        expect(shouldCloseConvertWithMossSettingsOnSave(makeSettings({ status: 'DISABLED' }))).toBe(true);
+        expect(
+            shouldCloseConvertWithMossSettingsOnSave(makeSettings({ status: 'UNAVAILABLE', cliOverrideActive: true })),
+        ).toBe(true);
+        expect(
+            shouldCloseConvertWithMossSettingsOnSave(
+                makeSettings({ status: 'UNSUPPORTED_VERSION', cliOverrideActive: true }),
+            ),
+        ).toBe(true);
+        expect(
+            shouldCloseConvertWithMossSettingsOnSave(makeSettings({ status: 'ERROR', cliOverrideActive: true })),
+        ).toBe(false);
+        expect(shouldCloseConvertWithMossSettingsOnSave(makeSettings({ status: 'UNAVAILABLE' }))).toBe(false);
+        expect(shouldCloseConvertWithMossSettingsOnSave(makeSettings({ status: 'UNSUPPORTED_VERSION' }))).toBe(false);
+        expect(shouldCloseConvertWithMossSettingsOnSave(makeSettings({ status: 'ERROR' }))).toBe(false);
+        expect(
+            shouldCloseConvertWithMossSettingsOnSave(
+                makeSettings({ status: 'AVAILABLE', configurationIssue: 'Config file corrupted' }),
+            ),
+        ).toBe(false);
     });
 });

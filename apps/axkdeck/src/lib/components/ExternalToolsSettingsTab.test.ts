@@ -110,9 +110,10 @@ describe('ExternalToolsSettingsTab', () => {
         vi.mocked(commitLocalConvertWithMossSettings).mockResolvedValueOnce(updated);
 
         const onupdated = vi.fn();
+        const onsaved = vi.fn();
         const transport = makeTransport(unavailable, 'local');
         render(ExternalToolsSettingsTab, {
-            props: { transport, isDesktop: true, initialSettings: unavailable, onupdated, oncancel: vi.fn() },
+            props: { transport, isDesktop: true, initialSettings: unavailable, onupdated, onsaved, oncancel: vi.fn() },
         });
 
         expect(screen.getByText('Not found')).toBeTruthy();
@@ -147,16 +148,18 @@ describe('ExternalToolsSettingsTab', () => {
             clearStaging: false,
         });
         expect(onupdated).toHaveBeenCalledWith(updated);
+        expect(onsaved).toHaveBeenCalledExactlyOnceWith(updated);
     });
 
-    it('saves settings via HTTP PUT when running in browser mode on loopback', async () => {
+    it('saves settings via HTTP PUT when running in browser mode on loopback and invokes onsaved', async () => {
         const initial = makeSettings({ mode: 'AUTO', configuredStagingDirectory: '/tmp/old-stage' });
         const saved = makeSettings({ mode: 'DISABLED', configuredStagingDirectory: null, revision: 4 });
         const transport = makeTransport(initial, 'local');
+        const onsaved = vi.fn();
         vi.mocked(transport.updateConvertWithMossSettings).mockResolvedValueOnce(saved);
 
         render(ExternalToolsSettingsTab, {
-            props: { transport, isDesktop: false, initialSettings: initial, oncancel: vi.fn() },
+            props: { transport, isDesktop: false, initialSettings: initial, onsaved, oncancel: vi.fn() },
         });
 
         await fireEvent.click(screen.getByRole('button', { name: 'Disabled' }));
@@ -171,6 +174,226 @@ describe('ExternalToolsSettingsTab', () => {
             stagingDirectory: null,
         });
         expect(commitLocalConvertWithMossSettings).not.toHaveBeenCalled();
+        expect(onsaved).toHaveBeenCalledExactlyOnceWith(saved);
+    });
+
+    it('does not invoke onsaved when saving fails', async () => {
+        const initial = makeSettings({ mode: 'AUTO' });
+        const transport = makeTransport(initial, 'local');
+        const onsaved = vi.fn();
+        vi.mocked(transport.updateConvertWithMossSettings).mockRejectedValueOnce(
+            new Error('Staging folder is invalid'),
+        );
+
+        render(ExternalToolsSettingsTab, {
+            props: { transport, isDesktop: false, initialSettings: initial, onsaved, oncancel: vi.fn() },
+        });
+
+        await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+        await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Staging folder is invalid'));
+        expect(onsaved).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        {
+            name: 'ERROR status from broken executable',
+            result: {
+                mode: 'CUSTOM' as const,
+                status: 'ERROR' as const,
+                configuredExecutablePath: '/opt/ConvertWithMoss.exe',
+                resolvedExecutablePath: '/opt/ConvertWithMoss.exe',
+                statusMessage: 'ConvertWithMoss exited with code 1 while inspecting version.',
+                supportsImport: false,
+                supportsExport: false,
+                importSourceFormats: [],
+                exportDestinationFormats: [],
+                revision: 4,
+            },
+            expectedFooter: 'Saved — verification failed',
+            expectedAlert: 'ConvertWithMoss exited with code 1 while inspecting version.',
+            expectErrorFooter: true,
+        },
+        {
+            name: 'UNSUPPORTED_VERSION status below 22.2.0',
+            result: {
+                mode: 'CUSTOM' as const,
+                status: 'UNSUPPORTED_VERSION' as const,
+                configuredExecutablePath: '/opt/old/ConvertWithMossCLI',
+                resolvedExecutablePath: '/opt/old/ConvertWithMossCLI',
+                version: '22.1.0',
+                statusMessage: 'ConvertWithMoss 22.1.0 is older than minimum 22.2.0.',
+                supportsImport: false,
+                supportsExport: false,
+                importSourceFormats: [],
+                exportDestinationFormats: [],
+                revision: 4,
+            },
+            expectedFooter: 'Saved — unsupported version',
+            expectedWarning: 'ConvertWithMoss 22.1.0 is older than minimum 22.2.0.',
+            expectErrorFooter: false,
+        },
+        {
+            name: 'CUSTOM UNAVAILABLE status uses custom-path copy rather than auto-detect copy',
+            result: {
+                mode: 'CUSTOM' as const,
+                status: 'UNAVAILABLE' as const,
+                configuredExecutablePath: '/opt/missing/ConvertWithMossCLI',
+                resolvedExecutablePath: null,
+                version: null,
+                statusMessage: 'ConvertWithMoss executable was not found or is not executable.',
+                supportsImport: false,
+                supportsExport: false,
+                importSourceFormats: [],
+                exportDestinationFormats: [],
+                revision: 4,
+            },
+            expectedFooter: 'Saved — ConvertWithMoss not found',
+            expectedWarning: 'ConvertWithMoss executable was not found or is not executable.',
+            expectErrorFooter: false,
+        },
+        {
+            name: 'AUTO UNAVAILABLE status stays open with not-found guidance',
+            result: {
+                mode: 'AUTO' as const,
+                status: 'UNAVAILABLE' as const,
+                configuredExecutablePath: null,
+                resolvedExecutablePath: null,
+                version: null,
+                statusMessage: 'ConvertWithMoss executable was not found.',
+                supportsImport: false,
+                supportsExport: false,
+                importSourceFormats: [],
+                exportDestinationFormats: [],
+                revision: 4,
+            },
+            expectedFooter: 'Saved — ConvertWithMoss not found',
+            expectedWarning: 'ConvertWithMoss was not found automatically.',
+            expectErrorFooter: false,
+        },
+    ])(
+        'stays open without calling onsaved when 200 OK save returns $name',
+        async ({ result, expectedFooter, expectedAlert, expectedWarning, expectErrorFooter }) => {
+            const initial = makeSettings({ mode: 'AUTO' });
+            const saved = makeSettings(result);
+            const transport = makeTransport(initial, 'local');
+            const onupdated = vi.fn();
+            const onsaved = vi.fn();
+            vi.mocked(transport.updateConvertWithMossSettings).mockResolvedValueOnce(saved);
+
+            render(ExternalToolsSettingsTab, {
+                props: { transport, isDesktop: false, initialSettings: initial, onupdated, onsaved, oncancel: vi.fn() },
+            });
+
+            await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+            await waitFor(() => expect(onupdated).toHaveBeenCalledExactlyOnceWith(saved));
+            expect(onsaved).not.toHaveBeenCalled();
+            const footer = document.querySelector('.dialog-footer-status') as HTMLElement;
+            expect(footer.textContent).toBe(expectedFooter);
+            expect(footer.classList.contains('dialog-error')).toBe(expectErrorFooter);
+            if (expectedAlert) {
+                expect(screen.getByRole('alert').textContent).toContain(expectedAlert);
+            }
+            if (expectedWarning) {
+                const warningBanner = document.querySelector('.cwm-notice-warning') as HTMLElement | null;
+                expect(warningBanner?.textContent).toContain(expectedWarning);
+                if (result.mode === 'CUSTOM') {
+                    expect(screen.queryByText(/not found automatically/)).toBeNull();
+                }
+            }
+        },
+    );
+
+    it('closes on staging-only save when executable is CLI-locked and non-error, but stays open on CLI-locked ERROR', async () => {
+        const lockedUnavailable = makeSettings({
+            cliOverrideActive: true,
+            status: 'UNAVAILABLE',
+            resolvedExecutablePath: null,
+            version: null,
+            supportsImport: false,
+            supportsExport: false,
+            importSourceFormats: [],
+            exportDestinationFormats: [],
+        });
+        const updatedStaging = makeSettings({
+            ...lockedUnavailable,
+            configuredStagingDirectory: '/fast/stage',
+            effectiveStagingDirectory: '/fast/stage',
+            revision: 4,
+        });
+        const transport = makeTransport(lockedUnavailable, 'local');
+        const onsaved = vi.fn();
+        vi.mocked(transport.updateConvertWithMossSettings).mockResolvedValueOnce(updatedStaging);
+
+        const first = render(ExternalToolsSettingsTab, {
+            props: { transport, isDesktop: false, initialSettings: lockedUnavailable, onsaved, oncancel: vi.fn() },
+        });
+        await fireEvent.input(screen.getByLabelText('Staging folder'), { target: { value: '/fast/stage' } });
+        await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(onsaved).toHaveBeenCalledExactlyOnceWith(updatedStaging));
+        first.unmount();
+
+        const lockedError = makeSettings({
+            cliOverrideActive: true,
+            status: 'ERROR',
+            statusMessage: 'Staging directory probe failed.',
+            supportsImport: false,
+            supportsExport: false,
+            importSourceFormats: [],
+            exportDestinationFormats: [],
+            revision: 5,
+        });
+        const onsavedError = vi.fn();
+        vi.mocked(transport.updateConvertWithMossSettings).mockResolvedValueOnce(lockedError);
+        render(ExternalToolsSettingsTab, {
+            props: {
+                transport,
+                isDesktop: false,
+                initialSettings: lockedUnavailable,
+                onsaved: onsavedError,
+                oncancel: vi.fn(),
+            },
+        });
+        await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Staging directory probe failed.'));
+        expect(onsavedError).not.toHaveBeenCalled();
+    });
+
+    it('supports standalone save without onsaved and ignores late responses after unmount', async () => {
+        const initial = makeSettings({ mode: 'AUTO' });
+        const saved = makeSettings({ mode: 'DISABLED', status: 'DISABLED', revision: 4 });
+        const transport = makeTransport(initial, 'local');
+        vi.mocked(transport.updateConvertWithMossSettings).mockResolvedValueOnce(saved);
+
+        const first = render(ExternalToolsSettingsTab, {
+            props: { transport, isDesktop: false, initialSettings: initial, oncancel: vi.fn() },
+        });
+        await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(transport.updateConvertWithMossSettings).toHaveBeenCalledOnce());
+        expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false);
+        first.unmount();
+
+        let resolveLate: (value: ConvertWithMossSettings) => void = () => undefined;
+        vi.mocked(transport.updateConvertWithMossSettings).mockImplementationOnce(
+            () =>
+                new Promise<ConvertWithMossSettings>((resolve) => {
+                    resolveLate = resolve;
+                }),
+        );
+        const onupdated = vi.fn();
+        const onsaved = vi.fn();
+        const second = render(ExternalToolsSettingsTab, {
+            props: { transport, isDesktop: false, initialSettings: initial, onupdated, onsaved, oncancel: vi.fn() },
+        });
+        await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        await waitFor(() => expect(transport.updateConvertWithMossSettings).toHaveBeenCalledTimes(2));
+        second.unmount();
+
+        resolveLate(saved);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        expect(onupdated).not.toHaveBeenCalled();
+        expect(onsaved).not.toHaveBeenCalled();
     });
 
     it('renders remote read-only mode with neutral host text, lock banner, disabled inputs, and Close-only footer', () => {
@@ -217,9 +440,10 @@ describe('ExternalToolsSettingsTab', () => {
         const transport = makeTransport(locked, 'local');
         vi.mocked(transport.refreshConvertWithMossSettings).mockResolvedValueOnce(refreshed);
         const onupdated = vi.fn();
+        const onsaved = vi.fn();
 
         render(ExternalToolsSettingsTab, {
-            props: { transport, isDesktop: true, initialSettings: locked, onupdated, oncancel: vi.fn() },
+            props: { transport, isDesktop: true, initialSettings: locked, onupdated, onsaved, oncancel: vi.fn() },
         });
 
         expect(screen.getByText(/locked by an axklib-server command-line flag/)).toBeTruthy();
@@ -228,6 +452,7 @@ describe('ExternalToolsSettingsTab', () => {
         await fireEvent.click(screen.getByRole('button', { name: 'Detect again' }));
         await waitFor(() => expect(transport.refreshConvertWithMossSettings).toHaveBeenCalledOnce());
         expect(onupdated).toHaveBeenCalledWith(refreshed);
+        expect(onsaved).not.toHaveBeenCalled();
         expect(screen.getByText('Ready · v22.3.0')).toBeTruthy();
     });
 

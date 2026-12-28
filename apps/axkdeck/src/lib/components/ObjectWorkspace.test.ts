@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
+import { convertWithMossContextKey, type ConvertWithMossContext } from '../../features/convert-with-moss/state.svelte';
 import type { PackageExportSelectionState } from '../objectSelection';
 import type { SamplerObject } from '../transport';
 import type { PackageExportObject } from '../types';
@@ -1044,5 +1045,58 @@ describe('ObjectWorkspace', () => {
         expect(onprefetch).toHaveBeenCalledWith(waveData);
 
         vi.useRealTimers();
+    });
+
+    it('invokes ConvertWithMoss object export with the context-menu objects before closing', async () => {
+        const sfz = { id: 'sfz', label: 'SFZ (.sfz)', group: 'Software & Open' };
+        const startObjectExport = vi.fn();
+        const cwmContext: ConvertWithMossContext = {
+            state: {
+                importGroups: [],
+                exportGroups: [{ group: 'Software & Open', formats: [sfz] }],
+            } as unknown as ConvertWithMossContext['state'],
+            isDesktop: true,
+            transport: {} as ConvertWithMossContext['transport'],
+            startImport: vi.fn(),
+            startTreeExport: vi.fn(),
+            startObjectExport,
+        };
+        const waveObject = {
+            ...object('SMPL', 'SMP 001'),
+            sampleRate: 44_100,
+            sampleWidthBytes: 2,
+            storedFrameCount: 1,
+            waveLengthFrames: 1,
+        };
+        const waveData = {
+            id: waveObject.key,
+            objectKey: waveObject.key,
+            name: waveObject.name,
+            note: 'C3',
+            duration: '0.00 s',
+            sampleRate: '44.1 kHz',
+            bitDepth: '16-bit',
+            channels: 'Mono' as const,
+            storedSizeBytes: 2,
+            sizeWithDependenciesBytes: null,
+            waveform: [],
+            previewState: 'idle' as const,
+            object: waveObject,
+        };
+        render(ObjectWorkspace, {
+            props: { ...common, waveData: [waveData], view: 'wave-data', packageExportAvailable: true },
+            context: new Map([[convertWithMossContextKey, cwmContext]]),
+        });
+
+        await fireEvent.contextMenu(screen.getByRole('button', { name: 'Inspect SMP 001' }));
+        await fireEvent.mouseEnter(screen.getByRole('menuitem', { name: 'Export' }));
+        await fireEvent.mouseEnter(await screen.findByRole('menuitem', { name: 'Export via ConvertWithMoss' }));
+        await fireEvent.mouseEnter(await screen.findByRole('menuitem', { name: 'Software & Open' }));
+        await fireEvent.click(await screen.findByRole('menuitem', { name: /SFZ/ }));
+
+        expect(startObjectExport).toHaveBeenCalledExactlyOnceWith(sfz, [
+            expect.objectContaining({ objectId: waveObject.key, name: 'SMP 001' }),
+        ]);
+        expect(screen.queryByRole('menu')).toBeNull();
     });
 });

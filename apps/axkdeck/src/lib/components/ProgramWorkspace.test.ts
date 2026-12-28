@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
+import { convertWithMossContextKey, type ConvertWithMossContext } from '../../features/convert-with-moss/state.svelte';
 
 import type { SamplerObject, SystemProgramContexts } from '../transport';
 import type { Program } from '../types';
@@ -503,5 +504,43 @@ describe('ProgramWorkspace', () => {
         });
         expect(screen.queryByRole('button', { name: 'Clean unresolved Program assignments' })).toBeNull();
         expect(screen.queryByRole('button', { name: 'Generate Programs' })).toBeNull();
+    });
+
+    it('invokes ConvertWithMoss export from a Program context menu before closing', async () => {
+        const sfz = { id: 'sfz', label: 'SFZ (.sfz)', group: 'Software & Open' };
+        const startObjectExport = vi.fn();
+        const cwmContext: ConvertWithMossContext = {
+            state: {
+                importGroups: [],
+                exportGroups: [{ group: 'Software & Open', formats: [sfz] }],
+            } as unknown as ConvertWithMossContext['state'],
+            isDesktop: true,
+            transport: {} as ConvertWithMossContext['transport'],
+            startImport: vi.fn(),
+            startTreeExport: vi.fn(),
+            startObjectExport,
+        };
+        const selected = program(3, 'Bass');
+        render(ProgramWorkspace, {
+            props: {
+                ...baseProps,
+                programs: [selected],
+                presentation: 'single',
+                packageExportAvailable: true,
+            },
+            context: new Map([[convertWithMossContextKey, cwmContext]]),
+        });
+
+        const row = screen.getByText('Bass').closest('button')!;
+        await fireEvent.contextMenu(row);
+        await fireEvent.mouseEnter(screen.getByRole('menuitem', { name: 'Export' }));
+        await fireEvent.mouseEnter(await screen.findByRole('menuitem', { name: 'Export via ConvertWithMoss' }));
+        await fireEvent.mouseEnter(await screen.findByRole('menuitem', { name: 'Software & Open' }));
+        await fireEvent.click(await screen.findByRole('menuitem', { name: /SFZ/ }));
+
+        expect(startObjectExport).toHaveBeenCalledExactlyOnceWith(sfz, [
+            expect.objectContaining({ objectId: selected.objectId, name: 'Bass' }),
+        ]);
+        expect(screen.queryByRole('menu')).toBeNull();
     });
 });

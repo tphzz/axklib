@@ -84,10 +84,11 @@ describe('ImageTreeContextMenu', () => {
         expect(onaction).toHaveBeenCalledWith('delete-volume');
     });
 
-    it('gates ConvertWithMoss import and export cascaded menus on dynamic format availability', async () => {
-        const onconvertwithmossimport = vi.fn();
-        const onconvertwithmossexport = vi.fn();
-        const onclose = vi.fn();
+    it('gates ConvertWithMoss import and export cascaded menus on dynamic format availability and runs actions before closing', async () => {
+        const order: string[] = [];
+        const onconvertwithmossimport = vi.fn(() => order.push('import'));
+        const onconvertwithmossexport = vi.fn(() => order.push('export'));
+        const onclose = vi.fn(() => order.push('close'));
         const groups = [
             {
                 group: 'Open Standards',
@@ -100,7 +101,7 @@ describe('ImageTreeContextMenu', () => {
         expect(screen.queryByRole('menuitem', { name: 'Import via ConvertWithMoss' })).toBeNull();
         unmount();
 
-        render(ImageTreeContextMenu, {
+        const first = render(ImageTreeContextMenu, {
             props: {
                 ...common,
                 item: volume,
@@ -123,6 +124,33 @@ describe('ImageTreeContextMenu', () => {
             label: 'SoundFont 2',
             group: 'Open Standards',
         });
-        expect(onclose).toHaveBeenCalledOnce();
+        expect(order).toEqual(['import', 'close']);
+        first.unmount();
+
+        order.length = 0;
+        render(ImageTreeContextMenu, {
+            props: {
+                ...common,
+                item: volume,
+                convertWithMossImportGroups: groups,
+                convertWithMossExportGroups: groups,
+                onconvertwithmossimport,
+                onconvertwithmossexport,
+                onclose,
+            },
+        });
+
+        await fireEvent.mouseEnter(screen.getByRole('menuitem', { name: 'Export' }));
+        const cwmExportTrigger = await screen.findByRole('menuitem', { name: 'Export via ConvertWithMoss' });
+        await fireEvent.mouseEnter(cwmExportTrigger);
+        await fireEvent.mouseEnter(await screen.findByRole('menuitem', { name: 'Open Standards' }));
+        await fireEvent.click(await screen.findByRole('menuitem', { name: /SoundFont 2/ }));
+
+        expect(onconvertwithmossexport).toHaveBeenCalledWith({
+            id: 'sf2',
+            label: 'SoundFont 2',
+            group: 'Open Standards',
+        });
+        expect(order).toEqual(['export', 'close']);
     });
 });
