@@ -629,7 +629,19 @@ jobs:
             echo "DEB package unexpectedly requires host libc++ or libunwind: $deb_dependencies" >&2
             exit 1
           fi
-          for dependency in dbus-libs 'udisks2 >= 2.7.3'; do
+          rpm_version=$(rpm -qp --qf '%{VERSION}\n' "$rpm")
+          rpm_require_names=$(rpm -qp --qf '[%{REQUIRENAME}\n]' "$rpm")
+          printf 'RPM version: %s\n' "$rpm_version"
+          if [[ "$rpm_version" == *-* ]]; then
+            echo "RPM version tag must not contain a hyphen (use '~' for pre-releases): $rpm_version" >&2
+            exit 1
+          fi
+          if grep -Eq '[[:space:]<>=]' <<< "$rpm_require_names"; then
+            echo "RPM REQUIRENAME contains an unparsed whitespace or version operator:" >&2
+            grep -E '[[:space:]<>=]' <<< "$rpm_require_names" >&2
+            exit 1
+          fi
+          for dependency in dbus-libs udisks2; do
             if ! grep -Fx "$dependency" <<< "$rpm_dependencies"; then
               echo "RPM package is missing dependency: $dependency" >&2
               exit 1

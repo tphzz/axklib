@@ -8,7 +8,7 @@
         ]
       },
       "rpm": {
-        "depends": ["dbus-libs", "udisks2 >= 2.7.3"]
+        "depends": ["dbus-libs", "udisks2"]
       }
     },
     "targets": ["deb", "rpm"]

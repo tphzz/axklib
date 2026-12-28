@@ -943,7 +943,7 @@ def test_desktop_contract_and_rpm_inspection_are_cross_platform() -> None:
     ]
     assert linux_bundle["bundle"]["linux"]["rpm"]["depends"] == [
         "dbus-libs",
-        "udisks2 >= 2.7.3",
+        "udisks2",
     ]
     assert (
         "for command in curl wget file pkg-config patchelf rpm bsdtar dpkg-deb"
@@ -951,7 +951,9 @@ def test_desktop_contract_and_rpm_inspection_are_cross_platform() -> None:
     )
     assert 'dpkg-deb -f "$deb" Depends' in workflow_with_platform
     assert 'rpm -qp --requires "$rpm"' in workflow_with_platform
-    assert "for dependency in dbus-libs 'udisks2 >= 2.7.3'; do" in workflow_with_platform
+    assert 'rpm -qp --qf \'%{VERSION}\\n\' "$rpm"' in workflow_with_platform
+    assert 'rpm -qp --qf \'[%{REQUIRENAME}\\n]\' "$rpm"' in workflow_with_platform
+    assert "for dependency in dbus-libs udisks2; do" in workflow_with_platform
     assert "grep -Eqi 'libc\\+\\+|libunwind' <<< \"$deb_dependencies\"" in workflow_with_platform
     assert (
         "grep -Eqi 'libcxx|libc\\+\\+|libunwind' <<< \"$rpm_dependencies\""

@@ -207,7 +207,7 @@ prerequisite step without a prompt. The installer does not bundle a fixed
 WebView2 runtime and does not replace a newer installed version.
 
 Linux packages use the system WebKitGTK, GTK, D-Bus, and UDisks2 runtime
-libraries. The RPM declares `dbus-libs` and `udisks2 >= 2.7.3` alongside the
+libraries. The RPM declares `dbus-libs` and `udisks2` alongside the
 automatically detected `libwebkit2gtk-4.1.so.0` and `libgtk-3.so.0` SONAME
 capabilities; the DEB declares `libwebkit2gtk-4.1-0`, `libgtk-3-0`,
 `libdbus-1-3`, and `udisks2 (>= 2.7.3)`. Both `axklib-server` and the
