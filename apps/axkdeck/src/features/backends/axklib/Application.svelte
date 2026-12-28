@@ -1,7 +1,11 @@
 <script lang="ts">
     import { documentBindings } from '../../image-session/documentSelection';
     import { captureASeriesWorkspace, resetASeriesWorkspace } from '../../devices/a-series/workspaceState';
-    import { sessionCapabilities } from './sessionCapabilities';
+    import {
+        checkRetainedDeviceOperations,
+        requestNativeDocumentConversion,
+        sessionCapabilities,
+    } from './sessionCapabilities';
     import { exportActions } from './exportActions';
     import { onDestroy, onMount } from 'svelte';
     import type { AppProps } from '../../../appProps';
@@ -43,6 +47,8 @@
     import SessionDialogs from '../../image-session/SessionDialogs.svelte';
     import { provideDevices } from '../../physical-devices/workflow.svelte';
     import { CreateWorkflow } from '../../create/workflow.svelte';
+    import { createConvertWithMossBundle } from '../../convert-with-moss/bundle';
+    import ConvertWithMossDialogs from '../../convert-with-moss/ConvertWithMossDialogs.svelte';
     import DeviceDialog from '../../physical-devices/DeviceDialog.svelte';
     import WorkspaceGuard from '../../../lib/components/WorkspaceGuard.svelte';
     import { createCapacityConnection } from './capacityConnection';
@@ -52,7 +58,6 @@
         maximumPackageExportRoots,
         type PackageExportSelectionState,
     } from '../../../lib/objectSelection';
-    import { userFacingMessage } from '../../../lib/userFacingMessage';
     import { useASeriesPreferences } from '../../../lib/aSeriesPreferences.svelte';
     import type { InspectorSelection, PackageExportObject, WorkspaceView } from '../../../lib/types';
 
@@ -70,7 +75,7 @@
     let workspaceView = $state<WorkspaceView>('programs');
     let inspectorOpen = $state(true);
     let workspaceMode = $state<'device' | 'files'>('device');
-    let settingsTab = $state<'general' | 'server' | null>(null);
+    let settingsTab = $state<'general' | 'external-tools' | 'server' | null>(null);
     let workspaceManagerOpen = $state(false);
     let audioFileInput = $state<HTMLInputElement>();
     let sequenceFileInput = $state<HTMLInputElement>();
@@ -316,6 +321,14 @@
         reportTiming: reportMutationTiming,
     });
     const directComputerWorkflow = new DirectComputerWorkflow(isDesktop, transport.connectionMode);
+    const convertWithMoss = createConvertWithMossBundle({
+        transport,
+        jobs: jobController,
+        picker: pickerController,
+        isDesktop,
+        imageSession: imageSessionWorkflow,
+        packageBatchImport: packageBatchImportWorkflow,
+    });
     const pendingDirectComputerOperation = directComputerWorkflow.pendingOperation;
     const { requestObjectPackageExport, requestAudioExport, requestWavExport, requestSequenceExport } = exportActions(
         imageSessionWorkflow,
@@ -372,7 +385,10 @@
             'yamaha.a-series'
                 ? captureASeriesWorkspace(catalog, auditionWorkflow, workspaceView, (view) => (workspaceView = view))
                 : undefined,
-        resetDocumentState: () => resetASeriesWorkspace(auditionWorkflow, (view) => (workspaceView = view)),
+        resetDocumentState: () => {
+            convertWithMoss.dispose();
+            resetASeriesWorkspace(auditionWorkflow, (view) => (workspaceView = view));
+        },
     });
     const programs = $derived(catalog.programs);
     const sampleBanks = $derived(catalog.sampleBanks);
@@ -394,6 +410,7 @@
         void packageImportWorkflow.dispose();
         void floppyImportWorkflow.dispose();
         void packageBatchImportWorkflow.close();
+        convertWithMoss.dispose();
         void tx16wImportWorkflow.dispose();
         void interfaceScaling?.dispose();
         void jobController.dispose();
@@ -404,21 +421,8 @@
     });
 
     onMount(() => {
-        if (physicalDevices)
-            void physicalDevices
-                .checkStatus()
-                .then(() => {
-                    if (
-                        physicalDevices.operations.some((operation) =>
-                            ['PREPARED', 'RECOVERY_REQUIRED'].includes(operation.state),
-                        ) ||
-                        physicalDevices.uncertain.length
-                    )
-                        imageSessionWorkflow.setStatus(
-                            'Retained device operations require review. Open Device operation status.',
-                        );
-                })
-                .catch((error) => imageSessionWorkflow.setStatus(userFacingMessage(error)));
+        void convertWithMoss.load();
+        checkRetainedDeviceOperations(physicalDevices, imageSessionWorkflow);
         const unmountNativeDrops = mediaDropWorkflow.mountNativeDrops();
         if (openConnectionSettingsOnStart) settingsTab = 'server';
         return unmountNativeDrops;
@@ -454,6 +458,8 @@
             audioImport: audioImportWorkflow,
             sequenceImport: sequenceImportWorkflow,
             tx16wImport: tx16wImportWorkflow,
+            convertWithMossImport: convertWithMoss.importWorkflow,
+            convertWithMossExport: convertWithMoss.exportWorkflow,
             mediaDrop: mediaDropWorkflow,
         }),
     );
@@ -575,15 +581,7 @@
         sequenceImport={sequenceImportWorkflow}
         importAudio={() => directComputerWorkflow.importAudio(audioImportWorkflow, audioFileInput)}
         importMidi={() => directComputerWorkflow.importMidi(sequenceImportWorkflow, sequenceFileInput)}
-        convertDocument={() => {
-            if (imageSessionWorkflow.sessionId !== null && imageSessionWorkflow.documentId)
-                void tx16wImportWorkflow.requestNativeDocument(
-                    imageSessionWorkflow.sessionId,
-                    imageSessionWorkflow.documentId,
-                    imageSessionWorkflow.revision ?? 0,
-                    imageSessionWorkflow,
-                );
-        }}
+        convertDocument={() => requestNativeDocumentConversion(imageSessionWorkflow, tx16wImportWorkflow)}
         {programs}
         {sampleBanks}
         {samples}
@@ -634,6 +632,7 @@
     <SessionDialogs workflow={imageSessionWorkflow} repairs={extentLayoutRepairWorkflow} />
     {#if physicalDevices?.mode}<DeviceDialog workflow={physicalDevices} />{/if}
     <MutationCapacityDialog workflow={mutationCapacity} />
+    <ConvertWithMossDialogs bundle={convertWithMoss} {pickerRequest} />
     <PickerDialogHost
         {transport}
         request={pickerRequest}

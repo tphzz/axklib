@@ -107,6 +107,7 @@ add_library(
   src/event_dispatcher.cpp
   src/event_routes.cpp
   src/event_tickets.cpp
+  src/external_tools.cpp
   src/file_routes.cpp
   src/http_headers.cpp
   src/infrastructure_routes.cpp
@@ -118,6 +119,7 @@ add_library(
   src/server.cpp
   src/server_allocation_map_response.cpp
   src/server_application.cpp
+  src/server_external_tools_responses.cpp
   src/server_image_responses.cpp
   src/server_image_filesystem.cpp
   src/server_infrastructure_responses.cpp
@@ -241,6 +243,7 @@ if(BUILD_TESTING)
     tests/event_delivery_budget_test.cpp
     tests/event_dispatcher_test.cpp
     tests/event_tickets_test.cpp
+    tests/external_tools_test.cpp
     tests/http_headers_test.cpp
     tests/path_parameters_test.cpp
     tests/image_session_contract_test.cpp

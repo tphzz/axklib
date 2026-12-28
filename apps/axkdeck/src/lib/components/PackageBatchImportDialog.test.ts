@@ -597,4 +597,26 @@ describe('PackageBatchImportDialog', () => {
         expect(screen.getByTitle('Requires 5010 records on an empty partition; maximum 5009')).toBeTruthy();
         expect(screen.getByRole('button', { name: 'Import' }).hasAttribute('disabled')).toBe(true);
     });
+
+    it('renders the staged ConvertWithMoss origin banner and warnings when handed off from ConvertWithMoss', () => {
+        render(PackageBatchImportDialog, {
+            props: {
+                ...props(),
+                stagedConvertWithMossOrigin: {
+                    stagedImportId: 'staged-1',
+                    sourceFormatLabel: 'SoundFont 2',
+                    warnings: ['Sample loop rounded to nearest frame'],
+                },
+            },
+        });
+
+        const banner = screen.getByLabelText('ConvertWithMoss source');
+        const normalized = banner.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+        expect(normalized).toContain('Converted from SoundFont 2 via ConvertWithMoss');
+        expect(normalized).toContain('2 A-Series volumes staged for import');
+        expect(normalized).toContain('Staging released automatically on close');
+        expect(screen.getByLabelText('ConvertWithMoss warnings').textContent).toContain(
+            'Sample loop rounded to nearest frame',
+        );
+    });
 });

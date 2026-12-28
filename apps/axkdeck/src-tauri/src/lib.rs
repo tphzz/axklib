@@ -10,6 +10,7 @@ mod directory_tar;
 mod directory_tar_tests;
 mod editor_exit;
 mod file_publication;
+mod local_convert_with_moss;
 mod local_directory_exports;
 mod local_packages;
 mod local_workspaces;
@@ -40,6 +41,12 @@ use tauri_plugin_log::{RotationStrategy, Target, TargetKind};
 
 use allocation_inspector::{open_allocation_inspector, save_allocation_map_json};
 use desktop_preferences::{DesktopPreferencesStore, InterfaceScaleMode};
+use local_convert_with_moss::{
+    ConvertWithMossCandidateStore, commit_local_convert_with_moss_settings,
+    open_convert_with_moss_website, select_local_convert_with_moss_executable,
+    select_local_convert_with_moss_import_files, select_local_convert_with_moss_import_folder,
+    select_local_convert_with_moss_staging_directory, start_local_convert_with_moss_import,
+};
 use local_directory_exports::{
     DirectorySaveCandidateStore, cancel_retained_directory_export, save_retained_directory_export,
     select_local_directory_export_destination,
@@ -478,6 +485,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .manage(Mutex::new(WorkspaceCandidateStore::default()))
+        .manage(Mutex::new(ConvertWithMossCandidateStore::default()))
         .manage(Mutex::new(PackageSaveCandidateStore::default()))
         .manage(Mutex::new(DirectorySaveCandidateStore::default()))
         .manage(native_drag::state())
@@ -563,6 +571,13 @@ pub fn run() {
             use_local_server,
             select_local_workspace,
             commit_local_workspace,
+            select_local_convert_with_moss_executable,
+            select_local_convert_with_moss_staging_directory,
+            commit_local_convert_with_moss_settings,
+            select_local_convert_with_moss_import_files,
+            select_local_convert_with_moss_import_folder,
+            start_local_convert_with_moss_import,
+            open_convert_with_moss_website,
             select_local_package,
             select_local_packages,
             select_local_package_destination,

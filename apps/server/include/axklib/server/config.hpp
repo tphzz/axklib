@@ -23,6 +23,9 @@ struct Config {
     std::vector<std::string> allowed_origins;
     bool allow_insecure_remote_http{};
     std::filesystem::path workspace_store;
+    std::filesystem::path external_tools_store;
+    std::filesystem::path convert_with_moss_path;
+    std::filesystem::path convert_with_moss_staging;
     std::filesystem::path state_directory;
     std::filesystem::path connection_file;
     std::uint64_t parent_process_id{};

@@ -456,7 +456,7 @@ TEST(ServerContract, SystemProgramContextsArePartitionScopedAndIndependentlyAvai
 TEST(ServerContract, RegistryIsTheOnlyDomainOperationRouteInventory) {
     const auto registry = axk::app::make_operation_registry();
     const auto entries = registry.entries();
-    EXPECT_EQ(entries.size(), 95U);
+    EXPECT_EQ(entries.size(), 97U);
     ASSERT_NE(registry.find("conversions.inspect"), nullptr);
     EXPECT_EQ(entries.front().descriptor.id, "system.version");
     EXPECT_EQ(entries.front().descriptor.route, "/api/v1/system/version");
@@ -526,6 +526,10 @@ TEST(ServerContract, InfrastructureJsonOperationsDeclareConcreteRequestAndRespon
         Expectation{"/workspaces", "post", "WorkspaceCreateRequest", "201", "WorkspaceResponse"},
         Expectation{"/workspaces/{workspaceId}", "patch", "WorkspaceUpdateRequest", "200", "WorkspaceResponse"},
         Expectation{"/workspaces/recovery/reset", "post", "", "200", "WorkspaceResetResponse"},
+        Expectation{"/external-tools/convert-with-moss", "get", "", "200", "ConvertWithMossSettingsResponse"},
+        Expectation{"/external-tools/convert-with-moss", "put", "ConvertWithMossSettingsUpdateRequest", "200",
+                    "ConvertWithMossSettingsResponse"},
+        Expectation{"/external-tools/convert-with-moss/refresh", "post", "", "200", "ConvertWithMossSettingsResponse"},
         Expectation{"/host-directories/roots", "get", "", "200", "HostDirectoryRootsResponse"},
         Expectation{"/host-directories/list", "post", "HostDirectoryListRequest", "200", "HostDirectoryListResponse"},
         Expectation{"/files/list", "post", "DirectoryListRequest", "200", "DirectoryListResponse"},

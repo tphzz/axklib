@@ -101,6 +101,23 @@ crow::response error_response(int status, const axk::app::Error &error, std::str
 }
 
 int status_for_error(const axk::app::Error &error, int fallback) {
+    if (error.code == "external_tool_configuration_restricted")
+        return 403;
+    if (error.code == "external_tool_unavailable")
+        return 503;
+    if (error.code == "external_tool_timeout")
+        return 504;
+    if (error.code == "external_tool_execution_failed" || error.code == "unsupported_external_format" ||
+        error.code == "invalid_external_tool_config" || error.code == "export_selection_empty")
+        return 422;
+    if (error.code == "export_too_large")
+        return 413;
+    if (error.code == "external_tools_revision_conflict")
+        return 409;
+    if (error.code == "staged_import_not_found")
+        return 404;
+    if (error.code == "staged_import_capacity_exhausted")
+        return 429;
     if (error.code == "conversion_plan_unavailable")
         return 404;
     if (error.code == "conversion_limit_exceeded")

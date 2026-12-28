@@ -18,6 +18,7 @@
 #include "archive_download_budget.hpp"
 #include "axklib/application/alteration_journal.hpp"
 #include "axklib/application/conversions.hpp"
+#include "axklib/application/convert_with_moss_service.hpp"
 #include "axklib/application/download_archives.hpp"
 #include "axklib/application/image_sessions.hpp"
 #include "axklib/application/jobs.hpp"
@@ -28,6 +29,7 @@
 #include "axklib/server/event_delivery_budget.hpp"
 #include "axklib/server/event_dispatcher.hpp"
 #include "axklib/server/event_tickets.hpp"
+#include "axklib/server/external_tools.hpp"
 #include "axklib/server/request_validation.hpp"
 #include "axklib/server/telemetry.hpp"
 #include "axklib/server/workspaces.hpp"
@@ -41,18 +43,19 @@ using Json = nlohmann::json;
 class ServerApplication {
   public:
     ServerApplication(Config config, app::OperationRegistry registry, WorkspaceStore workspaces,
-                      app::ConfigureSessionFormats &configure_formats, conversion::Registry profiles);
+                      ExternalToolsStore external_tools, app::ConfigureSessionFormats &configure_formats,
+                      conversion::Registry profiles);
     ~ServerApplication();
 
     app::Result<int> run();
 
   private:
-    static app::OperationRegistry prepare_registry(app::OperationRegistry registry, const app::Sandbox &sandbox,
-                                                   app::UploadStore &uploads, app::ImageSessionManager &images,
-                                                   app::AlterationJournalStore &journals,
-                                                   app::DownloadArchiveStore &downloads,
-                                                   const MediaBuildLimits &media_limits,
-                                                   app::DeviceSessionManager &devices);
+    static app::OperationRegistry
+    prepare_registry(app::OperationRegistry registry, const app::Sandbox &sandbox, app::UploadStore &uploads,
+                     app::ImageSessionManager &images, app::AlterationJournalStore &journals,
+                     app::DownloadArchiveStore &downloads, const MediaBuildLimits &media_limits,
+                     app::DeviceSessionManager &devices, app::ConvertWithMossStagingStore &convert_with_moss_staging,
+                     app::ConvertWithMossRuntimeProvider convert_with_moss_runtime);
 
     struct EventClient {
         EventClient(std::size_t maximum_events, std::uint64_t maximum_bytes)
@@ -148,6 +151,12 @@ class ServerApplication {
     crow::response diagnostic_capture_response(const crow::request &request);
     std::function<void(const Json &)> operation_diagnostic_sink() const;
     crow::response openapi_response(const crow::request &request);
+    bool external_tools_configuration_editable() const noexcept;
+    Json convert_with_moss_snapshot_json(const ConvertWithMossSnapshot &snapshot) const;
+    crow::response convert_with_moss_settings_response(const crow::request &request);
+    crow::response convert_with_moss_refresh_response(const crow::request &request);
+    crow::response convert_with_moss_release_staged_response(const crow::request &request,
+                                                             const std::string &staged_import_id);
 
     void register_infrastructure_routes();
     void register_event_route();
@@ -156,6 +165,8 @@ class ServerApplication {
     Config config_;
     mutable DiagnosticLog diagnostics_;
     WorkspaceStore workspaces_;
+    ExternalToolsStore external_tools_;
+    app::ConvertWithMossStagingStore convert_with_moss_staging_;
     app::Sandbox sandbox_;
     app::PathReservationCoordinator path_reservations_;
     app::UploadStore uploads_;

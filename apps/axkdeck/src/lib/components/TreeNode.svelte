@@ -169,6 +169,7 @@
             ((item.kind === 'partition' &&
                 (volumeActionsEnabled ||
                     partitionActionsEnabled ||
+                    packageImportEnabled ||
                     volumePackageExportEnabled ||
                     volumeFloppyExportEnabled ||
                     allocationInspectionEnabled ||

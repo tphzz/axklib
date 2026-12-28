@@ -697,6 +697,21 @@ input:focus-visible {
   gap: 8px;
 }
 
+.tree-context-menu .context-submenu-trigger[aria-expanded='true'] {
+  background: rgb(255 255 255 / 7%);
+  color: var(--color-text-strong);
+}
+
+@media (forced-colors: active) {
+  .tree-context-menu button:focus-visible,
+  .tree-context-menu .context-submenu-trigger[aria-expanded='true'] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    outline: 2px solid Highlight;
+  }
+}
+
 .tree-context-submenu {
   z-index: 81;
 }

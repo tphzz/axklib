@@ -18,6 +18,7 @@
 
 #include "axklib/alteration_transaction.hpp"
 #include "axklib/application/alteration_journal.hpp"
+#include "axklib/application/convert_with_moss_service.hpp"
 #include "axklib/application/download_archives.hpp"
 #include "axklib/application/image_sessions.hpp"
 #include "axklib/application/secure_random.hpp"
@@ -31,16 +32,18 @@
 
 using namespace axk::app::package_operations_internal;
 
-axk::app::Result<void> axk::app::bind_session_package_operations(OperationRegistry &registry, const Sandbox &sandbox,
-                                                                 UploadStore &uploads, ImageSessionManager &images,
-                                                                 AlterationJournalStore &journals,
-                                                                 DownloadArchiveStore &downloads) {
+axk::app::Result<void>
+axk::app::bind_session_package_operations(OperationRegistry &registry, const Sandbox &sandbox, UploadStore &uploads,
+                                          ImageSessionManager &images, AlterationJournalStore &journals,
+                                          DownloadArchiveStore &downloads,
+                                          ConvertWithMossStagingStore *convert_with_moss_staging) {
     auto state = std::make_shared<SessionPackageOperationState>();
 
     if (!registry.is_implemented("images.package_import.plan")) {
         auto bound = registry.bind(
             "images.package_import.plan",
-            [state, &sandbox, &uploads, &images](const Json &input, const OperationContext &context) -> Result<Json> {
+            [state, &sandbox, &uploads, &images,
+             convert_with_moss_staging](const Json &input, const OperationContext &context) -> Result<Json> {
                 const auto operation_started = Clock::now();
                 const auto diagnostic = [&](std::string_view phase, Clock::time_point started,
                                             const Json &details = Json::object()) {
@@ -134,13 +137,29 @@ axk::app::Result<void> axk::app::bind_session_package_operations(OperationRegist
                     packages.reserve(sources.size());
                     std::uint64_t retained_bytes{};
                     for (const auto &source : sources) {
-                        auto resolved = resolve_package(source, context.owner_id, sandbox, uploads);
-                        if (!resolved)
-                            return std::unexpected(resolved.error());
-                        auto package = read_package(*resolved, true, context);
-                        if (!package)
-                            return std::unexpected(package.error());
-                        auto package_bytes = retained_package_bytes(*package);
+                        std::optional<axk::PortablePackage> loaded_package;
+                        if (const auto *staged = std::get_if<package_plan_internal::StagedConvertWithMossPackageRef>(
+                                &source.reference)) {
+                            if (convert_with_moss_staging == nullptr) {
+                                return std::unexpected(
+                                    operation_error("staged_import_not_found",
+                                                    "Staged ConvertWithMoss import storage is not configured."));
+                            }
+                            auto cloned = convert_with_moss_staging->clone_package(
+                                staged->staged_import_id, staged->staged_package_id, context.owner_id);
+                            if (!cloned)
+                                return std::unexpected(cloned.error());
+                            loaded_package.emplace(std::move(*cloned));
+                        } else {
+                            auto resolved = resolve_package(source, context.owner_id, sandbox, uploads);
+                            if (!resolved)
+                                return std::unexpected(resolved.error());
+                            auto package = read_package(*resolved, true, context);
+                            if (!package)
+                                return std::unexpected(package.error());
+                            loaded_package.emplace(std::move(*package));
+                        }
+                        auto package_bytes = retained_package_bytes(*loaded_package);
                         if (!package_bytes)
                             return std::unexpected(package_bytes.error());
                         if (*package_bytes > std::numeric_limits<std::uint64_t>::max() - retained_bytes) {
@@ -148,7 +167,7 @@ axk::app::Result<void> axk::app::bind_session_package_operations(OperationRegist
                                                                    "retained package set exceeds supported bounds"));
                         }
                         retained_bytes += *package_bytes;
-                        packages.push_back(std::move(*package));
+                        packages.push_back(std::move(*loaded_package));
                     }
                     package_set = std::make_shared<VerifiedPackageSet>(
                         VerifiedPackageSet{std::move(sources), std::move(packages), retained_bytes});

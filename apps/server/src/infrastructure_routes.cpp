@@ -29,6 +29,12 @@ void register_infrastructure_routes(ServerCrowApp &app, InfrastructureRoutes rou
         .methods(crow::HTTPMethod::Get, crow::HTTPMethod::Delete)(std::move(routes.conversion_plan));
     app.route_dynamic("/api/v1/conversion-plans/<string>/executions")
         .methods(crow::HTTPMethod::Post)(std::move(routes.conversion_execution));
+    app.route_dynamic("/api/v1/external-tools/convert-with-moss")
+        .methods(crow::HTTPMethod::Get, crow::HTTPMethod::Put)(std::move(routes.convert_with_moss_settings));
+    app.route_dynamic("/api/v1/external-tools/convert-with-moss/refresh")
+        .methods(crow::HTTPMethod::Post)(std::move(routes.convert_with_moss_refresh));
+    app.route_dynamic("/api/v1/convert-with-moss/staged-imports/<string>")
+        .methods(crow::HTTPMethod::Delete)(std::move(routes.convert_with_moss_staged_import));
 }
 
 } // namespace axk::server::detail

@@ -17,6 +17,17 @@ export class HttpJobController {
         return typeof value === 'object' && value !== null && 'jobId' in value && 'state' in value;
     }
 
+    adopt(serverJobId: string, operationId: string): JobState {
+        const jobId = this.nextJobId++;
+        this.track(jobId, serverJobId, false);
+        return {
+            jobId,
+            serverJobId,
+            kind: operationId,
+            status: 'queued',
+        };
+    }
+
     map(job: ApiJobSnapshot, existingId?: number): JobState {
         if (this.terminalState(job.state)) this.client.deviceWrites.terminal(job.jobId);
         const jobId = existingId ?? this.nextJobId++;

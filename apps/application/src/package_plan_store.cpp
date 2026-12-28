@@ -157,9 +157,8 @@ axk::app::package_plan_internal::retain_sources(std::span<const PackageInput> in
             if (!opened)
                 return std::unexpected(opened.error());
             size = opened->reader->size();
-        } else {
-            const auto &upload = std::get<UploadRef>(input.reference);
-            auto snapshot = uploads.inspect(upload, owner_id);
+        } else if (const auto *upload = std::get_if<UploadRef>(&input.reference)) {
+            auto snapshot = uploads.inspect(*upload, owner_id);
             if (!snapshot)
                 return std::unexpected(snapshot.error());
             auto extension = std::filesystem::path{snapshot->filename}.extension().string();
@@ -171,11 +170,14 @@ axk::app::package_plan_internal::retain_sources(std::span<const PackageInput> in
                 return std::unexpected(
                     plan_error("upload_kind_mismatch", "upload is not a ready portable package or A3K archive"));
             }
-            auto lease = uploads.lease(upload, owner_id);
+            auto lease = uploads.lease(*upload, owner_id);
             if (!lease)
                 return std::unexpected(lease.error());
             size = snapshot->received_size;
             retained.upload_leases.push_back(std::move(*lease));
+        } else {
+            return std::unexpected(plan_error(
+                "invalid_request", "staged ConvertWithMoss packages are supported only for open image sessions"));
         }
         if (size > std::numeric_limits<std::uint64_t>::max() - retained.source_bytes)
             return std::unexpected(plan_error("package_plan_capacity", "package import source byte count overflows"));

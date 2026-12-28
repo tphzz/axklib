@@ -66,7 +66,10 @@ axk::app::Result<void> apply_config_file(axk::server::Config &config, const std:
         "allowedOrigins",
         "bearerToken",
         "bindAddress",
+        "convertWithMossPath",
+        "convertWithMossStaging",
         "eventTicketTtlSeconds",
+        "externalToolsStore",
         "imageIdleSeconds",
         "jobRetentionSeconds",
         "jobWorkerThreads",
@@ -127,6 +130,9 @@ axk::app::Result<void> apply_config_file(axk::server::Config &config, const std:
         assign("allowInsecureRemoteHttp", config.allow_insecure_remote_http);
         assign("stateDirectory", config.state_directory);
         assign("workspaceStore", config.workspace_store);
+        assign("externalToolsStore", config.external_tools_store);
+        assign("convertWithMossPath", config.convert_with_moss_path);
+        assign("convertWithMossStaging", config.convert_with_moss_staging);
         assign("maximumJsonBytes", config.maximum_json_bytes);
         assign("maximumJsonDepth", config.maximum_json_depth);
         assign("maximumJsonNodes", config.maximum_json_nodes);
@@ -324,6 +330,21 @@ axk::app::Result<axk::server::CommandLine> axk::server::parse_command_line(int a
             if (!value)
                 return std::unexpected(value.error());
             command_line.config.workspace_store = std::filesystem::path{*value};
+        } else if (argument == "--external-tools-store") {
+            auto value = value_after(argument);
+            if (!value)
+                return std::unexpected(value.error());
+            command_line.config.external_tools_store = std::filesystem::path{*value};
+        } else if (argument == "--convert-with-moss-path") {
+            auto value = value_after(argument);
+            if (!value)
+                return std::unexpected(value.error());
+            command_line.config.convert_with_moss_path = std::filesystem::path{*value};
+        } else if (argument == "--convert-with-moss-staging") {
+            auto value = value_after(argument);
+            if (!value)
+                return std::unexpected(value.error());
+            command_line.config.convert_with_moss_staging = std::filesystem::path{*value};
         } else if (argument == "--state-directory") {
             auto value = value_after(argument);
             if (!value)
@@ -469,6 +490,12 @@ std::string axk::server::command_line_help() {
            "  --allow-insecure-remote-http\n"
            "                         explicitly permit cleartext non-loopback HTTP\n"
            "  --workspace-store PATH persisted per-user workspace registry\n"
+           "  --external-tools-store PATH\n"
+           "                         persisted per-user external tool configuration\n"
+           "  --convert-with-moss-path PATH\n"
+           "                         explicit ConvertWithMoss CLI executable override\n"
+           "  --convert-with-moss-staging PATH\n"
+           "                         explicit ConvertWithMoss temporary staging directory\n"
            "  --state-directory PATH private upload and sidecar state directory\n"
            "  --connection-file PATH atomically publish sidecar connection metadata\n"
            "  --parent-pid PID        stop when the owning desktop process exits\n"
@@ -603,5 +630,11 @@ axk::app::Result<void> axk::server::validate_config(const Config &config) {
     }
     if (!config.workspace_store.empty() && !config.workspace_store.is_absolute())
         return std::unexpected(argument_error("workspace store path must be absolute"));
+    if (!config.external_tools_store.empty() && !config.external_tools_store.is_absolute())
+        return std::unexpected(argument_error("external tools store path must be absolute"));
+    if (!config.convert_with_moss_path.empty() && !config.convert_with_moss_path.is_absolute())
+        return std::unexpected(argument_error("convert-with-moss path must be absolute"));
+    if (!config.convert_with_moss_staging.empty() && !config.convert_with_moss_staging.is_absolute())
+        return std::unexpected(argument_error("convert-with-moss staging directory path must be absolute"));
     return detail::validate_download_cache_paths(config);
 }

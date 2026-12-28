@@ -22,8 +22,15 @@ namespace axk::app::package_plan_internal {
 
 using Clock = std::chrono::steady_clock;
 
+struct StagedConvertWithMossPackageRef {
+    std::string staged_import_id;
+    std::string staged_package_id;
+
+    friend bool operator==(const StagedConvertWithMossPackageRef &, const StagedConvertWithMossPackageRef &) = default;
+};
+
 struct PackageInput {
-    std::variant<FileRef, UploadRef> reference;
+    std::variant<FileRef, UploadRef, StagedConvertWithMossPackageRef> reference;
 
     friend bool operator==(const PackageInput &, const PackageInput &) = default;
 };

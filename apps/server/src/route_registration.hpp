@@ -38,6 +38,9 @@ struct InfrastructureRoutes {
     RequestRoute conversion_profiles;
     ItemRoute conversion_plan;
     ItemRoute conversion_execution;
+    RequestRoute convert_with_moss_settings;
+    RequestRoute convert_with_moss_refresh;
+    ItemRoute convert_with_moss_staged_import;
 };
 
 void register_infrastructure_routes(ServerCrowApp &app, InfrastructureRoutes routes);

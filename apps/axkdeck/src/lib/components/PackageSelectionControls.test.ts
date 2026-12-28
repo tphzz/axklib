@@ -28,4 +28,43 @@ describe('PackageSelectionControls', () => {
         expect(ondelete).toHaveBeenCalledOnce();
         expect(onclear).toHaveBeenCalledOnce();
     });
+
+    it('shows the cascaded Export via ConvertWithMoss entry when export formats are available', async () => {
+        const onconvertwithmossexport = vi.fn();
+        render(PackageSelectionControls, {
+            props: {
+                count: 2,
+                onexportpackage: vi.fn(),
+                convertWithMossExportGroups: [
+                    {
+                        group: 'Open Standards',
+                        formats: [{ id: 'sfz', label: 'SFZ', group: 'Open Standards' }],
+                    },
+                ],
+                onconvertwithmossexport,
+                onclear: vi.fn(),
+            },
+        });
+
+        await fireEvent.click(screen.getByRole('button', { name: 'Export 2 selected objects' }));
+        await fireEvent.mouseEnter(screen.getByRole('menuitem', { name: 'Export via ConvertWithMoss' }));
+        await fireEvent.mouseEnter(await screen.findByRole('menuitem', { name: 'Open Standards' }));
+        await fireEvent.click(await screen.findByRole('menuitem', { name: /SFZ/ }));
+        expect(onconvertwithmossexport).toHaveBeenCalledWith({
+            id: 'sfz',
+            label: 'SFZ',
+            group: 'Open Standards',
+        });
+
+        // Keyboard navigation & Escape focus restoration on Export menu
+        const trigger = screen.getByRole('button', { name: 'Export 2 selected objects' });
+        await fireEvent.click(trigger);
+        const pkgItem = screen.getByRole('menuitem', { name: 'Export package…' });
+        const cwmItem = screen.getByRole('menuitem', { name: 'Export via ConvertWithMoss' });
+        expect(document.activeElement).toBe(pkgItem);
+        await fireEvent.keyDown(pkgItem, { key: 'ArrowDown' });
+        expect(document.activeElement).toBe(cwmItem);
+        await fireEvent.keyDown(cwmItem, { key: 'Escape' });
+        await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
+    });
 });

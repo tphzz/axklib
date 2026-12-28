@@ -118,6 +118,8 @@ crow::response ServerApplication::capability_response(const crow::request &reque
                             {"supportedOutputSampleWidthsBits", std::move(sample_widths)},
                             {"sampleWidthPolicy", axk::sampler_sample_width_policy}};
     const auto formatting_reason = devices_.formatting_unavailable_reason();
+    const Json convert_with_moss{{"supported", true},
+                                 {"configurationEditable", external_tools_configuration_editable()}};
     return json_response(
         200,
         {{"data",
@@ -126,7 +128,8 @@ crow::response ServerApplication::capability_response(const crow::request &reque
            {"limits", limits},
            {"audioImport", audio_import},
            {"deviceFormattingSupported", devices_.formatting_supported()},
-           {"deviceFormattingUnavailableReason", formatting_reason ? Json(*formatting_reason) : Json(nullptr)}}},
+           {"deviceFormattingUnavailableReason", formatting_reason ? Json(*formatting_reason) : Json(nullptr)},
+           {"convertWithMoss", convert_with_moss}}},
          {"meta", {{"requestId", id}}}},
         id);
 }

@@ -240,6 +240,7 @@
 {#if settingsTab}
     <SettingsDialog
         {isDesktop}
+        {transport}
         initialTab={settingsTab}
         {preferences}
         {interfaceScaling}
@@ -368,6 +369,7 @@
         onrecover={() => void packageBatchImport.recoverCompletion()}
         desktop={isDesktop}
         canChangeSources={packageBatchImport.request.canChangeSources}
+        stagedConvertWithMossOrigin={packageBatchImport.request.stagedConvertWithMossOrigin}
         items={packageBatchImport.request.items}
         plan={packageBatchImport.request.plan}
         destinationStrategy={packageBatchImport.request.destinationStrategy}

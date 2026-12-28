@@ -54,7 +54,15 @@ void ServerApplication::register_infrastructure_routes() {
          .conversion_plan = [this](const crow::request &request,
                                    std::string id) { return conversion_response(request, id, false); },
          .conversion_execution = [this](const crow::request &request,
-                                        std::string id) { return conversion_response(request, id, true); }});
+                                        std::string id) { return conversion_response(request, id, true); },
+         .convert_with_moss_settings =
+             [this](const crow::request &request) { return convert_with_moss_settings_response(request); },
+         .convert_with_moss_refresh =
+             [this](const crow::request &request) { return convert_with_moss_refresh_response(request); },
+         .convert_with_moss_staged_import =
+             [this](const crow::request &request, const std::string &staged_import_id) {
+                 return convert_with_moss_release_staged_response(request, staged_import_id);
+             }});
 
     axk::server::detail::register_file_routes(
         app_,

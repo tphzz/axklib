@@ -440,4 +440,50 @@ describe('SettingsDialog', () => {
         popup.setAttribute('role', 'menu');
         expect(hasOpenFloatingOverlay(host)).toBe(true);
     });
+
+    it('shows the External tools tab whenever a connected transport is available', async () => {
+        const { preferences } = await createPreferences();
+        const transport = {
+            connectionMode: 'local',
+            convertWithMossSettings: vi.fn().mockResolvedValue({
+                mode: 'AUTO',
+                status: 'AVAILABLE',
+                statusMessage: '',
+                configurationEditable: true,
+                cliOverrideActive: false,
+                stagingOverriddenByCli: false,
+                configuredExecutablePath: null,
+                resolvedExecutablePath: '/opt/convertwithmoss/bin/ConvertWithMossCLI',
+                configuredStagingDirectory: null,
+                effectiveStagingDirectory: '/tmp/cwm',
+                version: '22.2.0',
+                supportsImport: true,
+                supportsExport: true,
+                importSourceFormats: [],
+                exportDestinationFormats: [],
+                configurationIssue: null,
+                revision: 1,
+            }),
+            refreshConvertWithMossSettings: vi.fn(),
+            updateConvertWithMossSettings: vi.fn(),
+        };
+
+        render(SettingsDialog, {
+            props: {
+                isDesktop: false,
+                preferences,
+                transport: transport as never,
+                onclose: vi.fn(),
+            },
+        });
+
+        const tablist = screen.getByRole('tablist', { name: 'Settings sections' });
+        expect(
+            within(tablist)
+                .getAllByRole('tab')
+                .map((tab) => tab.textContent?.trim()),
+        ).toEqual(['General', 'External tools']);
+        await fireEvent.click(within(tablist).getByRole('tab', { name: 'External tools' }));
+        await waitFor(() => expect(screen.getByText('Ready · v22.2.0')).toBeTruthy());
+    });
 });

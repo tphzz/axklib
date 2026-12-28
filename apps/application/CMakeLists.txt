@@ -90,7 +90,11 @@ target_sources(axk_application PRIVATE src/image_document_discovery.cpp src/imag
   src/conversion_plan_store.cpp src/conversion_operations.cpp src/conversion_sources.cpp src/conversion_inspection.cpp src/companion_source_resolution.cpp src/companion_source_resolution_a_series.cpp src/prepared_session_commit.cpp
   src/image_source_read.cpp src/image_filesystem_workspace.cpp src/formats/a_series/admission.cpp
   src/native_document_state.cpp src/formats/typhoon/admission.cpp src/formats/typhoon/session_companions.cpp
-  src/formats/tx16w/session_state.cpp src/formats/tx16w/audio.cpp src/formats/tx16w/admission.cpp)
+  src/formats/tx16w/session_state.cpp src/formats/tx16w/audio.cpp src/formats/tx16w/admission.cpp
+  src/external_process.cpp src/external_process_posix.cpp src/external_process_win32.cpp
+  src/convert_with_moss_formats.cpp src/convert_with_moss_locator.cpp
+  src/convert_with_moss_staging.cpp src/convert_with_moss_import_operation.cpp
+  src/convert_with_moss_export_operation.cpp)
 set_target_properties(axk_application PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 target_sources(axk_application PRIVATE src/device_provider.cpp src/device_xml.cpp src/device_source.cpp src/device_sessions.cpp
                                        src/device_content_inspection.cpp
@@ -181,6 +185,14 @@ if(BUILD_TESTING)
   target_sources(axk_application_tests PRIVATE tests/journal_forward_admission_test.cpp)
   target_sources(axk_application_tests PRIVATE tests/device_format_test.cpp)
   target_sources(axk_application_tests PRIVATE tests/read_diagnostics_test.cpp tests/read_job_scheduling_test.cpp)
+  add_executable(axk_external_process_test_helper tests/external_process_test_helper.cpp)
+  target_compile_features(axk_external_process_test_helper PRIVATE cxx_std_23)
+  axk_set_project_warnings(axk_external_process_test_helper)
+  axk_enable_sanitizers(axk_external_process_test_helper)
+  target_sources(axk_application_tests PRIVATE tests/external_process_test.cpp tests/convert_with_moss_locator_test.cpp
+                                               tests/convert_with_moss_operations_test.cpp)
+  target_compile_definitions(axk_application_tests PRIVATE AXK_EXTERNAL_PROCESS_TEST_HELPER="$<TARGET_FILE:axk_external_process_test_helper>")
+  add_dependencies(axk_application_tests axk_external_process_test_helper)
   if(AXK_BUILD_DEVICES)
     target_compile_definitions(axk_application_tests PRIVATE AXK_BUILD_DEVICES=1)
     target_sources(axk_application_tests PRIVATE tests/device_candidates_test.cpp tests/device_errors_test.cpp)

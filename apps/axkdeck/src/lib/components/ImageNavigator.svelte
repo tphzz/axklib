@@ -1,5 +1,6 @@
 <script lang="ts">
     import StructureNavigation from './StructureNavigation.svelte';
+    import { useConvertWithMoss } from '../../features/convert-with-moss/state.svelte';
     import type { ImageLocation } from '../storageLocations';
     import type { ObjectSelectionMode } from '../objectSelection';
     import { orderSamplerTreeItems } from '../samplerTreeOrder';
@@ -83,6 +84,7 @@
     let loadedRootChildren = $state<DiskTreeItem[]>([]);
     let rootLoadError = $state(false);
     let rootLoadGeneration = 0;
+    const convertWithMoss = useConvertWithMoss();
 
     const contentItems = $derived.by(() => {
         if (items.length !== 1 || items[0]?.kind !== 'disk') return items;
@@ -280,6 +282,18 @@
             {audioExportEnabled}
             {mediaConversionEnabled}
             {allocationInspectionEnabled}
+            convertWithMossImportGroups={packageImportEnabled ? (convertWithMoss?.state.importGroups ?? []) : []}
+            convertWithMossExportGroups={(
+                treeMenu.item.kind === 'partition' ? volumePackageExportEnabled : packageExportEnabled
+            )
+                ? (convertWithMoss?.state.exportGroups ?? [])
+                : []}
+            onconvertwithmossimport={convertWithMoss
+                ? (format) => convertWithMoss.startImport(format, treeMenu!.item)
+                : undefined}
+            onconvertwithmossexport={convertWithMoss
+                ? (format) => convertWithMoss.startTreeExport(format, treeMenu!.item)
+                : undefined}
             onaction={chooseTreeAction}
             onconvert={onconvert ? chooseConvert : undefined}
             onclose={() => (treeMenu = null)}

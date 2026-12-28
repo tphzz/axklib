@@ -18,6 +18,7 @@
     import CollectionToolbar from './CollectionToolbar.svelte';
     import Icon from './Icon.svelte';
     import ObjectContextMenu from './ObjectContextMenu.svelte';
+    import { useConvertWithMoss } from '../../features/convert-with-moss/state.svelte';
     import ObjectSizeIdentity from './ObjectSizeIdentity.svelte';
     import ProgramFormatBadge from '../../features/object-editor/ProgramFormatBadge.svelte';
     import { programConversionTarget, programConversionTitle } from '../programFormatLabels';
@@ -85,6 +86,7 @@
     let objectMenu = $state<{ program: Program; objects: PackageExportObject[]; left: number; top: number } | null>(
         null,
     );
+    const convertWithMoss = useConvertWithMoss();
     let systemInfoOpen = $state(false);
     let systemInfoPinned = $state(false);
     let systemInfoTrigger: HTMLButtonElement | undefined = $state();
@@ -486,6 +488,10 @@
             ? () => onrenameobject(renameTarget(objectMenu!.program))
             : undefined}
         onexportpackage={packageExportAvailable ? () => onexportobjects(objectMenu!.objects) : undefined}
+        convertWithMossExportGroups={packageExportAvailable ? (convertWithMoss?.state.exportGroups ?? []) : []}
+        onconvertwithmossexport={convertWithMoss
+            ? (format) => convertWithMoss.startObjectExport(format, objectMenu!.objects)
+            : undefined}
         convertLabel={`${programConversionTitle(programConversionTarget(objectMenu.program.object.programFormat?.format))}...`}
         onconvert={onconvertprogram &&
         objectMenu.objects.length === 1 &&

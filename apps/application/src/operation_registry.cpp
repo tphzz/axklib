@@ -1,6 +1,7 @@
 #include "axklib/application/operation_registry.hpp"
 #include "operation_registry_capacity.hpp"
 #include "operation_registry_conversions.hpp"
+#include "operation_registry_convert_with_moss.hpp"
 #include "operation_registry_devices.hpp"
 #include "operation_registry_filesystem.hpp"
 #include "operation_registry_floppy.hpp"
@@ -663,34 +664,20 @@ bool axk::app::OperationRegistry::is_implemented(std::string_view operation_id) 
 
 axk::app::OperationRegistry axk::app::make_operation_registry() {
     OperationRegistry registry;
-    for (const auto &descriptor : descriptors) {
-        if (!registry.declare(descriptor))
-            std::terminate();
-    }
-    for (const auto &descriptor : conversion_descriptors()) {
-        if (!registry.declare(descriptor))
-            std::terminate();
-    }
-    for (const auto &descriptor : program_assignment_cleanup_descriptors()) {
-        if (!registry.declare(descriptor))
-            std::terminate();
-    }
-    for (const auto &descriptor : capacity_descriptors()) {
-        if (!registry.declare(descriptor))
-            std::terminate();
-    }
-    for (const auto &descriptor : filesystem_descriptors()) {
-        if (!registry.declare(descriptor))
-            std::terminate();
-    }
-    for (const auto &descriptor : floppy_import_descriptors()) {
-        if (!registry.declare(descriptor))
-            std::terminate();
-    }
-    for (const auto &descriptor : device_descriptors()) {
-        if (!registry.declare(descriptor))
-            std::terminate();
-    }
+    const auto declare_all = [&](const auto &list) {
+        for (const auto &descriptor : list) {
+            if (!registry.declare(descriptor))
+                std::terminate();
+        }
+    };
+    declare_all(descriptors);
+    declare_all(conversion_descriptors());
+    declare_all(program_assignment_cleanup_descriptors());
+    declare_all(capacity_descriptors());
+    declare_all(filesystem_descriptors());
+    declare_all(floppy_import_descriptors());
+    declare_all(device_descriptors());
+    declare_all(convert_with_moss_descriptors());
     if (!registry.bind_typed<EmptyRequest, VersionResponse>("system.version", system_version))
         std::terminate();
     return registry;

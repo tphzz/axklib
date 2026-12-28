@@ -7,7 +7,7 @@ export interface LocalDirectoryExportDestination {
 
 export function selectLocalDirectoryExportDestination(
     suggestedName: string,
-    exportLabel: 'SFZ' | 'WAV' | 'MIDI' | 'Packages' | 'Floppies' | 'Files',
+    exportLabel: 'SFZ' | 'WAV' | 'MIDI' | 'Packages' | 'Floppies' | 'Files' | 'ConvertWithMoss',
 ): Promise<LocalDirectoryExportDestination | null> {
     return invoke('select_local_directory_export_destination', { suggestedName, exportLabel });
 }

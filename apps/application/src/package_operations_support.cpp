@@ -81,22 +81,25 @@ Json file_ref_json(const axk::app::FileRef &reference) {
 
 axk::app::Result<PackageInput> parse_package_input(const Json &input) {
     try {
-        if (!input.is_object())
-            return std::unexpected(operation_error("invalid_request", "package input must be an object"));
-        if (input.contains("fileRef") && !input.contains("uploadRef")) {
-            const auto &value = input.at("fileRef");
+        if (!input.is_object() || input.size() != 1U)
+            return std::unexpected(
+                operation_error("invalid_request", "package input must have exactly one source key"));
+        if (input.contains("fileRef")) {
+            const auto &v = input.at("fileRef");
             return PackageInput{
-                axk::app::FileRef{value.at("rootId").get<std::string>(), value.at("relativePath").get<std::string>()}};
+                axk::app::FileRef{v.at("rootId").get<std::string>(), v.at("relativePath").get<std::string>()}};
         }
-        if (input.contains("uploadRef") && !input.contains("fileRef")) {
-            const auto &value = input.at("uploadRef");
-            return PackageInput{axk::app::UploadRef{value.at("uploadId").get<std::string>()}};
+        if (input.contains("uploadRef"))
+            return PackageInput{axk::app::UploadRef{input.at("uploadRef").at("uploadId").get<std::string>()}};
+        if (input.contains("stagedConvertWithMossPackage")) {
+            const auto &v = input.at("stagedConvertWithMossPackage");
+            return PackageInput{package_plan_internal::StagedConvertWithMossPackageRef{
+                v.at("stagedImportId").get<std::string>(), v.at("stagedPackageId").get<std::string>()}};
         }
     } catch (const Json::exception &) {
         return std::unexpected(operation_error("invalid_request", "package input reference is malformed"));
     }
-    return std::unexpected(
-        operation_error("invalid_request", "package input must contain exactly one of fileRef or uploadRef"));
+    return std::unexpected(operation_error("invalid_request", "package input source is unsupported"));
 }
 
 axk::app::Result<ResolvedPackage> resolve_package(const PackageInput &input, std::string_view owner_id,
@@ -107,8 +110,12 @@ axk::app::Result<ResolvedPackage> resolve_package(const PackageInput &input, std
             return std::unexpected(opened.error());
         return ResolvedPackage{std::move(opened->reader), std::move(opened->filename), std::nullopt};
     }
-    const auto &upload = std::get<axk::app::UploadRef>(input.reference);
-    auto snapshot = uploads.inspect(upload, owner_id);
+    const auto *upload = std::get_if<axk::app::UploadRef>(&input.reference);
+    if (!upload) {
+        return std::unexpected(operation_error(
+            "invalid_request", "staged ConvertWithMoss packages are supported only for image sessions"));
+    }
+    auto snapshot = uploads.inspect(*upload, owner_id);
     if (!snapshot)
         return std::unexpected(snapshot.error());
     auto extension = std::filesystem::path{snapshot->filename}.extension().string();
@@ -119,7 +126,7 @@ axk::app::Result<ResolvedPackage> resolve_package(const PackageInput &input, std
         return std::unexpected(
             operation_error("upload_kind_mismatch", "upload is not a portable package or A3K archive"));
     }
-    auto lease = uploads.lease(upload, owner_id);
+    auto lease = uploads.lease(*upload, owner_id);
     if (!lease)
         return std::unexpected(lease.error());
     auto reader = axk::FileReader::open(lease->path());

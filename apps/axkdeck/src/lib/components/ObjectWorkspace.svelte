@@ -23,6 +23,7 @@
     import WaveCollectionRow from './WaveCollectionRow.svelte';
     import type { WaveformReadDraw } from '../readDiagnostics';
     import ObjectContextMenu from './ObjectContextMenu.svelte';
+    import { useConvertWithMoss } from '../../features/convert-with-moss/state.svelte';
     import ObjectSizeIdentity from './ObjectSizeIdentity.svelte';
 
     interface Props {
@@ -103,6 +104,7 @@
         left: number;
         top: number;
     } | null>(null);
+    const convertWithMoss = useConvertWithMoss();
 
     function exportObject(object: SamplerObject, name = object.name): PackageExportObject {
         const kind = object.objectType === 'PROG' ? 'PROGRAM' : (object.objectType as PackageExportObject['kind']);
@@ -408,6 +410,10 @@
         onexportpackage={packageExportAvailable ? () => onexportobjects(objectMenu!.objects) : undefined}
         onexportwav={audioExportAvailable && view === 'wave-data' ? () => onexportwav(objectMenu!.objects) : undefined}
         onexportsfz={audioExportAvailable ? () => onexportaudio(objectMenu!.objects) : undefined}
+        convertWithMossExportGroups={packageExportAvailable ? (convertWithMoss?.state.exportGroups ?? []) : []}
+        onconvertwithmossexport={convertWithMoss
+            ? (format) => convertWithMoss.startObjectExport(format, objectMenu!.objects)
+            : undefined}
         ondelete={objectDeletionAvailable ? () => ondeleteobjects(objectMenu!.objects) : undefined}
     />
 {/if}

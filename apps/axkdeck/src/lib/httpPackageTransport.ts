@@ -2,7 +2,7 @@ import { HttpImageSessionReads } from './httpImageSessionReads';
 import type { HttpImageSessions } from './httpImageSessions';
 import type { HttpPackageOperations } from './httpPackageOperations';
 import type { FloppyPlanRequest } from './floppyImport';
-import type { InputFileLocation } from './storageLocations';
+import type { PackageImportSourceLocation } from './storageLocations';
 import type {
     JobState,
     ImageSessionPackageImportDestination,
@@ -33,7 +33,7 @@ export class HttpPackageTransport extends HttpImageSessionReads {
     }
     planImagePackageImport(
         sessionId: number,
-        sources: InputFileLocation[],
+        sources: PackageImportSourceLocation[],
         destination: ImageSessionPackageImportDestination,
         renames: PackageRename[] = [],
         programSlotAssignments: PackageProgramSlotAssignment[] = [],

@@ -131,6 +131,23 @@ mod tests {
             "unknown-window",
             "desktop_interface_scale_mode"
         ));
+
+        let cwm_commands = [
+            "select_local_convert_with_moss_executable",
+            "select_local_convert_with_moss_staging_directory",
+            "commit_local_convert_with_moss_settings",
+            "select_local_convert_with_moss_import_files",
+            "select_local_convert_with_moss_import_folder",
+            "start_local_convert_with_moss_import",
+            "open_convert_with_moss_website",
+        ];
+        for command in cwm_commands {
+            assert!(allows_command("main", command));
+            assert!(!allows_command(logs, command));
+            assert!(!allows_command(alloc, command));
+            assert!(!allows_command(crate::lower_zone::WINDOW_LABEL, command));
+            assert!(!allows_command("unknown-window", command));
+        }
     }
 
     #[test]

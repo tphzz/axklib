@@ -6,7 +6,7 @@ import type { AxklibHttpApiClient } from './httpApiClient';
 import type { HttpImageSessions } from './httpImageSessions';
 import type { HttpJobController } from './httpJobController';
 import { randomIdempotencyKey, serverFile, serverInput } from './httpTransportWire';
-import type { FileLocation, InputFileLocation } from './storageLocations';
+import type { FileLocation, InputFileLocation, PackageImportSourceLocation } from './storageLocations';
 import type {
     ImageSessionAudioExportDestination,
     ImageSessionAudioExportInspection,
@@ -119,7 +119,7 @@ export class HttpPackageOperations {
 
     async planImageImport(
         sessionId: number,
-        sources: InputFileLocation[],
+        sources: PackageImportSourceLocation[],
         destination: ImageSessionPackageImportDestination,
         renames: PackageRename[] = [],
         programSlotAssignments: PackageProgramSlotAssignment[] = [],
@@ -132,7 +132,11 @@ export class HttpPackageOperations {
         const result = await this.client.invoke<ImageSessionPackageImportPlan>('images.package_import.plan', {
             ...documentTarget(session),
             expectedRevision: session.revision,
-            packages: sources.map((source) => serverInput(source)),
+            packages: sources.map((source) =>
+                source.kind === 'staged-convert-with-moss'
+                    ? { stagedConvertWithMossPackage: source.reference }
+                    : serverInput(source),
+            ),
             destination,
             renames,
             programSlotAssignments,

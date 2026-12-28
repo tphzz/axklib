@@ -62,7 +62,13 @@ app::Result<void> validate_download_cache_paths(const Config &config) {
         persistent.push_back(config.workspace_store);
         persistent.push_back(config.workspace_store.parent_path() /
                              ("." + config.workspace_store.filename().string() + ".owner.lock"));
+        if (config.external_tools_store.empty())
+            persistent.push_back(config.workspace_store.parent_path() / "external-tools.json");
     }
+    if (!config.external_tools_store.empty())
+        persistent.push_back(config.external_tools_store);
+    if (!config.convert_with_moss_staging.empty())
+        persistent.push_back(config.convert_with_moss_staging);
     if (!config.connection_file.empty()) {
         persistent.push_back(config.connection_file);
         auto control = config.connection_file;

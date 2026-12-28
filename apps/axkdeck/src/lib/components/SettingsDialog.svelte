@@ -4,20 +4,25 @@
     import type { InterfaceScaleController, InterfaceScaleMode, InterfaceScaleState } from '../interfaceScale';
     import { modal } from '../modal';
     import type { RemoteServerSettingsInput, RemoteServerSettingsView } from '../serverSettings';
+    import type { ImageTransport } from '../transport';
     import { userFacingMessage } from '../userFacingMessage';
+    import { useConvertWithMoss, type ConvertWithMossState } from '../../features/convert-with-moss/state.svelte';
+    import ExternalToolsSettingsTab from './ExternalToolsSettingsTab.svelte';
     import Icon from './Icon.svelte';
     import SampleFormatControl from './SampleFormatControl.svelte';
     import ServerSettingsTab from './ServerSettingsTab.svelte';
     import TabBar from './TabBar.svelte';
     import TabStrip from './TabStrip.svelte';
 
-    export type SettingsTab = 'general' | 'server';
+    export type SettingsTab = 'general' | 'external-tools' | 'server';
 
     interface Props {
         isDesktop?: boolean;
         initialTab?: SettingsTab;
         preferences: ASeriesPreferences;
         interfaceScaling?: InterfaceScaleController | null;
+        transport?: ImageTransport | null;
+        convertWithMoss?: ConvertWithMossState | null;
         loadServerSettings?: () => Promise<RemoteServerSettingsView>;
         saveRemoteConnection?: (input: RemoteServerSettingsInput) => Promise<void>;
         switchToLocalConnection?: () => Promise<void>;
@@ -31,29 +36,68 @@
         { mode: '1.25', label: '125%' },
         { mode: '1.5', label: '150%' },
     ];
-    const settingsTabs = [
-        {
-            id: 'general' as const,
-            label: 'General',
-            buttonId: 'settings-tab-general',
-            panelId: 'settings-panel-general',
-        },
-        { id: 'server' as const, label: 'Server', buttonId: 'settings-tab-server', panelId: 'settings-panel-server' },
-    ];
 
     let {
         isDesktop = false,
         initialTab = 'general',
         preferences,
         interfaceScaling = null,
+        transport = null,
+        convertWithMoss = null,
         loadServerSettings,
         saveRemoteConnection,
         switchToLocalConnection,
         onclose,
     }: Props = $props();
 
-    const showTabs = $derived(isDesktop && Boolean(loadServerSettings));
-    let activeTab = $state<SettingsTab>(untrack(() => (isDesktop && loadServerSettings ? initialTab : 'general')));
+    const cwmContext = useConvertWithMoss();
+    const effectiveTransport = $derived(transport ?? cwmContext?.transport ?? null);
+    const effectiveCwmState = $derived(convertWithMoss ?? cwmContext?.state ?? null);
+    const showExternalToolsTab = $derived(
+        Boolean(effectiveTransport && effectiveTransport.connectionMode !== 'unavailable'),
+    );
+    const showServerTab = $derived(isDesktop && Boolean(loadServerSettings));
+    const settingsTabs = $derived.by(() => {
+        const tabs: { id: SettingsTab; label: string; buttonId: string; panelId: string }[] = [
+            {
+                id: 'general',
+                label: 'General',
+                buttonId: 'settings-tab-general',
+                panelId: 'settings-panel-general',
+            },
+        ];
+        if (showExternalToolsTab) {
+            tabs.push({
+                id: 'external-tools',
+                label: 'External tools',
+                buttonId: 'settings-tab-external-tools',
+                panelId: 'settings-panel-external-tools',
+            });
+        }
+        if (showServerTab) {
+            tabs.push({
+                id: 'server',
+                label: 'Server',
+                buttonId: 'settings-tab-server',
+                panelId: 'settings-panel-server',
+            });
+        }
+        return tabs;
+    });
+    const showTabs = $derived(settingsTabs.length > 1);
+    let activeTab = $state<SettingsTab>(
+        untrack(() => {
+            if (initialTab === 'server' && isDesktop && loadServerSettings) return 'server';
+            const resolvedTransport = transport ?? cwmContext?.transport;
+            if (
+                initialTab === 'external-tools' &&
+                resolvedTransport &&
+                resolvedTransport.connectionMode !== 'unavailable'
+            )
+                return 'external-tools';
+            return 'general';
+        }),
+    );
 
     // General tab state
     const preferencesReady = $derived(preferences.loaded);
@@ -75,11 +119,12 @@
     let serverBearerToken = $state('');
     let serverUrlInitialized = false;
     let serverBusy = $state(false);
+    let externalToolsBusy = $state(false);
     let dialogEl = $state<HTMLDivElement | undefined>();
     let alive = true;
     let unsubscribeScale: (() => void) | undefined;
 
-    const busy = $derived(generalBusy || serverBusy);
+    const busy = $derived(generalBusy || serverBusy || externalToolsBusy);
     const effectivePercent = $derived(Math.round((scaleState?.appliedZoom ?? 1) * 100));
     const scaleHint = $derived(
         scaleState?.mode === 'auto'
@@ -118,7 +163,7 @@
     });
 
     $effect(() => {
-        if (showTabs && activeTab === 'server' && !serverLoaded && !serverLoading && !serverLoadAttempted) {
+        if (showServerTab && activeTab === 'server' && !serverLoaded && !serverLoading && !serverLoadAttempted) {
             void loadServer();
         }
     });
@@ -228,7 +273,7 @@
             </TabBar>
         {/if}
 
-        {#if activeTab === 'server' && showTabs}
+        {#if activeTab === 'server' && showServerTab}
             <ServerSettingsTab
                 settings={serverSettings}
                 loading={serverLoading}
@@ -239,6 +284,15 @@
                 onsave={saveRemoteConnection ?? (async () => undefined)}
                 onuselocal={switchToLocalConnection ?? (async () => undefined)}
                 onretry={() => void loadServer()}
+                oncancel={close}
+            />
+        {:else if activeTab === 'external-tools' && showExternalToolsTab && effectiveTransport}
+            <ExternalToolsSettingsTab
+                transport={effectiveTransport}
+                {isDesktop}
+                initialSettings={effectiveCwmState?.settings ?? null}
+                bind:busy={externalToolsBusy}
+                onupdated={(next) => effectiveCwmState?.applySettings(next)}
                 oncancel={close}
             />
         {:else}

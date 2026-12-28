@@ -2,13 +2,13 @@ import { selectLocalPackages } from '../../lib/nativePackages';
 import type { ClientUploadSource } from '../../lib/clientUploadSource';
 import { packageImportExtensions } from '../../lib/packageImportMedia';
 import type { ClientUploadLocation } from '../../lib/storageLocations';
+import type { StagedConvertWithMossPackage } from '../../lib/convertWithMoss';
 import type { ImageSessionPackageImportPlan, PackageOpaqueSequenceDecision } from '../../lib/transport';
 import type { DiskTreeItem } from '../../lib/types';
 import { reportError } from '../../lib/diagnostics';
 import { userFacingMessage } from '../../lib/userFacingMessage';
 import {
     collectImportDestinations,
-    initialImportDestination,
     type ImportDestinationMode,
     type ImportPartitionOption,
     type ImportVolumeOption,
@@ -22,7 +22,13 @@ import {
     separateVolumesAvailable,
     suggestedSharedVolumeName,
 } from './packageBatchPlanning';
-import { uploadDroppedPackageSources, uploadLocalPackageSources, type BatchPackageSource } from './packageBatchSources';
+import {
+    buildStagedConvertWithMossItems,
+    createInitialPackageBatchRequest,
+    uploadDroppedPackageSources,
+    uploadLocalPackageSources,
+    type BatchPackageSource,
+} from './packageBatchSources';
 import type {
     BatchPackageItem,
     PackageBatchImportDependencies,
@@ -62,36 +68,52 @@ export class PackageBatchImportWorkflow {
 
     open(item: DiskTreeItem | null): void {
         if (this.request?.status === 'applying') return;
+        const previousStagedId = this.request?.stagedConvertWithMossOrigin?.stagedImportId ?? null;
         this.completion.reset();
         ++this.generation;
         this.abortController?.abort();
         this.abortController = null;
         this.plannedItemIds = [];
-        const destination = initialImportDestination(item) ?? {
-            mode: 'existing' as const,
-            partitionIndex: this.destinations().partitions[0]?.partitionIndex ?? null,
-            volumeName: '',
-        };
+        if (previousStagedId) void this.releaseStagedImport(previousStagedId);
+        this.request = createInitialPackageBatchRequest(item, this.destinations());
+    }
+
+    openStagedConvertWithMoss(input: {
+        stagedImportId: string;
+        sourceFormatLabel: string;
+        packages: readonly StagedConvertWithMossPackage[];
+        warnings: string[];
+        target: DiskTreeItem | null;
+    }): void {
+        if (this.request?.status === 'applying') {
+            void this.dependencies.transport
+                .releaseConvertWithMossStagedImport(input.stagedImportId)
+                .catch(() => undefined);
+            return;
+        }
+        this.open(input.target);
+        if (!this.request) {
+            void this.dependencies.transport
+                .releaseConvertWithMossStagedImport(input.stagedImportId)
+                .catch(() => undefined);
+            return;
+        }
+        const items = buildStagedConvertWithMossItems(this.generation, input.stagedImportId, input.packages);
+        const destination = normalizedBatchDestination(this.request, items, this.destinations());
         this.request = {
-            item,
-            canChangeSources: true,
-            items: [],
-            plan: null,
-            destinationStrategy: item?.kind === 'partition' ? 'separate' : 'shared',
-            destinationMode: destination.mode,
-            destinationPartitionIndex: destination.partitionIndex,
-            destinationVolumeName: destination.volumeName,
-            volumeNames: {},
-            renames: {},
-            programSlots: {},
-            opaqueSequenceActions: {},
-            hasUnvalidatedChanges: false,
-            status: 'choosing',
-            completedFiles: 0,
-            totalFiles: 0,
-            progress: 0,
-            error: '',
+            ...this.request,
+            canChangeSources: false,
+            stagedConvertWithMossOrigin: {
+                stagedImportId: input.stagedImportId,
+                sourceFormatLabel: input.sourceFormatLabel,
+                warnings: input.warnings,
+            },
+            items,
+            ...destination,
+            status: 'ready',
+            hasUnvalidatedChanges: true,
         };
+        void this.replan();
     }
 
     setDestinationStrategy(strategy: PackageBatchDestinationStrategy): void {
@@ -425,6 +447,7 @@ export class PackageBatchImportWorkflow {
                     if (!resourcesReleased) {
                         for (const item of request.items) await this.releaseUpload(item.upload);
                         await this.releasePlan(request.plan);
+                        await this.releaseStagedImport(request.stagedConvertWithMossOrigin?.stagedImportId ?? null);
                         resourcesReleased = true;
                     }
                     await this.dependencies.refreshSession({
@@ -505,6 +528,7 @@ export class PackageBatchImportWorkflow {
         this.plannedItemIds = [];
         await this.releasePlan(request.plan);
         await Promise.all(request.items.map((item) => this.releaseUpload(item.upload)));
+        await this.releaseStagedImport(request.stagedConvertWithMossOrigin?.stagedImportId ?? null);
     }
 
     private async loadSources(sources: BatchPackageSource[], existingGeneration?: number): Promise<void> {
@@ -659,5 +683,11 @@ export class PackageBatchImportWorkflow {
 
     private async releaseUpload(upload: ClientUploadLocation | null): Promise<void> {
         if (upload) await this.dependencies.transport.releaseClientUpload(upload).catch(() => undefined);
+    }
+
+    private async releaseStagedImport(stagedImportId: string | null): Promise<void> {
+        if (stagedImportId) {
+            await this.dependencies.transport.releaseConvertWithMossStagedImport(stagedImportId).catch(() => undefined);
+        }
     }
 }

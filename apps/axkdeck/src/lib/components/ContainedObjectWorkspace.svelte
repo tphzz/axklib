@@ -26,6 +26,7 @@
     } from './containedObjectMenu';
     import Icon from './Icon.svelte';
     import ObjectContextMenu from './ObjectContextMenu.svelte';
+    import { useConvertWithMoss } from '../../features/convert-with-moss/state.svelte';
     import ObjectSizeIdentity from './ObjectSizeIdentity.svelte';
     import type { ContainedObjectWorkspaceProps as Props } from './containedObjectWorkspaceProps';
     let {
@@ -72,6 +73,7 @@
         onselectionlimit = () => undefined,
     }: Props = $props();
     let objectMenu = $state<ContainedObjectMenuState | null>(null);
+    const convertWithMoss = useConvertWithMoss();
     const sampleQuery = $derived(view === 'sample-banks' ? queries.secondary : queries.primary);
     const waveDataQuery = $derived(view === 'sample-banks' ? queries.tertiary : queries.secondary);
     const orderedBanks = $derived(sampleBanks.toSorted(compareNamedItems));
@@ -609,6 +611,10 @@
         onexportpackage={packageExportAvailable ? () => onexportobjects(objectMenu!.objects) : undefined}
         onexportwav={audioExportAvailable && objectMenu.directWav ? () => onexportwav(objectMenu!.objects) : undefined}
         onexportsfz={audioExportAvailable ? () => onexportaudio(objectMenu!.objects) : undefined}
+        convertWithMossExportGroups={packageExportAvailable ? (convertWithMoss?.state.exportGroups ?? []) : []}
+        onconvertwithmossexport={convertWithMoss
+            ? (format) => convertWithMoss.startObjectExport(format, objectMenu!.objects)
+            : undefined}
         ondelete={objectDeletionAvailable ? () => ondeleteobjects(objectMenu!.objects) : undefined}
     />
 {/if}

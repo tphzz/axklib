@@ -673,7 +673,7 @@ export class InMemoryImageTransport implements ImageTransport {
 
     planImagePackageImport(
         sessionId: number,
-        sources: InputFileLocation[],
+        sources: import('../storageLocations').PackageImportSourceLocation[],
         destination: ImageSessionPackageImportDestination,
         renames?: PackageRename[],
         programSlotAssignments?: PackageProgramSlotAssignment[],
@@ -841,6 +841,43 @@ export class InMemoryImageTransport implements ImageTransport {
 
     cancelJob(jobId?: number): Promise<void> {
         return this.invoke('cancelJob', [jobId]);
+    }
+
+    convertWithMossSettings() {
+        return this.invoke<import('../convertWithMoss').ConvertWithMossSettings>('convertWithMossSettings', []);
+    }
+
+    updateConvertWithMossSettings(input: import('../convertWithMoss').ConvertWithMossSettingsUpdateRequest) {
+        return this.invoke<import('../convertWithMoss').ConvertWithMossSettings>('updateConvertWithMossSettings', [
+            input,
+        ]);
+    }
+
+    refreshConvertWithMossSettings() {
+        return this.invoke<import('../convertWithMoss').ConvertWithMossSettings>('refreshConvertWithMossSettings', []);
+    }
+
+    startConvertWithMossImport(request: import('../convertWithMoss').ConvertWithMossImportRequest) {
+        return this.invoke<JobState>('startConvertWithMossImport', [request]);
+    }
+
+    releaseConvertWithMossStagedImport(stagedImportId: string): Promise<void> {
+        return this.invoke('releaseConvertWithMossStagedImport', [stagedImportId]);
+    }
+
+    startImageConvertWithMossExport(
+        sessionId: number,
+        destinationFormat: string,
+        roots: import('../convertWithMoss').ImageSessionConvertWithMossExportRoot[],
+        destination: import('../convertWithMoss').ConvertWithMossExportDestination,
+    ): Promise<JobState> {
+        return this.invoke('startImageConvertWithMossExport', [sessionId, destinationFormat, roots, destination]);
+    }
+
+    adoptServerJob(serverJobId: string, operationId: string): JobState {
+        const operation = this.options.operations?.adoptServerJob;
+        if (typeof operation === 'function') return operation(serverJobId, operationId);
+        return { jobId: 1, serverJobId, kind: operationId, status: 'queued' };
     }
 
     private invoke<Result>(name: keyof ImageTransport, arguments_: unknown[]): Promise<Result> {

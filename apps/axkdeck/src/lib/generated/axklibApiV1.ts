@@ -188,6 +188,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    '/convert-with-moss/imports': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['convert_with_moss.import'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/convert-with-moss/staged-imports/{stagedImportId}': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                stagedImportId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations['convertWithMoss.stagedImports.delete'];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     '/corpus-audits': {
         parameters: {
             query?: never;
@@ -490,6 +524,38 @@ export interface paths {
         get: operations['events.websocket'];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/external-tools/convert-with-moss': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations['externalTools.convertWithMoss.get'];
+        put: operations['externalTools.convertWithMoss.update'];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/external-tools/convert-with-moss/refresh': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['externalTools.convertWithMoss.refresh'];
         delete?: never;
         options?: never;
         head?: never;
@@ -1180,6 +1246,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations['images.audio_export'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/image-session-convert-with-moss-exports': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['images.convert_with_moss_export'];
         delete?: never;
         options?: never;
         head?: never;
@@ -2734,6 +2816,7 @@ export interface components {
             /** @constant */
             apiVersion: 'v1';
             audioImport?: components['schemas']['AudioImportCapabilities'];
+            convertWithMoss?: components['schemas']['ConvertWithMossCapabilities'];
             deviceFormattingSupported?: boolean;
             deviceFormattingUnavailableReason?: string | null;
             limits: components['schemas']['ApiLimits'];
@@ -3001,6 +3084,118 @@ export interface components {
                         }
                   )[];
               };
+        ConvertWithMossCapabilities: {
+            configurationEditable: boolean;
+            supported: boolean;
+        };
+        /** @enum {unknown} */
+        ConvertWithMossDetectionSource: 'AUTO' | 'CUSTOM' | 'CLI' | 'NONE';
+        ConvertWithMossExportDestination:
+            | {
+                  /** @constant */
+                  kind: 'WORKSPACE';
+                  output: components['schemas']['DirectoryRef'];
+                  overwrite?: boolean;
+              }
+            | {
+                  directoryName: string;
+                  /** @constant */
+                  kind: 'DOWNLOAD';
+              };
+        ConvertWithMossExportRequest: {
+            destination: components['schemas']['ConvertWithMossExportDestination'];
+            destinationFormat: string;
+            documentId: string;
+            expectedRevision: number;
+            imageId: string;
+            roots: components['schemas']['ImageSessionConvertWithMossExportRoot'][];
+        };
+        ConvertWithMossExportResult: {
+            /** @enum {unknown} */
+            destination: 'WORKSPACE' | 'DOWNLOAD';
+            destinationFormat: string;
+            download: components['schemas']['RetainedDownload'] | null;
+            fileCount: number;
+            imageId: string;
+            output: components['schemas']['DirectoryRef'] | null;
+            revision: number;
+            warnings: string[];
+        };
+        ConvertWithMossFormatDescriptor: {
+            group: string;
+            id: string;
+            label: string;
+        };
+        ConvertWithMossImportRequest: {
+            libraryName?: string | null;
+            sampleOutput?: components['schemas']['ConvertWithMossSampleOutput'];
+            source: components['schemas']['ConvertWithMossImportSource'];
+            sourceFormat: string;
+        };
+        ConvertWithMossImportResult: {
+            expiresInSeconds: number;
+            packages: components['schemas']['StagedConvertWithMossPackage'][];
+            sourceFormat: string;
+            stagedImportId: string;
+            warnings: string[];
+        };
+        ConvertWithMossImportSource:
+            | {
+                  fileRef: components['schemas']['FileRef'];
+                  /** @constant */
+                  kind: 'WORKSPACE_FILE';
+              }
+            | {
+                  directoryRef: components['schemas']['DirectoryRef'];
+                  /** @constant */
+                  kind: 'WORKSPACE_DIRECTORY';
+              }
+            | {
+                  /** @constant */
+                  kind: 'UPLOADS';
+                  uploadRefs: components['schemas']['UploadRef'][];
+              }
+            | {
+                  /** @constant */
+                  kind: 'LOCAL_HOST_PATHS';
+                  localPaths: string[];
+              };
+        /** @enum {unknown} */
+        ConvertWithMossMode: 'AUTO' | 'CUSTOM' | 'DISABLED';
+        /** @enum {unknown} */
+        ConvertWithMossSampleOutput: 'STEREO' | 'EFFECT1';
+        ConvertWithMossSettings: {
+            cliOverrideActive: boolean;
+            configurationEditable: boolean;
+            configurationIssue: string | null;
+            configuredExecutablePath: string | null;
+            configuredStagingDirectory: string | null;
+            detectionSource: components['schemas']['ConvertWithMossDetectionSource'];
+            effectiveStagingDirectory: string | null;
+            exportDestinationFormats: components['schemas']['ConvertWithMossFormatDescriptor'][];
+            importSourceFormats: components['schemas']['ConvertWithMossFormatDescriptor'][];
+            mode: components['schemas']['ConvertWithMossMode'];
+            resolvedExecutablePath: string | null;
+            revision: number;
+            stagingOverriddenByCli: boolean;
+            status: components['schemas']['ConvertWithMossStatus'];
+            statusMessage: string;
+            supportsExport: boolean;
+            supportsImport: boolean;
+            version: string | null;
+        };
+        ConvertWithMossSettingsResponse: {
+            data: components['schemas']['ConvertWithMossSettings'];
+            meta: components['schemas']['ResponseMeta'];
+        };
+        ConvertWithMossSettingsUpdateRequest: {
+            executablePath?: string | null;
+            mode: components['schemas']['ConvertWithMossMode'];
+            revision: number;
+            stagingDirectory?: string | null;
+        };
+        /** @enum {unknown} */
+        ConvertWithMossStatus: 'AVAILABLE' | 'UNAVAILABLE' | 'UNSUPPORTED_VERSION' | 'DISABLED' | 'ERROR';
         CorpusAuditRequest: {
             destination: components['schemas']['DirectoryRef'];
             /** @default false */
@@ -4636,6 +4831,17 @@ export interface components {
         };
         /** @enum {string} */
         ImageSessionAudioExportSelectionMode: 'DEPENDENCY_CLOSURE' | 'SELECTED_AUDIO_OBJECTS';
+        ImageSessionConvertWithMossExportRoot:
+            | {
+                  contentId: string;
+                  /** @enum {unknown} */
+                  kind: 'PARTITION' | 'VOLUME';
+              }
+            | {
+                  /** @enum {unknown} */
+                  kind: 'PROGRAM' | 'SBAC' | 'SBNK' | 'SMPL' | 'SEQU';
+                  objectId: string;
+              };
         ImageSessionExportRoot:
             | {
                   contentId: string;
@@ -4877,7 +5083,7 @@ export interface components {
             imageId: string;
             opaqueSequenceDecisions?: components['schemas']['PackageOpaqueSequenceDecision'][];
             /** @description Ordered set of packages retained and planned as one atomic image mutation. */
-            packages: components['schemas']['InputRef'][];
+            packages: components['schemas']['ImageSessionPackageImportSource'][];
             programSlotAssignments?: components['schemas']['PackageProgramSlotAssignment'][];
             renames?: components['schemas']['PackageRename'][];
             replacePlanToken?: string;
@@ -4900,6 +5106,16 @@ export interface components {
             targetKind: 'SFS' | 'FAT12_FLOPPY' | 'ISO9660';
             targetSnapshotId: string;
         };
+        ImageSessionPackageImportSource:
+            | {
+                  fileRef: components['schemas']['FileRef'];
+              }
+            | {
+                  uploadRef: components['schemas']['UploadRef'];
+              }
+            | {
+                  stagedConvertWithMossPackage: components['schemas']['StagedConvertWithMossPackageRef'];
+              };
         ImageSessionPackageObjectCounts: {
             programs: number;
             sampleBanks: number;
@@ -6070,6 +6286,15 @@ export interface components {
             shortfallRecordSlots: number;
             totalRecordSlots: number;
             usedRecordSlots: number;
+        };
+        StagedConvertWithMossPackage: {
+            inspection: components['schemas']['PackageInspection'];
+            sourceFilename: string;
+            stagedPackageId: string;
+        };
+        StagedConvertWithMossPackageRef: {
+            stagedImportId: string;
+            stagedPackageId: string;
         };
         Su700ExtraSelection: string[];
         Su700ImportDestination: {
@@ -7444,6 +7669,162 @@ export interface operations {
                 };
                 content: {
                     'application/json': components['schemas']['ConversionProfilesResponse'];
+                };
+            };
+            /** @description Request could not be completed */
+            default: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'convert_with_moss.import': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['ConvertWithMossImportRequest'];
+            };
+        };
+        responses: {
+            /** @description Job accepted */
+            202: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['JobResponse'];
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'convertWithMoss.stagedImports.delete': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                stagedImportId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Staged ConvertWithMoss import released */
+            204: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Staged ConvertWithMoss import does not exist or expired */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
                 };
             };
             /** @description Request could not be completed */
@@ -9459,6 +9840,133 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Request could not be completed */
+            default: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'externalTools.convertWithMoss.get': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current ConvertWithMoss configuration, status, and dynamically discovered formats */
+            200: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ConvertWithMossSettingsResponse'];
+                };
+            };
+            /** @description Request could not be completed */
+            default: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'externalTools.convertWithMoss.update': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['ConvertWithMossSettingsUpdateRequest'];
+            };
+        };
+        responses: {
+            /** @description Updated ConvertWithMoss configuration and discovered format catalog */
+            200: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ConvertWithMossSettingsResponse'];
+                };
+            };
+            /** @description External tool configuration is restricted on non-loopback servers */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description External tool configuration revision conflict */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description External tool configuration is invalid */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request could not be completed */
+            default: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'externalTools.convertWithMoss.refresh': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Refreshed ConvertWithMoss status and discovered formats */
+            200: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ConvertWithMossSettingsResponse'];
+                };
             };
             /** @description Request could not be completed */
             default: {
@@ -13874,6 +14382,121 @@ export interface operations {
         requestBody: {
             content: {
                 'application/json': components['schemas']['ImageSessionAudioExportRequest'];
+            };
+        };
+        responses: {
+            /** @description Job accepted */
+            202: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['JobResponse'];
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'images.convert_with_moss_export': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['ConvertWithMossExportRequest'];
             };
         };
         responses: {

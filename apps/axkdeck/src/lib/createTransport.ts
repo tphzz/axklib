@@ -155,6 +155,15 @@ class UnavailableTransport implements ImageTransport {
     releaseConversion = (): Promise<never> => this.unavailable();
     executeConversion = (): Promise<never> => this.unavailable();
     conversionExecution = (): Promise<never> => this.unavailable();
+    convertWithMossSettings = (): Promise<never> => this.unavailable();
+    updateConvertWithMossSettings = (): Promise<never> => this.unavailable();
+    refreshConvertWithMossSettings = (): Promise<never> => this.unavailable();
+    startConvertWithMossImport = (): Promise<never> => this.unavailable();
+    releaseConvertWithMossStagedImport = (): Promise<void> => Promise.resolve();
+    startImageConvertWithMossExport = (): Promise<never> => this.unavailable();
+    adoptServerJob(): JobState {
+        throw new Error('No server connection');
+    }
 
     startAudioImport(): Promise<never> {
         return this.unavailable();

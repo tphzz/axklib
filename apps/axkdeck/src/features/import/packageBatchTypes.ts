@@ -1,4 +1,4 @@
-import type { ClientUploadLocation, InputFileLocation } from '../../lib/storageLocations';
+import type { ClientUploadLocation, PackageImportSourceLocation } from '../../lib/storageLocations';
 import type {
     ImageSessionPackageImportPlan,
     ImageTransport,
@@ -16,16 +16,23 @@ export type PackageBatchDestinationStrategy = 'shared' | 'separate';
 export interface BatchPackageItem {
     id: string;
     selected: boolean;
-    source: InputFileLocation;
+    source: PackageImportSourceLocation;
     sourceName: string;
     inspection: PackageInspection;
     upload: ClientUploadLocation | null;
     localPath: string | null;
 }
 
+export interface StagedConvertWithMossOrigin {
+    stagedImportId: string;
+    sourceFormatLabel: string;
+    warnings: string[];
+}
+
 export interface PackageBatchImportRequest {
     item: DiskTreeItem | null;
     canChangeSources: boolean;
+    stagedConvertWithMossOrigin?: StagedConvertWithMossOrigin | null;
     items: BatchPackageItem[];
     plan: ImageSessionPackageImportPlan | null;
     destinationStrategy: PackageBatchDestinationStrategy;

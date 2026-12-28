@@ -1,14 +1,70 @@
 import type { ClientUploadSource } from '../../lib/clientUploadSource';
+import type { StagedConvertWithMossPackage } from '../../lib/convertWithMoss';
 import { nativeFileSource } from '../../lib/nativeFileSource';
 import { packageImportExtensionSetCopy, packageImportUploadKind } from '../../lib/packageImportMedia';
-import type { ClientUploadLocation, InputFileLocation } from '../../lib/storageLocations';
+import {
+    stagedConvertWithMossPackageLocation,
+    type ClientUploadLocation,
+    type InputFileLocation,
+} from '../../lib/storageLocations';
 import type { ImageTransport } from '../../lib/transport';
+import type { BatchPackageItem, PackageBatchImportRequest } from './packageBatchTypes';
+import type { DiskTreeItem } from '../../lib/types';
+import { initialImportDestination, type ImportDestinations } from './packageDestinations';
 
 export interface BatchPackageSource {
     source: InputFileLocation;
     sourceName: string;
     upload: ClientUploadLocation | null;
     localPath: string | null;
+}
+
+export function createInitialPackageBatchRequest(
+    item: DiskTreeItem | null,
+    destinations: ImportDestinations,
+): PackageBatchImportRequest {
+    const destination = initialImportDestination(item) ?? {
+        mode: 'existing' as const,
+        partitionIndex: destinations.partitions[0]?.partitionIndex ?? null,
+        volumeName: '',
+    };
+    return {
+        item,
+        canChangeSources: true,
+        stagedConvertWithMossOrigin: null,
+        items: [],
+        plan: null,
+        destinationStrategy: item?.kind === 'partition' ? 'separate' : 'shared',
+        destinationMode: destination.mode,
+        destinationPartitionIndex: destination.partitionIndex,
+        destinationVolumeName: destination.volumeName,
+        volumeNames: {},
+        renames: {},
+        programSlots: {},
+        opaqueSequenceActions: {},
+        hasUnvalidatedChanges: false,
+        status: 'choosing',
+        completedFiles: 0,
+        totalFiles: 0,
+        progress: 0,
+        error: '',
+    };
+}
+
+export function buildStagedConvertWithMossItems(
+    generation: number,
+    stagedImportId: string,
+    packages: readonly StagedConvertWithMossPackage[],
+): BatchPackageItem[] {
+    return packages.map((pkg, index) => ({
+        id: `cwm-${generation}-${index}`,
+        selected: true,
+        source: stagedConvertWithMossPackageLocation(stagedImportId, pkg.stagedPackageId, pkg.sourceFilename),
+        sourceName: pkg.sourceFilename,
+        inspection: pkg.inspection,
+        upload: null,
+        localPath: null,
+    }));
 }
 
 interface UploadCallbacks {

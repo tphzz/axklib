@@ -953,4 +953,86 @@ describe('PackageBatchImportWorkflow', () => {
         expect(workflow.request).toBeNull();
         expect(setStatus).toHaveBeenLastCalledWith('Imported 1 packages');
     });
+
+    it('opens staged ConvertWithMoss volumes directly in PackageBatchImportWorkflow and releases staging on close', async () => {
+        const releaseConvertWithMossStagedImport = vi.fn().mockResolvedValue(undefined);
+        const planImagePackageImport = vi.fn().mockResolvedValue(plan(['Grand Piano'], 'cwm-plan'));
+        const transport = {
+            planImagePackageImport,
+            releaseImagePackageImportPlan: vi.fn().mockResolvedValue(undefined),
+            releaseConvertWithMossStagedImport,
+        } as unknown as ImageTransport;
+        const workflow = new PackageBatchImportWorkflow({
+            transport,
+            jobs: {} as JobController,
+            picker: new PickerController(() => undefined),
+            pickerHistory: new PackagePickerHistory(),
+            isDesktop: true,
+            sessionId: () => 17,
+            invalidateSession: vi.fn(),
+            refreshSession: vi.fn(),
+            setStatus: vi.fn(),
+        });
+        const partition: DiskTreeItem = {
+            id: 'partition-0',
+            name: 'Partition 1',
+            kind: 'partition',
+            childCount: 1,
+            partitionIndex: 0,
+        };
+
+        workflow.openStagedConvertWithMoss({
+            stagedImportId: 'staged-42',
+            sourceFormatLabel: 'SoundFont 2',
+            packages: [
+                {
+                    stagedPackageId: 'cwm-pkg-0',
+                    sourceFilename: 'Grand Piano.axkvol',
+                    inspection: inspection('cwm-pkg-0', 'Grand Piano', 2),
+                },
+            ],
+            warnings: ['Normalized sample rate'],
+            target: partition,
+        });
+
+        expect(workflow.request?.stagedConvertWithMossOrigin).toEqual({
+            stagedImportId: 'staged-42',
+            sourceFormatLabel: 'SoundFont 2',
+            warnings: ['Normalized sample rate'],
+        });
+        expect(workflow.request?.items).toHaveLength(1);
+        expect(workflow.request?.items[0]?.source).toEqual({
+            kind: 'staged-convert-with-moss',
+            reference: {
+                stagedImportId: 'staged-42',
+                stagedPackageId: 'cwm-pkg-0',
+            },
+            displayName: 'Grand Piano.axkvol',
+        });
+
+        await workflow.replan();
+        expect(planImagePackageImport).toHaveBeenCalledWith(
+            17,
+            [
+                {
+                    kind: 'staged-convert-with-moss',
+                    reference: {
+                        stagedImportId: 'staged-42',
+                        stagedPackageId: 'cwm-pkg-0',
+                    },
+                    displayName: 'Grand Piano.axkvol',
+                },
+            ],
+            expect.objectContaining({ kind: 'CREATE_VOLUMES_FROM_HINTS', partitionIndex: 0 }),
+            expect.any(Array),
+            expect.any(Array),
+            undefined,
+            expect.any(Array),
+            expect.any(Object),
+        );
+
+        await workflow.close();
+        expect(releaseConvertWithMossStagedImport).toHaveBeenCalledWith('staged-42');
+        expect(workflow.request).toBeNull();
+    });
 });

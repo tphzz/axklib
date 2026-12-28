@@ -22,6 +22,7 @@
     import { revealCollectionObject } from '../../../lib/collectionNavigation';
     import { copySessionObjectMetadata } from '../../../lib/objectDetailClipboard';
     import { useLowerZone } from '../../lower-zone/context';
+    import { useConvertWithMoss } from '../../convert-with-moss/state.svelte';
 
     import type { WorkspacePresentation, DevicePresentationState } from '../../workspace/contracts';
 
@@ -111,6 +112,7 @@
     const capacity = provideVolumeCapacity(() => ({ transport, sessionId, revision, enabled, selectedSource }));
     const capacitySelect = capacitySelection(capacity, () => audition);
     const lowerZone = useLowerZone();
+    const convertWithMoss = useConvertWithMoss();
     const retained = untrack(() =>
         remember('a-series', () => ({
             lowerOpen: false,
@@ -475,6 +477,10 @@
             onexportsfz={audioExportAvailable ? () => exportAudio(packageSelection.items) : undefined}
             onexportmidi={sequenceExportAvailable && packageSelection.items.every((item) => item.kind === 'SEQU')
                 ? () => exportMidi(packageSelection.items as PackageExportObject[])
+                : undefined}
+            convertWithMossExportGroups={packageExportAvailable ? (convertWithMoss?.state.exportGroups ?? []) : []}
+            onconvertwithmossexport={convertWithMoss
+                ? (format) => convertWithMoss.startObjectExport(format, packageSelection.items)
                 : undefined}
             ondelete={objectDeletionAvailable ? () => deleteObjects(packageSelection.items) : undefined}
             onclear={clearSelection}

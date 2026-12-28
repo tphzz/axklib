@@ -36,10 +36,17 @@ export interface ClientUploadLocation {
     displayName: string;
 }
 
+export interface StagedConvertWithMossPackageLocation {
+    kind: 'staged-convert-with-moss';
+    reference: { stagedImportId: string; stagedPackageId: string };
+    displayName: string;
+}
+
 export type FileLocation = ServerFileLocation;
 export type DirectoryLocation = ServerDirectoryLocation;
 export type ImageLocation = FileLocation | ServerDirectoryLocation | DeviceLocation;
 export type InputFileLocation = FileLocation | ClientUploadLocation;
+export type PackageImportSourceLocation = InputFileLocation | StagedConvertWithMossPackageLocation;
 
 export interface SandboxRoot {
     id: string;
@@ -78,6 +85,18 @@ export function clientUploadLocation(
     displayName: string,
 ): ClientUploadLocation {
     return { kind: 'client-upload', reference, uploadKind, displayName };
+}
+
+export function stagedConvertWithMossPackageLocation(
+    stagedImportId: string,
+    stagedPackageId: string,
+    displayName: string,
+): StagedConvertWithMossPackageLocation {
+    return {
+        kind: 'staged-convert-with-moss',
+        reference: { stagedImportId, stagedPackageId },
+        displayName,
+    };
 }
 
 export function locationKey(location: ImageLocation | DirectoryLocation): string {

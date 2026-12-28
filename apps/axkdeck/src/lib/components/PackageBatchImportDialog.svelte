@@ -3,7 +3,11 @@
     import ImportCapacityIssues from './ImportCapacityIssues.svelte';
     import type { ImportCompletion } from '../../features/import/importCompletion.svelte';
     import { tick } from 'svelte';
-    import type { BatchPackageItem, PackageBatchDestinationStrategy } from '../../features/import/packageBatchTypes';
+    import type {
+        BatchPackageItem,
+        PackageBatchDestinationStrategy,
+        StagedConvertWithMossOrigin,
+    } from '../../features/import/packageBatchTypes';
     import type {
         ImportDestinationMode,
         ImportPartitionOption,
@@ -33,6 +37,7 @@
         onrecover: () => void;
         desktop: boolean;
         canChangeSources: boolean;
+        stagedConvertWithMossOrigin?: StagedConvertWithMossOrigin | null;
         items: BatchPackageItem[];
         plan: ImageSessionPackageImportPlan | null;
         destinationStrategy: PackageBatchDestinationStrategy;
@@ -80,6 +85,7 @@
         onrecover,
         desktop,
         canChangeSources,
+        stagedConvertWithMossOrigin = null,
         items,
         plan,
         destinationStrategy,
@@ -281,6 +287,28 @@
                     <small>{completedFiles} of {totalFiles} files inspected</small>
                 </section>
             {:else}
+                {#if stagedConvertWithMossOrigin}
+                    <section class="batch-cwm-origin" aria-label="ConvertWithMoss source">
+                        <div class="batch-cwm-origin-main">
+                            <Icon name="check" size={14} />
+                            <strong
+                                >Converted from {stagedConvertWithMossOrigin.sourceFormatLabel} via ConvertWithMoss · {items.length}
+                                A-Series {items.length === 1 ? 'volume' : 'volumes'} staged for import</strong
+                            >
+                        </div>
+                        <small>Staging released automatically on close</small>
+                        {#if stagedConvertWithMossOrigin.warnings.length > 0}
+                            <ul class="batch-cwm-warnings" aria-label="ConvertWithMoss warnings">
+                                {#each stagedConvertWithMossOrigin.warnings as warning, index (index)}
+                                    <li>
+                                        <Icon name="triangle-alert" size={12} />
+                                        <span>Warning: {warning}</span>
+                                    </li>
+                                {/each}
+                            </ul>
+                        {/if}
+                    </section>
+                {/if}
                 <section class="batch-summary" aria-label="Batch summary">
                     <div>
                         <strong
@@ -447,11 +475,18 @@
                         <button
                             class="primary-button"
                             type="button"
+                            data-dialog-initial-focus={stagedConvertWithMossOrigin ? '' : undefined}
                             disabled={busy || selectedCount === 0}
                             onclick={() => void replanAndRevealSummary()}>Review to proceed</button
                         >
                     {:else}
-                        <button class="primary-button" type="button" disabled={!canImport} onclick={onconfirm}>
+                        <button
+                            class="primary-button"
+                            type="button"
+                            data-dialog-initial-focus={stagedConvertWithMossOrigin ? '' : undefined}
+                            disabled={!canImport}
+                            onclick={onconfirm}
+                        >
                             Import
                         </button>
                     {/if}
@@ -504,9 +539,75 @@
     }
 
     .batch-summary small,
+    .batch-cwm-origin small,
     .batch-sequence-decisions small {
         color: var(--color-text-muted);
         font-size: var(--dialog-metadata-font-size);
+    }
+
+    .batch-cwm-origin {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px 12px;
+        padding: 8px 10px;
+        border: 1px solid var(--color-border);
+        border-radius: 5px;
+        background: var(--color-bg-deep);
+    }
+
+    .batch-cwm-origin-main {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        color: var(--color-text-strong);
+        font-size: var(--dialog-control-font-size);
+    }
+
+    .batch-cwm-origin-main strong {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .batch-cwm-origin-main :global(svg) {
+        flex: none;
+        color: var(--color-success);
+    }
+
+    .batch-cwm-warnings {
+        flex: 1 0 100%;
+        margin: 0;
+        padding-left: 22px;
+        list-style: none;
+        max-height: 72px;
+        overflow-y: auto;
+        color: var(--color-warning);
+        font-size: var(--dialog-metadata-font-size);
+        display: grid;
+        gap: 4px;
+    }
+
+    .batch-cwm-warnings li {
+        display: flex;
+        align-items: flex-start;
+        gap: 6px;
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .batch-cwm-warnings :global(svg) {
+        flex: none;
+        margin-top: 1px;
+        color: var(--color-warning);
+    }
+
+    @media (forced-colors: active) {
+        .batch-cwm-origin-main :global(svg),
+        .batch-cwm-warnings :global(svg) {
+            color: CanvasText;
+        }
     }
 
     .batch-workspace,

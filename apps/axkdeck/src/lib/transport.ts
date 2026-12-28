@@ -2,6 +2,8 @@ import type { DiskTreeItem } from './types';
 import type { ObjectEditingTransport } from './objectEditing';
 import type { ImportMutationTransport } from './importCapacity';
 import type { ConversionTransport } from './conversions';
+import type { ConvertWithMossTransport } from './convertWithMoss';
+export type * from './convertWithMoss';
 import type { HardDiskCreationProfile, HardDiskCreationProfileId } from './hardDiskCreation';
 export type * from './hardDiskCreation';
 import type { FilesystemTransport } from './filesystem';
@@ -15,6 +17,7 @@ import type {
     FileLocation,
     ImageLocation,
     InputFileLocation,
+    PackageImportSourceLocation,
     SandboxRoot,
     ClientUploadLocation,
     UploadKind,
@@ -427,9 +430,7 @@ export interface AudioImportTarget {
     partitionIndex: number;
     volumeName: string;
 }
-
 export type { AudioImportGrouping, AudioImportOptions } from './audioImportOptions';
-
 export interface SampleBankCreation {
     sampleFormat: import('./aSeriesPreferences.svelte').KnownSampleFormat;
     partitionIndex: number;
@@ -437,25 +438,20 @@ export interface SampleBankCreation {
     sampleBankName: string;
     sampleNames: string[];
 }
-
 export interface SampleBankAssignment {
     partitionIndex: number;
     volumeName: string;
     sampleBankName: string;
     sampleNames: string[];
 }
-
 export interface SequenceImportItem {
     source: InputFileLocation;
     sequenceName: string;
 }
-
 export type MidiInspection = components['schemas']['MidiInspection'];
 export type Tx16wImportMode = 'HIERARCHY' | 'WAVE_DATA_ONLY';
 export type SequenceSystemExclusivePolicy = 'exclude' | 'preserve';
-
 export type ConnectionMode = 'local' | 'remote' | 'unavailable';
-
 export interface ImageOpenOptions {
     signal?: AbortSignal;
     onUpdate?: (job: JobState) => void;
@@ -473,7 +469,8 @@ export interface ImageTransport
         FloppyTransport,
         ObjectEditingTransport,
         ImportMutationTransport,
-        ConversionTransport {
+        ConversionTransport,
+        ConvertWithMossTransport {
     readonly storageMode: 'server' | 'unavailable';
     readonly connectionMode: ConnectionMode;
     readonly supportsClientUploads: boolean;
@@ -587,7 +584,7 @@ export interface ImageTransport
     startPackageImport(planToken: string): Promise<JobState>;
     planImagePackageImport(
         sessionId: number,
-        sources: InputFileLocation[],
+        sources: PackageImportSourceLocation[],
         destination: ImageSessionPackageImportDestination,
         renames?: PackageRename[],
         programSlotAssignments?: PackageProgramSlotAssignment[],

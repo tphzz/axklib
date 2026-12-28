@@ -1991,6 +1991,126 @@
           }
         }
       }
+    },
+    "/external-tools/convert-with-moss": {
+      "get": {
+        "operationId": "externalTools.convertWithMoss.get",
+        "responses": {
+          "200": {
+            "description": "Current ConvertWithMoss configuration, status, and dynamically discovered formats",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConvertWithMossSettingsResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "externalTools.convertWithMoss.update",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConvertWithMossSettingsUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated ConvertWithMoss configuration and discovered format catalog",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConvertWithMossSettingsResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "External tool configuration is restricted on non-loopback servers",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "External tool configuration revision conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "External tool configuration is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/external-tools/convert-with-moss/refresh": {
+      "post": {
+        "operationId": "externalTools.convertWithMoss.refresh",
+        "responses": {
+          "200": {
+            "description": "Refreshed ConvertWithMoss status and discovered formats",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConvertWithMossSettingsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/convert-with-moss/staged-imports/{stagedImportId}": {
+      "parameters": [
+        {
+          "name": "stagedImportId",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "delete": {
+        "operationId": "convertWithMoss.stagedImports.delete",
+        "responses": {
+          "204": {
+            "description": "Staged ConvertWithMoss import released"
+          },
+          "404": {
+            "description": "Staged ConvertWithMoss import does not exist or expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2162,28 +2282,49 @@
           {
             "type": "object",
             "additionalProperties": false,
-            "required": ["kind", "file"],
+            "required": [
+              "kind",
+              "file"
+            ],
             "properties": {
-              "kind": { "const": "FILE" },
-              "file": { "$ref": "#/components/schemas/FileRef" }
+              "kind": {
+                "const": "FILE"
+              },
+              "file": {
+                "$ref": "#/components/schemas/FileRef"
+              }
             }
           },
           {
             "type": "object",
             "additionalProperties": false,
-            "required": ["kind", "upload"],
+            "required": [
+              "kind",
+              "upload"
+            ],
             "properties": {
-              "kind": { "const": "UPLOAD" },
-              "upload": { "$ref": "#/components/schemas/UploadRef" }
+              "kind": {
+                "const": "UPLOAD"
+              },
+              "upload": {
+                "$ref": "#/components/schemas/UploadRef"
+              }
             }
           },
           {
             "type": "object",
             "additionalProperties": false,
-            "required": ["kind", "directory"],
+            "required": [
+              "kind",
+              "directory"
+            ],
             "properties": {
-              "kind": { "const": "DIRECTORY" },
-              "directory": { "$ref": "#/components/schemas/DirectoryRef" }
+              "kind": {
+                "const": "DIRECTORY"
+              },
+              "directory": {
+                "$ref": "#/components/schemas/DirectoryRef"
+              }
             }
           }
         ]
@@ -2191,32 +2332,50 @@
       "CompanionSourceResolutionRequest": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["sources"],
+        "required": [
+          "sources"
+        ],
         "properties": {
-          "formatId": { "type": "string", "minLength": 1, "default": "yamaha.tx16w" },
+          "formatId": {
+            "type": "string",
+            "minLength": 1,
+            "default": "yamaha.tx16w"
+          },
           "sources": {
             "type": "array",
             "minItems": 1,
             "maxItems": 32,
-            "items": { "$ref": "#/components/schemas/CompanionSourceReference" }
+            "items": {
+              "$ref": "#/components/schemas/CompanionSourceReference"
+            }
           },
           "candidates": {
             "type": "array",
             "maxItems": 1024,
-            "items": { "$ref": "#/components/schemas/CompanionSourceReference" }
+            "items": {
+              "$ref": "#/components/schemas/CompanionSourceReference"
+            }
           },
           "exclusions": {
             "type": "array",
             "maxItems": 1024,
-            "items": { "$ref": "#/components/schemas/CompanionSourceReference" }
+            "items": {
+              "$ref": "#/components/schemas/CompanionSourceReference"
+            }
           },
-          "searchNearby": { "type": "boolean", "default": true }
+          "searchNearby": {
+            "type": "boolean",
+            "default": true
+          }
         }
       },
       "CompanionSourceResolution": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["members", "requirements"],
+        "required": [
+          "members",
+          "requirements"
+        ],
         "properties": {
           "members": {
             "type": "array",
@@ -2225,11 +2384,24 @@
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["source", "name", "origin"],
+              "required": [
+                "source",
+                "name",
+                "origin"
+              ],
               "properties": {
-                "source": { "$ref": "#/components/schemas/CompanionSourceReference" },
-                "name": { "type": "string" },
-                "origin": { "enum": ["SELECTED", "AUTO_ADDED"] }
+                "source": {
+                  "$ref": "#/components/schemas/CompanionSourceReference"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "origin": {
+                  "enum": [
+                    "SELECTED",
+                    "AUTO_ADDED"
+                  ]
+                }
               }
             }
           },
@@ -2238,10 +2410,22 @@
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["name", "state"],
+              "required": [
+                "name",
+                "state"
+              ],
               "properties": {
-                "name": { "type": "string" },
-                "state": { "enum": ["MISSING", "AMBIGUOUS", "UNSUPPORTED", "INVALID"] }
+                "name": {
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "MISSING",
+                    "AMBIGUOUS",
+                    "UNSUPPORTED",
+                    "INVALID"
+                  ]
+                }
               }
             }
           }
@@ -2250,34 +2434,91 @@
       "ConversionInspectionRequest": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["source"],
+        "required": [
+          "source"
+        ],
         "properties": {
-          "source": { "$ref": "#/components/schemas/ConversionSource" },
-          "sourceFormat": { "type": "string", "minLength": 1, "description": "Required for an explicit disk set. For an open document, its detected format is authoritative." },
-          "objectType": { "type": "string", "minLength": 1 },
-          "offset": { "type": "integer", "minimum": 0 },
-          "limit": { "type": "integer", "minimum": 1, "maximum": 200 }
+          "source": {
+            "$ref": "#/components/schemas/ConversionSource"
+          },
+          "sourceFormat": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Required for an explicit disk set. For an open document, its detected format is authoritative."
+          },
+          "objectType": {
+            "type": "string",
+            "minLength": 1
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          }
         }
       },
       "ConversionInspection": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["sourceFormat", "documentId", "profileIds", "items", "offset", "total"],
+        "required": [
+          "sourceFormat",
+          "documentId",
+          "profileIds",
+          "items",
+          "offset",
+          "total"
+        ],
         "properties": {
-          "sourceFormat": { "type": "string" },
-          "documentId": { "type": "string" },
-          "profileIds": { "type": "array", "items": { "type": "string" } },
-          "offset": { "type": "integer" },
-          "total": { "type": "integer", "minimum": 0 },
+          "sourceFormat": {
+            "type": "string"
+          },
+          "documentId": {
+            "type": "string"
+          },
+          "profileIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
           "items": {
             "type": "array",
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["id", "type", "name", "volumeName"],
+              "required": [
+                "id",
+                "type",
+                "name",
+                "volumeName"
+              ],
               "properties": {
-                "id": { "type": "string" }, "type": { "type": "string" },
-                "name": { "type": "string" }, "volumeName": { "type": ["string", "null"] }
+                "id": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "volumeName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
               }
             }
           }
@@ -2303,39 +2544,86 @@
           },
           "destination": {
             "oneOf": [
-              { "$ref": "#/components/schemas/ConversionNewImageDestination" },
+              {
+                "$ref": "#/components/schemas/ConversionNewImageDestination"
+              },
               {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["kind"],
+                "required": [
+                  "kind"
+                ],
                 "properties": {
-                  "kind": { "const": "NEW_IMAGE_SET" },
-                  "directory": { "$ref": "#/components/schemas/DirectoryRef" }
+                  "kind": {
+                    "const": "NEW_IMAGE_SET"
+                  },
+                  "directory": {
+                    "$ref": "#/components/schemas/DirectoryRef"
+                  }
                 }
               },
-              { "$ref": "#/components/schemas/ConversionSessionDestination" }
+              {
+                "$ref": "#/components/schemas/ConversionSessionDestination"
+              }
             ]
           },
-          "options": { "type": "object" },
-          "fidelity": { "type": "string", "enum": ["BEST", "STRICT"] },
-          "capacityPolicy": { "$ref": "#/components/schemas/VolumeCapacityPolicy" }
+          "options": {
+            "type": "object"
+          },
+          "fidelity": {
+            "type": "string",
+            "enum": [
+              "BEST",
+              "STRICT"
+            ]
+          },
+          "capacityPolicy": {
+            "$ref": "#/components/schemas/VolumeCapacityPolicy"
+          }
         }
       },
       "ConversionNewImageDestination": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["kind"],
-        "properties": { "kind": { "enum": ["NEW_IMAGE"] }, "file": { "$ref": "#/components/schemas/FileRef" } }
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "NEW_IMAGE"
+            ]
+          },
+          "file": {
+            "$ref": "#/components/schemas/FileRef"
+          }
+        }
       },
       "ConversionSessionDestination": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["imageId", "documentId", "expectedRevision", "selection"],
+        "required": [
+          "imageId",
+          "documentId",
+          "expectedRevision",
+          "selection"
+        ],
         "properties": {
-          "imageId": { "type": "string", "minLength": 1 },
-          "documentId": { "type": "string", "minLength": 1 },
-          "expectedRevision": { "type": "integer", "minimum": 1 },
-          "selection": { "type": "object" }
+          "imageId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "documentId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "selection": {
+            "type": "object"
+          }
         }
       },
       "ConversionAction": {
@@ -2366,10 +2654,17 @@
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["label", "value"],
+              "required": [
+                "label",
+                "value"
+              ],
               "properties": {
-                "label": {"type": "string"},
-                "value": {"type": "string"}
+                "label": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -2389,7 +2684,11 @@
           "message"
         ],
         "properties": {
-          "decision": {"type": "string", "minLength": 1, "description": "An explicit mapping choice; only issues with a decision require acknowledgement."},
+          "decision": {
+            "type": "string",
+            "minLength": 1,
+            "description": "An explicit mapping choice; only issues with a decision require acknowledgement."
+          },
           "id": {
             "type": "string"
           },
@@ -2439,16 +2738,47 @@
           "destination"
         ],
         "properties": {
-          "sourceCount": {"type":"integer","minimum":0,"maximum":32768},
+          "sourceCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 32768
+          },
           "sourceObjects": {
-            "type": "array", "maxItems": 200,
+            "type": "array",
+            "maxItems": 200,
             "items": {
-              "type":"object","additionalProperties":false,
-              "required":["id","name","kind","location","selectable","dependencies"],
-              "properties":{
-                "id":{"type":"string"},"name":{"type":"string"},"kind":{"type":"string"},
-                "location":{"type":"string"},"selectable":{"type":"boolean"},
-                "dependencies":{"type":"array","items":{"type":"string"}}
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "name",
+                "kind",
+                "location",
+                "selectable",
+                "dependencies"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "location": {
+                  "type": "string"
+                },
+                "selectable": {
+                  "type": "boolean"
+                },
+                "dependencies": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
               }
             }
           },
@@ -2496,37 +2826,92 @@
           },
           "capacity": {
             "oneOf": [
-              { "$ref": "#/components/schemas/VolumeCapacityAdmission" },
-              { "type": "null" }
+              {
+                "$ref": "#/components/schemas/VolumeCapacityAdmission"
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "destination": {
             "oneOf": [
-              { "$ref": "#/components/schemas/ConversionDocumentRef" },
+              {
+                "$ref": "#/components/schemas/ConversionDocumentRef"
+              },
               {
                 "type": "object",
                 "additionalProperties": false,
-                "required": ["kind", "sizeBytes", "sha256"],
+                "required": [
+                  "kind",
+                  "sizeBytes",
+                  "sha256"
+                ],
                 "properties": {
-                  "kind": { "enum": ["NEW_IMAGE"] },
-                  "file": { "$ref": "#/components/schemas/FileRef" },
-                  "sizeBytes": { "type": "integer", "minimum": 0 },
-                  "sha256": { "oneOf": [{ "type": "string", "pattern": "^[0-9a-f]{64}$" }, { "type": "null" }] }
+                  "kind": {
+                    "enum": [
+                      "NEW_IMAGE"
+                    ]
+                  },
+                  "file": {
+                    "$ref": "#/components/schemas/FileRef"
+                  },
+                  "sizeBytes": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "sha256": {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{64}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
                 }
               },
               {
-                "type": "object", "additionalProperties": false, "required": ["kind", "members"],
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "members"
+                ],
                 "properties": {
-                  "kind": { "const": "NEW_IMAGE_SET" },
-                  "directory": { "$ref": "#/components/schemas/DirectoryRef" },
+                  "kind": {
+                    "const": "NEW_IMAGE_SET"
+                  },
+                  "directory": {
+                    "$ref": "#/components/schemas/DirectoryRef"
+                  },
                   "members": {
-                    "type": "array", "maxItems": 64,
+                    "type": "array",
+                    "maxItems": 64,
                     "items": {
-                      "type": "object", "additionalProperties": false, "required": ["filename", "sizeBytes", "sha256"],
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "filename",
+                        "sizeBytes",
+                        "sha256"
+                      ],
                       "properties": {
-                        "filename": { "type": "string", "minLength": 1, "maxLength": 64 },
-                        "sizeBytes": { "type": "integer", "minimum": 1 },
-                        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+                        "filename": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64
+                        },
+                        "sizeBytes": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "sha256": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        }
                       }
                     }
                   }
@@ -2602,31 +2987,70 @@
       },
       "ConversionResult": {
         "oneOf": [
-          { "$ref": "#/components/schemas/ConversionMutationResult" },
           {
-            "type": "object", "additionalProperties": false,
-            "required": ["planId", "file"],
+            "$ref": "#/components/schemas/ConversionMutationResult"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "planId",
+              "file"
+            ],
             "properties": {
-              "planId": { "type": "string", "minLength": 1 },
-              "file": { "$ref": "#/components/schemas/FileRef" },
-              "warnings": { "type": "array", "items": { "$ref": "#/components/schemas/Warning" } }
+              "planId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "file": {
+                "$ref": "#/components/schemas/FileRef"
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Warning"
+                }
+              }
             }
           },
           {
-            "type": "object", "additionalProperties": false,
-            "required": ["planId", "directory"],
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "planId",
+              "directory"
+            ],
             "properties": {
-              "planId": { "type": "string", "minLength": 1 },
-              "directory": { "$ref": "#/components/schemas/DirectoryRef" },
-              "warnings": { "type": "array", "items": { "$ref": "#/components/schemas/Warning" } }
+              "planId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "directory": {
+                "$ref": "#/components/schemas/DirectoryRef"
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Warning"
+                }
+              }
             }
           },
           {
-            "type": "object", "additionalProperties": false,
-            "required": ["planId", "download"],
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "planId",
+              "download"
+            ],
             "properties": {
-              "planId": { "type": "string", "minLength": 1 },
-              "download": { "$ref": "#/components/schemas/RetainedDownload" }
+              "planId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "download": {
+                "$ref": "#/components/schemas/RetainedDownload"
+              }
             }
           }
         ]
@@ -2674,13 +3098,40 @@
       "ConversionRouteDescriptor": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["targetLabel", "medium", "intents", "editorCapabilities", "priority"],
+        "required": [
+          "targetLabel",
+          "medium",
+          "intents",
+          "editorCapabilities",
+          "priority"
+        ],
         "properties": {
-          "targetLabel": { "type": "string", "minLength": 1 },
-          "medium": { "type": "string", "minLength": 1 },
-          "intents": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "type": "string" } },
-          "editorCapabilities": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
-          "priority": { "type": "integer" }
+          "targetLabel": {
+            "type": "string",
+            "minLength": 1
+          },
+          "medium": {
+            "type": "string",
+            "minLength": 1
+          },
+          "intents": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            }
+          },
+          "editorCapabilities": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            }
+          },
+          "priority": {
+            "type": "integer"
+          }
         }
       },
       "ConversionProfile": {
@@ -2708,10 +3159,23 @@
           "destinationFormat": {
             "type": "string"
           },
-          "outputKind": { "enum": ["EXISTING_IMAGE", "NEW_IMAGE", "NEW_IMAGE_SET"] },
+          "outputKind": {
+            "enum": [
+              "EXISTING_IMAGE",
+              "NEW_IMAGE",
+              "NEW_IMAGE_SET"
+            ]
+          },
           "route": {
             "description": "Interactive route, or null for a profile without an editor contract. Lower priority values sort first.",
-            "oneOf": [{ "$ref": "#/components/schemas/ConversionRouteDescriptor" }, { "type": "null" }]
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConversionRouteDescriptor"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "optionsSchema": {
             "type": "object"
@@ -9167,6 +9631,9 @@
               "string",
               "null"
             ]
+          },
+          "convertWithMoss": {
+            "$ref": "#/components/schemas/ConvertWithMossCapabilities"
           }
         }
       },
@@ -12222,7 +12689,7 @@
             "minItems": 1,
             "maxItems": 256,
             "items": {
-              "$ref": "#/components/schemas/InputRef"
+              "$ref": "#/components/schemas/ImageSessionPackageImportSource"
             }
           },
           "destination": {
@@ -19648,20 +20115,47 @@
           "companions": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["canAttach", "canSearchNearby", "requirements"],
+            "required": [
+              "canAttach",
+              "canSearchNearby",
+              "requirements"
+            ],
             "properties": {
-              "canAttach": { "type": "boolean" },
-              "canSearchNearby": { "type": "boolean" },
+              "canAttach": {
+                "type": "boolean"
+              },
+              "canSearchNearby": {
+                "type": "boolean"
+              },
               "requirements": {
                 "type": "array",
                 "items": {
                   "type": "object",
                   "additionalProperties": false,
-                  "required": ["name", "state", "objectId"],
+                  "required": [
+                    "name",
+                    "state",
+                    "objectId"
+                  ],
                   "properties": {
-                    "name": { "type": "string" },
-                    "state": { "type": "string", "enum": ["MISSING", "AMBIGUOUS", "UNSUPPORTED", "INVALID"] },
-                    "objectId": { "type": ["string", "null"] }
+                    "name": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "MISSING",
+                        "AMBIGUOUS",
+                        "UNSUPPORTED",
+                        "INVALID"
+                      ]
+                    },
+                    "objectId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
                   }
                 }
               }
@@ -20503,6 +20997,659 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/NativeSourceLocation"
+            }
+          }
+        }
+      },
+      "ConvertWithMossCapabilities": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "supported",
+          "configurationEditable"
+        ],
+        "properties": {
+          "supported": {
+            "type": "boolean"
+          },
+          "configurationEditable": {
+            "type": "boolean"
+          }
+        }
+      },
+      "StagedConvertWithMossPackageRef": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "stagedImportId",
+          "stagedPackageId"
+        ],
+        "properties": {
+          "stagedImportId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "stagedPackageId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        }
+      },
+      "ImageSessionPackageImportSource": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "fileRef"
+            ],
+            "properties": {
+              "fileRef": {
+                "$ref": "#/components/schemas/FileRef"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "uploadRef"
+            ],
+            "properties": {
+              "uploadRef": {
+                "$ref": "#/components/schemas/UploadRef"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "stagedConvertWithMossPackage"
+            ],
+            "properties": {
+              "stagedConvertWithMossPackage": {
+                "$ref": "#/components/schemas/StagedConvertWithMossPackageRef"
+              }
+            }
+          }
+        ]
+      },
+      "ConvertWithMossMode": {
+        "enum": [
+          "AUTO",
+          "CUSTOM",
+          "DISABLED"
+        ]
+      },
+      "ConvertWithMossStatus": {
+        "enum": [
+          "AVAILABLE",
+          "UNAVAILABLE",
+          "UNSUPPORTED_VERSION",
+          "DISABLED",
+          "ERROR"
+        ]
+      },
+      "ConvertWithMossDetectionSource": {
+        "enum": [
+          "AUTO",
+          "CUSTOM",
+          "CLI",
+          "NONE"
+        ]
+      },
+      "ConvertWithMossFormatDescriptor": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "label",
+          "group"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "group": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        }
+      },
+      "ConvertWithMossSettings": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "configurationEditable",
+          "cliOverrideActive",
+          "stagingOverriddenByCli",
+          "mode",
+          "configuredExecutablePath",
+          "resolvedExecutablePath",
+          "detectionSource",
+          "version",
+          "status",
+          "statusMessage",
+          "supportsImport",
+          "supportsExport",
+          "configuredStagingDirectory",
+          "effectiveStagingDirectory",
+          "configurationIssue",
+          "importSourceFormats",
+          "exportDestinationFormats"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "configurationEditable": {
+            "type": "boolean"
+          },
+          "cliOverrideActive": {
+            "type": "boolean"
+          },
+          "stagingOverriddenByCli": {
+            "type": "boolean"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/ConvertWithMossMode"
+          },
+          "configuredExecutablePath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resolvedExecutablePath": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detectionSource": {
+            "$ref": "#/components/schemas/ConvertWithMossDetectionSource"
+          },
+          "version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/ConvertWithMossStatus"
+          },
+          "statusMessage": {
+            "type": "string"
+          },
+          "supportsImport": {
+            "type": "boolean"
+          },
+          "supportsExport": {
+            "type": "boolean"
+          },
+          "configuredStagingDirectory": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "effectiveStagingDirectory": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1
+          },
+          "configurationIssue": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "importSourceFormats": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConvertWithMossFormatDescriptor"
+            }
+          },
+          "exportDestinationFormats": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConvertWithMossFormatDescriptor"
+            }
+          }
+        }
+      },
+      "ConvertWithMossSettingsResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "data",
+          "meta"
+        ],
+        "properties": {
+          "data": {
+            "$ref": "#/components/schemas/ConvertWithMossSettings"
+          },
+          "meta": {
+            "$ref": "#/components/schemas/ResponseMeta"
+          }
+        }
+      },
+      "ConvertWithMossSettingsUpdateRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "mode"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "mode": {
+            "$ref": "#/components/schemas/ConvertWithMossMode"
+          },
+          "executablePath": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 4096
+          },
+          "stagingDirectory": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 4096
+          }
+        }
+      },
+      "ConvertWithMossSampleOutput": {
+        "enum": [
+          "STEREO",
+          "EFFECT1"
+        ]
+      },
+      "ConvertWithMossImportSource": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "fileRef"
+            ],
+            "properties": {
+              "kind": {
+                "const": "WORKSPACE_FILE"
+              },
+              "fileRef": {
+                "$ref": "#/components/schemas/FileRef"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "directoryRef"
+            ],
+            "properties": {
+              "kind": {
+                "const": "WORKSPACE_DIRECTORY"
+              },
+              "directoryRef": {
+                "$ref": "#/components/schemas/DirectoryRef"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "uploadRefs"
+            ],
+            "properties": {
+              "kind": {
+                "const": "UPLOADS"
+              },
+              "uploadRefs": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 256,
+                "items": {
+                  "$ref": "#/components/schemas/UploadRef"
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "localPaths"
+            ],
+            "properties": {
+              "kind": {
+                "const": "LOCAL_HOST_PATHS"
+              },
+              "localPaths": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 256,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4096
+                }
+              }
+            }
+          }
+        ]
+      },
+      "ConvertWithMossImportRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sourceFormat",
+          "source"
+        ],
+        "properties": {
+          "sourceFormat": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "source": {
+            "$ref": "#/components/schemas/ConvertWithMossImportSource"
+          },
+          "sampleOutput": {
+            "$ref": "#/components/schemas/ConvertWithMossSampleOutput"
+          },
+          "libraryName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 64
+          }
+        }
+      },
+      "StagedConvertWithMossPackage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "stagedPackageId",
+          "sourceFilename",
+          "inspection"
+        ],
+        "properties": {
+          "stagedPackageId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "sourceFilename": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "inspection": {
+            "$ref": "#/components/schemas/PackageInspection"
+          }
+        }
+      },
+      "ConvertWithMossImportResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "stagedImportId",
+          "sourceFormat",
+          "expiresInSeconds",
+          "warnings",
+          "packages"
+        ],
+        "properties": {
+          "stagedImportId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "sourceFormat": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "expiresInSeconds": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "packages": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/StagedConvertWithMossPackage"
+            }
+          }
+        }
+      },
+      "ImageSessionConvertWithMossExportRoot": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "contentId"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "PARTITION",
+                  "VOLUME"
+                ]
+              },
+              "contentId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "objectId"
+            ],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "PROGRAM",
+                  "SBAC",
+                  "SBNK",
+                  "SMPL",
+                  "SEQU"
+                ]
+              },
+              "objectId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        ]
+      },
+      "ConvertWithMossExportDestination": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "output"
+            ],
+            "properties": {
+              "kind": {
+                "const": "WORKSPACE"
+              },
+              "output": {
+                "$ref": "#/components/schemas/DirectoryRef"
+              },
+              "overwrite": {
+                "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "directoryName"
+            ],
+            "properties": {
+              "kind": {
+                "const": "DOWNLOAD"
+              },
+              "directoryName": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              }
+            }
+          }
+        ]
+      },
+      "ConvertWithMossExportRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "imageId",
+          "documentId",
+          "expectedRevision",
+          "destinationFormat",
+          "roots",
+          "destination"
+        ],
+        "properties": {
+          "imageId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "documentId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expectedRevision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "destinationFormat": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "roots": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1024,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/ImageSessionConvertWithMossExportRoot"
+            }
+          },
+          "destination": {
+            "$ref": "#/components/schemas/ConvertWithMossExportDestination"
+          }
+        }
+      },
+      "ConvertWithMossExportResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "imageId",
+          "revision",
+          "destinationFormat",
+          "fileCount",
+          "destination",
+          "output",
+          "download",
+          "warnings"
+        ],
+        "properties": {
+          "imageId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "destinationFormat": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "fileCount": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "destination": {
+            "enum": [
+              "WORKSPACE",
+              "DOWNLOAD"
+            ]
+          },
+          "output": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DirectoryRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "download": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RetainedDownload"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
             }
           }
         }

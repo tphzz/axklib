@@ -418,7 +418,7 @@ fn normalize_windows_verbatim_str(path: &str) -> String {
     path.to_owned()
 }
 
-fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
+pub(crate) fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
     match path.to_str() {
         Some(text) => PathBuf::from(normalize_windows_verbatim_str(text)),
         None => path.to_path_buf(),
