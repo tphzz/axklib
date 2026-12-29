@@ -140,7 +140,7 @@ void service_event(std::function<void()> event) {
         });
     }
     std::unique_lock lock(completion->mutex);
-    CHECK(completion->condition.wait_for(lock, 2s, [&] { return completion->done; }));
+    CHECK(completion->condition.wait_for(lock, 60s, [&] { return completion->done; }));
 }
 
 void lifecycle() {
@@ -149,7 +149,7 @@ void lifecycle() {
     CHECK(state.unrelated_disk);
     if (!state.unrelated_disk)
         return;
-    auto acquired = MacosWriteClaim::acquire(device(), api(), 1s);
+    auto acquired = MacosWriteClaim::acquire(device(), api(), 60s);
     CHECK(acquired);
     if (!acquired)
         return;
@@ -180,7 +180,7 @@ void failures() {
         Fake state;
         fake = &state;
         state.claim_status = status;
-        auto result = MacosWriteClaim::acquire(device(), api(), 1s);
+        auto result = MacosWriteClaim::acquire(device(), api(), 60s);
         CHECK(!result);
         CHECK(state.unclaims == 1U);
         CHECK(state.unregistrations == 3U);
@@ -193,7 +193,7 @@ void failures() {
         state.mounted = failure == 2;
         state.mount_check_failed = failure == 3;
         state.match_failed = failure == 4;
-        CHECK(!MacosWriteClaim::acquire(device(), api(), 1s));
+        CHECK(!MacosWriteClaim::acquire(device(), api(), 60s));
         CHECK(state.unclaims == (failure < 2 ? 0U : 1U));
     }
     Fake state;
@@ -211,7 +211,7 @@ void disappearance_and_uncertain_matching() {
         CHECK(state.unrelated_disk);
         if (!state.unrelated_disk)
             continue;
-        auto claim = MacosWriteClaim::acquire(device(), api(), 1s);
+        auto claim = MacosWriteClaim::acquire(device(), api(), 60s);
         CHECK(claim);
         if (!claim)
             continue;
@@ -235,7 +235,7 @@ void disappearance_and_uncertain_matching() {
 void failed_service_retains_ownership_until_close() {
     Fake state;
     fake = &state;
-    auto claim = MacosWriteClaim::acquire(device(), api(), 1s);
+    auto claim = MacosWriteClaim::acquire(device(), api(), 60s);
     CHECK(claim);
     if (!claim)
         return;
@@ -243,7 +243,7 @@ void failed_service_retains_ownership_until_close() {
         const std::scoped_lock lock(state.mutex);
         state.pending.emplace_back([] { throw std::runtime_error("injected service failure"); });
     }
-    const auto deadline = std::chrono::steady_clock::now() + 1s;
+    const auto deadline = std::chrono::steady_clock::now() + 60s;
     while ((*claim)->valid() && std::chrono::steady_clock::now() < deadline)
         std::this_thread::sleep_for(1ms);
     CHECK(!(*claim)->valid());

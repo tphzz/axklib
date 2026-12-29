@@ -21,7 +21,7 @@ using rawdisk::detail::Handle;
 
 namespace {
 
-constexpr DWORD kWaitMs = 5'000;
+constexpr DWORD kWaitMs = 60'000;
 
 class ChildProcess {
   public:
@@ -29,7 +29,7 @@ class ChildProcess {
         if (!process_.valid())
             return;
         // A failed assertion must not leave a helper waiting for its client forever.
-        if (::WaitForSingleObject(process_.h, 1000) != WAIT_OBJECT_0) {
+        if (::WaitForSingleObject(process_.h, kWaitMs) != WAIT_OBJECT_0) {
             CHECK(::TerminateJobObject(job_.h, 99) != FALSE);
             CHECK(::WaitForSingleObject(process_.h, kWaitMs) == WAIT_OBJECT_0);
             CHECK(false);

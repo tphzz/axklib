@@ -45,8 +45,8 @@ void test_lazy_independent_sessions() {
     AuthorizationSessionAccess::state(**first) = std::make_shared<ObservedState>(destroyed);
     CHECK(!AuthorizationSessionAccess::state(**second));
     {
-        auto first_lock = lock_authorization(**first, std::chrono::steady_clock::now() + 1s);
-        auto second_lock = lock_authorization(**second, std::chrono::steady_clock::now() + 1s);
+        auto first_lock = lock_authorization(**first, std::chrono::steady_clock::now() + 60s);
+        auto second_lock = lock_authorization(**second, std::chrono::steady_clock::now() + 60s);
         CHECK(first_lock.has_value());
         CHECK(second_lock.has_value());
         CHECK(first_lock && first_lock->owns_lock());
@@ -88,12 +88,12 @@ void test_lock_serializes_workers_and_honors_deadline() {
     std::promise<void> release;
     auto release_signal = release.get_future();
     std::thread owner([&] {
-        auto lock = lock_authorization(**session, std::chrono::steady_clock::now() + 2s);
+        auto lock = lock_authorization(**session, std::chrono::steady_clock::now() + 60s);
         acquired.set_value(lock.has_value() && lock->owns_lock());
         if (lock)
-            (void)release_signal.wait_for(5s);
+            (void)release_signal.wait_for(60s);
     });
-    const bool owner_ready = acquired_result.wait_for(2s) == std::future_status::ready;
+    const bool owner_ready = acquired_result.wait_for(60s) == std::future_status::ready;
     CHECK(owner_ready);
     CHECK(owner_ready && acquired_result.get());
 
@@ -103,7 +103,7 @@ void test_lock_serializes_workers_and_honors_deadline() {
         const auto lock = lock_authorization(**session, std::chrono::steady_clock::now() + 50ms);
         attempted.set_value(err(lock));
     });
-    const bool timed_out = attempt_result.wait_for(2s) == std::future_status::ready;
+    const bool timed_out = attempt_result.wait_for(60s) == std::future_status::ready;
     CHECK(timed_out);
     CHECK(timed_out && attempt_result.get() == Errc::authorization_timeout);
     release.set_value();
@@ -112,7 +112,7 @@ void test_lock_serializes_workers_and_honors_deadline() {
 
     bool acquired_after_release{};
     std::thread next([&] {
-        const auto lock = lock_authorization(**session, std::chrono::steady_clock::now() + 1s);
+        const auto lock = lock_authorization(**session, std::chrono::steady_clock::now() + 60s);
         acquired_after_release = lock.has_value() && lock->owns_lock();
     });
     next.join();

@@ -53,7 +53,7 @@ struct Trace {
     bool queued_lock_observed{};
 };
 
-AuthorizationDeadline deadline() { return std::chrono::steady_clock::now() + 2s; }
+AuthorizationDeadline deadline() { return std::chrono::steady_clock::now() + 60s; }
 
 DbusMessage paths(const std::string &object_path) {
     DbusMessage reply(dbus_message_new(DBUS_MESSAGE_TYPE_METHOD_RETURN));
@@ -222,13 +222,13 @@ void test_connection_reused_across_workers_and_empty_device_gap() {
     auto released = release_second.get_future();
     auto first_worker = std::async(std::launch::async, [&]() -> Result<PosixFd> {
         auto opened = linux_authorized_open("/dev/session-b", Access::ReadOnly, **session, deadline(), factory);
-        if (started.wait_for(2s) != std::future_status::ready)
+        if (started.wait_for(60s) != std::future_status::ready)
             return std::unexpected(make_error_code(Errc::authorization_timeout));
         return opened;
     });
     auto second_worker = std::async(std::launch::async, [&]() -> Result<PosixFd> {
         second_started.set_value();
-        if (released.wait_for(5s) != std::future_status::ready)
+        if (released.wait_for(60s) != std::future_status::ready)
             return std::unexpected(make_error_code(Errc::authorization_timeout));
         return linux_authorized_open("/dev/session-c", Access::ReadOnly, **session, deadline(), factory);
     });

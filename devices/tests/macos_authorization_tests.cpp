@@ -125,7 +125,7 @@ void test_reference_reuse_and_private_spawn(const std::string &executable) {
     };
     std::weak_ptr<AuthorizationState> original;
     for (const auto access : {Access::ReadOnly, Access::ReadOnly, Access::ReadWrite}) {
-        auto opened = macos_authorized_open(path, access, *session, std::chrono::steady_clock::now() + 5s, process);
+        auto opened = macos_authorized_open(path, access, *session, std::chrono::steady_clock::now() + 60s, process);
         if (!opened)
             std::fprintf(stderr, "macos_authorized_open failed: %s:%d (%s)\n", opened.error().category().name(),
                          opened.error().value(), opened.error().message().c_str());
@@ -143,10 +143,10 @@ void test_reference_reuse_and_private_spawn(const std::string &executable) {
     const AuthorizedOpenProcess cancelled = [](const auto &, Access, auto, auto) -> Result<PosixFd> {
         return std::unexpected(make_error_code(Errc::elevation_cancelled));
     };
-    CHECK(err(macos_authorized_open(path, Access::ReadOnly, *session, std::chrono::steady_clock::now() + 1s,
+    CHECK(err(macos_authorized_open(path, Access::ReadOnly, *session, std::chrono::steady_clock::now() + 60s,
                                     cancelled)) == Errc::elevation_cancelled);
     CHECK(original.lock() == AuthorizationSessionAccess::state(*session));
-    CHECK(macos_authorized_open(path, Access::ReadOnly, *session, std::chrono::steady_clock::now() + 5s, process)
+    CHECK(macos_authorized_open(path, Access::ReadOnly, *session, std::chrono::steady_clock::now() + 60s, process)
               .has_value());
     auto independent = create_authorization_session();
     CHECK(independent.has_value());

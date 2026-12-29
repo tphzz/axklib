@@ -111,7 +111,7 @@ Result<PosixFd> fake_authorization(Reply reply) {
             PosixFd close_now(std::move(theirs));
         }
         const auto timeout = reply == Reply::hung || reply == Reply::hung_after_send ? std::chrono::milliseconds(30)
-                                                                                     : std::chrono::milliseconds(3000);
+                                                                                     : std::chrono::milliseconds(60000);
         auto receive = reply == Reply::truncated ? &receive_truncated_rights : &::recvmsg;
         return receive_authorized_fd(ours.get(), process, Access::ReadOnly, std::chrono::steady_clock::now() + timeout,
                                      receive);

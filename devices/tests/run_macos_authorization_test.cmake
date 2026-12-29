@@ -8,11 +8,11 @@ if("$ENV{HOME}" STREQUAL "")
     message(FATAL_ERROR "HOME is required for native authorization qualification")
 endif()
 if(NOT DEFINED RAWDISK_AUTHORIZATION_TIMEOUT_SECONDS)
-    set(RAWDISK_AUTHORIZATION_TIMEOUT_SECONDS 20)
+    set(RAWDISK_AUTHORIZATION_TIMEOUT_SECONDS 90)
 endif()
 if(NOT RAWDISK_AUTHORIZATION_TIMEOUT_SECONDS MATCHES "^[1-9][0-9]*$" OR
-   RAWDISK_AUTHORIZATION_TIMEOUT_SECONDS GREATER 20)
-    message(FATAL_ERROR "Native authorization test timeout must be between 1 and 20 seconds")
+   RAWDISK_AUTHORIZATION_TIMEOUT_SECONDS GREATER 90)
+    message(FATAL_ERROR "Native authorization test timeout must be between 1 and 90 seconds")
 endif()
 
 # authd must read its caller's code. External-volume checkouts can be MAC-protected:

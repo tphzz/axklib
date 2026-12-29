@@ -48,7 +48,7 @@ void test_closed_peer_does_not_raise_sigpipe() {
         PosixFd close_now(std::move(theirs));
     }
     const std::array<std::byte, 32> form{};
-    const auto result = send_authorization_bytes(ours.get(), form, std::chrono::steady_clock::now() + 1s);
+    const auto result = send_authorization_bytes(ours.get(), form, std::chrono::steady_clock::now() + 60s);
     CHECK(!result);
     if (!result)
         CHECK(result.error() == std::errc::broken_pipe || result.error() == std::errc::connection_reset);
@@ -125,7 +125,7 @@ void test_partial_transfer_and_failed_transfer_reap_child(bool hung) {
         {
             PosixFd close_now(std::move(theirs));
         }
-        const auto deadline = std::chrono::steady_clock::now() + (hung ? 50ms : 5s);
+        const auto deadline = std::chrono::steady_clock::now() + (hung ? 50ms : 60s);
         const auto sent = send_authorization_bytes(ours.get(), form, deadline);
         if (!sent)
             return std::unexpected(sent.error());

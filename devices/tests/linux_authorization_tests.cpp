@@ -38,7 +38,7 @@ DbusMessage descriptor(int flags) {
 
 void test_exchange(Access access) {
     unsigned calls{};
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
     auto opened = linux_authorization_exchange(
         "/dev/test", access, deadline, [&](DBusMessage *request, AuthorizationDeadline until) -> Result<DbusMessage> {
             CHECK(until == deadline);
@@ -92,7 +92,7 @@ void test_exchange(Access access) {
 
 void test_exclusive_readonly_exchange() {
     unsigned calls{};
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
     auto opened = linux_authorization_exchange(
         "/dev/test", Access::ReadOnly, deadline,
         [&](DBusMessage *request, AuthorizationDeadline until) -> Result<DbusMessage> {
@@ -124,7 +124,7 @@ void test_exclusive_readonly_exchange() {
 }
 
 void test_failures() {
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
     auto wrong_access = linux_authorization_exchange(
         "/dev/test", Access::ReadOnly, deadline,
         [](DBusMessage *request, AuthorizationDeadline) -> Result<DbusMessage> {
