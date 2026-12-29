@@ -468,6 +468,37 @@ def test_package_inspector_rejects_scripts_and_unlisted_shared_libraries(
     monkeypatch.setattr("sys.argv", ["inspect_package.py", str(package)])
     assert inspect_package.main() == 0
 
+    plugin = package / "usr/lib/axkdeck/gstreamer-1.0/libgsttauriasset.so"
+    plugin.parent.mkdir(parents=True)
+    plugin.write_bytes(b"tauri-gst-plugin")
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "inspect_package.py",
+            str(package),
+            "--allow-library",
+            "usr/lib/axkdeck/gstreamer-1.0/libgsttauriasset.so",
+        ],
+    )
+    assert inspect_package.main() == 0
+
+    unexpected = package / "usr/bin/libgsttauriasset.so"
+    unexpected.parent.mkdir(parents=True)
+    unexpected.write_bytes(b"misplaced")
+    assert inspect_package.main() == 1
+    unexpected.unlink()
+
+    sibling = package / "usr/lib/axkdeck/gstreamer-1.0/libother.so"
+    sibling.write_bytes(b"unexpected-sibling")
+    assert inspect_package.main() == 1
+    sibling.unlink()
+
+    monkeypatch.setattr(
+        "sys.argv",
+        ["inspect_package.py", str(package), "--allow-library", "libgsttauriasset.so"],
+    )
+    assert inspect_package.main() == 0
+
 
 def test_release_metadata_uses_source_identity_and_debug_suffix(tmp_path: Path) -> None:
     package_file = tmp_path / "package_basename.txt"
@@ -1359,6 +1390,11 @@ def test_native_workflow_builds_tests_and_packages_server_on_every_release_targe
         in workflow_with_platform
     )
     assert '"$AXK_PYTHON" tools/python/inspect_package.py "$scan/server"' in workflow_with_platform
+    assert (
+        '"$AXK_PYTHON" tools/python/inspect_package.py "$root" \\\n'
+        "              --allow-library usr/lib/axkdeck/gstreamer-1.0/libgsttauriasset.so"
+        in native_platform
+    )
     assert "release_server_smoke.py" not in workflow_with_platform
     assert "release_server_smoke.py" not in macos_helper
     assert "build/tmp/universal/bin/axklib-server" in workflow_with_platform

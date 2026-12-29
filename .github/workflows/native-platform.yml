@@ -663,7 +663,9 @@ jobs:
           rpm -Kv "$rpm"
           bsdtar -xf "$GITHUB_WORKSPACE/$rpm" -C "$scan/rpm"
           for root in "$scan/deb" "$scan/rpm"; do
-            "$AXK_PYTHON" tools/python/inspect_package.py "$root"
+            # Tauri 2.13+ bundles its Apache-2.0 asset:// GStreamer plugin in Linux DEB/RPM packages.
+            "$AXK_PYTHON" tools/python/inspect_package.py "$root" \
+              --allow-library usr/lib/axkdeck/gstreamer-1.0/libgsttauriasset.so
             find "$root" -type f -name axkdeck -print -quit | grep .
             packaged_server=$(find "$root" -type f -name axklib-server -print -quit)
             test -n "$packaged_server"
