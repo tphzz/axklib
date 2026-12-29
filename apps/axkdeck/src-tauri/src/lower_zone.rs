@@ -332,10 +332,11 @@ pub(crate) async fn open_lower_zone(
                 }
             }
             tauri::WindowEvent::Resized(size) => {
-                if size.width > 0 && size.height > 0 {
-                    if let Some(bounds) = capture_webview_bounds(&event_window) {
-                        state.record_bounds(bounds);
-                    }
+                if size.width > 0
+                    && size.height > 0
+                    && let Some(bounds) = capture_webview_bounds(&event_window)
+                {
+                    state.record_bounds(bounds);
                 }
             }
             tauri::WindowEvent::CloseRequested { .. } | tauri::WindowEvent::Destroyed => {

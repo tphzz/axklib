@@ -143,15 +143,15 @@ where
             if level.filter() > crate::diagnostic_capture::retained_filter() {
                 return true;
             }
-            if let Ok(mut writer) = writer.lock() {
-                if let Err(error) = writer.write_line(stream, line) {
-                    log::error!(
-                        "{}",
-                        serde_json::json!({"event":"server_log_write_failed", "source":"application",
+            if let Ok(mut writer) = writer.lock()
+                && let Err(error) = writer.write_line(stream, line)
+            {
+                log::error!(
+                    "{}",
+                    serde_json::json!({"event":"server_log_write_failed", "source":"application",
                         "level":"error", "stream":stream, "message":error.to_string()})
-                    );
-                    return false;
-                }
+                );
+                return false;
             }
             true
         });

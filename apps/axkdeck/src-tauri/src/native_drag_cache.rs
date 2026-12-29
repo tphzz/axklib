@@ -69,10 +69,10 @@ fn failure(error: impl std::fmt::Display) -> String {
 }
 
 fn lock_file(path: &Path) -> Result<File, String> {
-    if let Ok(metadata) = std::fs::symlink_metadata(path) {
-        if !metadata.is_file() || metadata.file_type().is_symlink() {
-            return Err(failure("invalid lock file"));
-        }
+    if let Ok(metadata) = std::fs::symlink_metadata(path)
+        && (!metadata.is_file() || metadata.file_type().is_symlink())
+    {
+        return Err(failure("invalid lock file"));
     }
     OpenOptions::new()
         .create(true)
@@ -214,7 +214,7 @@ impl DragCache {
     pub fn reserve(&mut self, archive_bytes: u64, now: u64) -> Result<Preparation, String> {
         let mut control = ExportControl::default();
         if archive_bytes < 1024
-            || archive_bytes % 512 != 0
+            || !archive_bytes.is_multiple_of(512)
             || archive_bytes > control.maximum_archive_bytes
         {
             return Err(failure("unsupported archive size"));

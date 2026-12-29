@@ -180,17 +180,16 @@ impl CaptureRuntime {
             .as_ref()
             .filter(|connection| connection.mode == "local");
         let endpoint = local.map_or("", |connection| connection.base_url.as_str());
-        if let Some(connection) = local {
-            if requested.is_some()
+        if let Some(connection) = local
+            && (requested.is_some()
                 || applied.generation != generation
                 || applied.endpoint != endpoint
-                || (target != Level::Info && applied.renewed.elapsed() >= Duration::from_secs(10))
-            {
-                request_capture(connection, target)?;
-                applied.generation = generation;
-                applied.endpoint = endpoint.to_owned();
-                applied.renewed = Instant::now();
-            }
+                || (target != Level::Info && applied.renewed.elapsed() >= Duration::from_secs(10)))
+        {
+            request_capture(connection, target)?;
+            applied.generation = generation;
+            applied.endpoint = endpoint.to_owned();
+            applied.renewed = Instant::now();
         }
         let mut control = self
             .0

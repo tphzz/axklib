@@ -17,7 +17,7 @@ permissions:
   contents: read
 
 env:
-  RUSTUP_TOOLCHAIN: "1.85"
+  RUSTUP_TOOLCHAIN: "1.94"
 
 jobs:
   macos-slices:
@@ -166,7 +166,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
         with:
-          toolchain: "1.85"
+          toolchain: "1.94"
           targets: x86_64-apple-darwin,aarch64-apple-darwin
           components: rustfmt
 
@@ -208,7 +208,7 @@ jobs:
               -- pnpm --dir apps/axkdeck "$check"
           done
           python3 tools/python/ci_timings.py run --log "$AXK_TIMING_LOG" --phase "Rust fmt" \
-            -- cargo +1.85 fmt --manifest-path apps/axkdeck/src-tauri/Cargo.toml -- --check
+            -- cargo +1.94 fmt --manifest-path apps/axkdeck/src-tauri/Cargo.toml -- --check
 
       - name: Build, test, and package both macOS slices
         shell: bash
@@ -541,7 +541,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
         with:
-          toolchain: "1.85"
+          toolchain: "1.94"
           targets: x86_64-apple-darwin,aarch64-apple-darwin
 
       - name: Restore universal desktop Cargo download cache
@@ -565,10 +565,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo +1.85 metadata --manifest-path apps/axkdeck/src-tauri/Cargo.toml \
+          cargo +1.94 metadata --manifest-path apps/axkdeck/src-tauri/Cargo.toml \
             --locked --format-version 1 --filter-platform aarch64-apple-darwin \
             > build/tmp/axkdeck-cargo-arm64-metadata.json
-          cargo +1.85 metadata --manifest-path apps/axkdeck/src-tauri/Cargo.toml \
+          cargo +1.94 metadata --manifest-path apps/axkdeck/src-tauri/Cargo.toml \
             --locked --format-version 1 --filter-platform x86_64-apple-darwin \
             > build/tmp/axkdeck-cargo-x64-metadata.json
           (cd apps/axkdeck && pnpm licenses list --prod --json) \

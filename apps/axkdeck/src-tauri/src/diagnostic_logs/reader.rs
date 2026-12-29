@@ -99,18 +99,15 @@ impl FileLog {
                     .entries
                     .last()
                     .is_some_and(|previous| starts_record(self.source, &previous.text))
+                && let Some(previous) = self.entries.last_mut()
             {
-                if let Some(previous) = self.entries.last_mut() {
-                    if previous.text.len() + text.len() + 1 > MAX_RECORD_BYTES {
-                        return Err(
-                            "A multiline log record exceeds the 256 KiB viewer limit".into()
-                        );
-                    }
-                    let previous = Arc::make_mut(previous);
-                    previous.text.push('\n');
-                    previous.text.push_str(&text);
-                    continue;
+                if previous.text.len() + text.len() + 1 > MAX_RECORD_BYTES {
+                    return Err("A multiline log record exceeds the 256 KiB viewer limit".into());
                 }
+                let previous = Arc::make_mut(previous);
+                previous.text.push('\n');
+                previous.text.push_str(&text);
+                continue;
             }
             self.entries
                 .push(Arc::new(parse_entry(id, self.source, text)));

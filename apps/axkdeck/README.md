@@ -79,13 +79,13 @@ other forms that intentionally select their defaults retain their own policy.
 
 - Node.js 22.12 or newer
 - Corepack (`corepack enable`)
-- Rust 1.85.x
+- Rust 1.94.x
 - CMake 3.22.1 or newer and Ninja
 - The [Tauri platform prerequisites](https://v2.tauri.app/start/prerequisites/)
 - A configured axklib release build in the monorepo root
 
-Install Rust with `rustup toolchain install 1.85`. Run desktop/Tauri commands
-with `RUSTUP_TOOLCHAIN=1.85` (PowerShell: `$env:RUSTUP_TOOLCHAIN = '1.85'`);
+Install Rust with `rustup toolchain install 1.94`. Run desktop/Tauri commands
+with `RUSTUP_TOOLCHAIN=1.94` (PowerShell: `$env:RUSTUP_TOOLCHAIN = '1.94'`);
 this leaves Rust's global default unchanged.
 
 ### Native dependencies
@@ -166,11 +166,11 @@ After installing the system packages, verify the complete toolchain from
 `apps/axkdeck`:
 
 ```bash
-rustc +1.85 --version
+rustc +1.94 --version
 node --version
 corepack enable
 corepack pnpm install --frozen-lockfile
-RUSTUP_TOOLCHAIN=1.85 corepack pnpm tauri info
+RUSTUP_TOOLCHAIN=1.94 corepack pnpm tauri info
 ```
 
 All entries in the `Environment` section of `tauri info` should show as
@@ -205,7 +205,7 @@ Device edits include read, binding-check, write, flush, journal-publication and
 recovery-state timings; safety checks remain enabled. For example:
 
 ```bash
-RUSTUP_TOOLCHAIN=1.85 AXKDECK_LOG_LEVEL=debug corepack pnpm desktop:dev
+RUSTUP_TOOLCHAIN=1.94 AXKDECK_LOG_LEVEL=debug corepack pnpm desktop:dev
 ```
 
 ### macOS
@@ -223,11 +223,11 @@ desktop toolchain:
 
 ```bash
 xcode-select -p
-rustc +1.85 --version
+rustc +1.94 --version
 node --version
 corepack enable
 corepack pnpm install --frozen-lockfile
-RUSTUP_TOOLCHAIN=1.85 corepack pnpm tauri info
+RUSTUP_TOOLCHAIN=1.94 corepack pnpm tauri info
 ```
 
 See the official
@@ -240,7 +240,7 @@ unstripped. This avoids a
 that macOS 27 can expose as `E0463: can't find crate` for a macro such as
 `zerofrom_derive`, even after debug tests pass. The override is in `Cargo.toml`
 and covers both architecture slices and the universal build. Keep it while using
-Rust 1.85; the shipped application remains optimized and stripped. A failed
+Rust 1.94; the shipped application remains optimized and stripped. A failed
 workflow must be started on a ref containing this fix; rerunning an older run
 uses its original commit.
 
@@ -261,8 +261,8 @@ WebView2:
 Open a new PowerShell terminal and verify the toolchain:
 
 ```powershell
-$env:RUSTUP_TOOLCHAIN = '1.85'
-rustc +1.85 --version
+$env:RUSTUP_TOOLCHAIN = '1.94'
+rustc +1.94 --version
 node --version
 corepack enable
 corepack pnpm install --frozen-lockfile
@@ -307,10 +307,10 @@ The Vite frontend is available at `http://localhost:5173`.
 To launch the desktop shell with the existing native release server:
 
 ```bash
-RUSTUP_TOOLCHAIN=1.85 corepack pnpm desktop:dev
+RUSTUP_TOOLCHAIN=1.94 corepack pnpm desktop:dev
 ```
 
-Use `RUSTUP_TOOLCHAIN=1.85 corepack pnpm desktop:dev:fresh` to incrementally
+Use `RUSTUP_TOOLCHAIN=1.94 corepack pnpm desktop:dev:fresh` to incrementally
 build the native server target before launching the desktop shell.
 
 ### Editors
@@ -691,12 +691,12 @@ corepack pnpm version:test
 corepack pnpm test
 corepack pnpm check
 corepack pnpm build
-cargo +1.85 fmt --manifest-path src-tauri/Cargo.toml -- --check
-cargo +1.85 check --locked --manifest-path src-tauri/Cargo.toml
-cargo +1.85 test --locked --manifest-path src-tauri/Cargo.toml
-cargo +1.85 clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-cargo +1.85 clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets --release -- -D warnings
-RUSTUP_TOOLCHAIN=1.85 corepack pnpm desktop:build
+cargo +1.94 fmt --manifest-path src-tauri/Cargo.toml -- --check
+cargo +1.94 check --locked --manifest-path src-tauri/Cargo.toml
+cargo +1.94 test --locked --manifest-path src-tauri/Cargo.toml
+cargo +1.94 clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo +1.94 clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets --release -- -D warnings
+RUSTUP_TOOLCHAIN=1.94 corepack pnpm desktop:build
 ```
 
 TypeScript and Svelte source is formatted with the project-local

@@ -96,7 +96,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
         with:
-          toolchain: "1.85"
+          toolchain: "1.94"
           components: rustfmt
 
       - name: Validate Rust formatting
@@ -104,7 +104,7 @@ jobs:
         run: >-
           python3 tools/python/ci_timings.py run
           --log "$AXK_TIMING_LOG" --phase "Rust fmt"
-          -- cargo +1.85 fmt --manifest-path apps/axkdeck/src-tauri/Cargo.toml -- --check
+          -- cargo +1.94 fmt --manifest-path apps/axkdeck/src-tauri/Cargo.toml -- --check
 
       - name: Publish timing summary
         if: always()

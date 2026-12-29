@@ -89,12 +89,11 @@ pub fn parse_entry(id: u64, source: Source, text: String) -> Entry {
             .map_or("", |(_, body)| body.trim_start()),
     };
     let structured = serde_json::from_str::<serde_json::Value>(body).ok();
-    if source == Source::Application {
-        if let Some(declared) = structured.as_ref().and_then(|value| value.get("level")) {
-            if declared.as_str().and_then(Level::declared) != level {
-                level = None;
-            }
-        }
+    if source == Source::Application
+        && let Some(declared) = structured.as_ref().and_then(|value| value.get("level"))
+        && declared.as_str().and_then(Level::declared) != level
+    {
+        level = None;
     }
     let Some(level) = level else {
         return Entry {

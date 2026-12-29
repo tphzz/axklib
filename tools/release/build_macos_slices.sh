@@ -169,7 +169,7 @@ test_desktop_slice() {
   AXKLIB_PACKAGE_BASENAME_FILE="$build_directory/package_basename.txt" \
   CARGO_TARGET_DIR="$cargo_target_directory" \
     run_timed "$platform cargo-test" \
-      cargo +1.85 test --locked \
+      cargo +1.94 test --locked \
         --manifest-path "$source_directory/apps/axkdeck/src-tauri/Cargo.toml" \
         --target "$rust_target"
   verify_thin_architecture "$sidecar" "$architecture"

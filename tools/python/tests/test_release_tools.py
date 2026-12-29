@@ -873,7 +873,7 @@ def test_native_workflow_builds_monorepo_desktop_packages_from_tested_servers() 
     assert "AXKLIB_PACKAGE_BASENAME_FILE=$root/package_basename.txt" in native_platform
     assert "version:test" in workflow
     assert "--no-bundle" not in macos_helper
-    assert "cargo +1.85 test --locked" in macos_helper
+    assert "cargo +1.94 test --locked" in macos_helper
     assert 'AXKDECK_FRONTEND_CHECKED: "1"' in native_platform
     assert 'AXKDECK_FRONTEND_CHECKED: "1"' in workflow
     assert workflow_with_platform.count("pnpm --dir apps/axkdeck desktop:build") == 3
@@ -1329,7 +1329,7 @@ def test_desktop_release_keeps_host_macros_unstripped_without_changing_app_profi
     assert release["lto"] == "thin"
     assert release["codegen-units"] == 4
     assert release["opt-level"] == "s"
-    assert manifest["package"]["rust-version"] == "1.85"
+    assert manifest["package"]["rust-version"] == "1.94"
 
 
 def test_native_workflow_builds_tests_and_packages_server_on_every_release_target() -> None:

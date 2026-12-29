@@ -328,29 +328,29 @@ fn complete_sidecar_startup(startup: Option<&StartupDiagnostics>, outcome: Serve
 
 impl Drop for ServerSidecar {
     fn drop(&mut self) {
-        if let Ok(mut child) = self.child.lock() {
-            if let Some(mut child) = child.take() {
-                let path = self._runtime_directory.connection_path();
-                loop {
-                    if child.try_wait().ok().flatten().is_some() {
-                        break;
-                    }
-                    let signalled = signal_shutdown(&path, &self.connection);
-                    let requested = request_shutdown(&self.connection);
-                    if signalled.is_ok() || requested.is_ok() {
-                        break;
-                    }
-                    log::warn!(
-                        "{}",
-                        serde_json::json!({"event":"sidecar_shutdown_pending", "source":"application",
-                        "level":"warning", "message":"graceful shutdown not acknowledged; retaining sidecar ownership and retrying"})
-                    );
-                    std::thread::sleep(Duration::from_secs(1));
+        if let Ok(mut child) = self.child.lock()
+            && let Some(mut child) = child.take()
+        {
+            let path = self._runtime_directory.connection_path();
+            loop {
+                if child.try_wait().ok().flatten().is_some() {
+                    break;
                 }
-                // The server cancels queued work and drains any write/restoration.
-                // A timeout must never kill it in the middle of a physical write.
-                let _ = child.wait();
+                let signalled = signal_shutdown(&path, &self.connection);
+                let requested = request_shutdown(&self.connection);
+                if signalled.is_ok() || requested.is_ok() {
+                    break;
+                }
+                log::warn!(
+                    "{}",
+                    serde_json::json!({"event":"sidecar_shutdown_pending", "source":"application",
+                        "level":"warning", "message":"graceful shutdown not acknowledged; retaining sidecar ownership and retrying"})
+                );
+                std::thread::sleep(Duration::from_secs(1));
             }
+            // The server cancels queued work and drains any write/restoration.
+            // A timeout must never kill it in the middle of a physical write.
+            let _ = child.wait();
         }
         join_log_threads(std::mem::take(&mut self.log_threads));
     }
@@ -370,18 +370,18 @@ fn require_http_status(response: &[u8], expected: u16, operation: &str) -> Resul
     if status == expected {
         return Ok(());
     }
-    if let Ok(value) = serde_json::from_str::<serde_json::Value>(body) {
-        if let Some(error) = value.get("error") {
-            let message = error.get("message").and_then(serde_json::Value::as_str);
-            let request_id = error.get("requestId").and_then(serde_json::Value::as_str);
-            if let Some(message) = message {
-                return Err(match request_id {
-                    Some(request_id) => format!(
-                        "axklib-server could not {operation}: {message} (request {request_id})"
-                    ),
-                    None => format!("axklib-server could not {operation}: {message}"),
-                });
-            }
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(body)
+        && let Some(error) = value.get("error")
+    {
+        let message = error.get("message").and_then(serde_json::Value::as_str);
+        let request_id = error.get("requestId").and_then(serde_json::Value::as_str);
+        if let Some(message) = message {
+            return Err(match request_id {
+                Some(request_id) => {
+                    format!("axklib-server could not {operation}: {message} (request {request_id})")
+                }
+                None => format!("axklib-server could not {operation}: {message}"),
+            });
         }
     }
     Err(format!(
@@ -539,12 +539,12 @@ pub(crate) fn server_binary() -> Option<PathBuf> {
     } else {
         "axklib-server"
     };
-    if let Ok(executable) = std::env::current_exe() {
-        if let Some(directory) = executable.parent() {
-            let path = directory.join(filename);
-            if path.is_file() {
-                return Some(path);
-            }
+    if let Ok(executable) = std::env::current_exe()
+        && let Some(directory) = executable.parent()
+    {
+        let path = directory.join(filename);
+        if path.is_file() {
+            return Some(path);
         }
     }
     let development = Path::new(env!("CARGO_MANIFEST_DIR"))

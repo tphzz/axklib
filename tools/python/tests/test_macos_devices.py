@@ -45,7 +45,7 @@ def test_macos_queues_are_platform_scoped_and_preserve_signing_exclusion() -> No
     callers.append(standalone["jobs"]["macos"])
     assert all("concurrency" not in caller for caller in callers)
     shared = workflow("native-macos-platform.yml")
-    assert shared["env"]["RUSTUP_TOOLCHAIN"] == "1.85"
+    assert shared["env"]["RUSTUP_TOOLCHAIN"] == "1.94"
     for job in shared["jobs"].values():
         assert job["runs-on"] == ["self-hosted", "macOS", "ARM64"]
         assert job["concurrency"]["cancel-in-progress"] == "false"
@@ -62,7 +62,7 @@ def test_macos_checks_packaged_device_capabilities_without_accessing_hardware() 
     shared = workflow("native-macos-platform.yml")
     slices = shared["jobs"]["macos-slices"]["steps"]
     rust = next(step for step in slices if step.get("uses", "").startswith("dtolnay/rust-toolchain@"))
-    assert rust["with"]["toolchain"] == "1.85"
+    assert rust["with"]["toolchain"] == "1.94"
     assert rust["with"]["components"] == "rustfmt"
     checks = [step for step in slices if "run" in step]
     assert "ArchitectureCheck.cmake" in checks[0]["run"]

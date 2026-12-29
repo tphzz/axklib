@@ -82,10 +82,11 @@ pub fn window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
                 .state::<crate::diagnostic_capture::CaptureRuntime>()
                 .close(window.app_handle());
         }
-    } else if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
-        if let Some(logs) = window.app_handle().get_webview_window(WINDOW_LABEL) {
-            let _ = logs.destroy();
-        }
+    } else if window.label() == "main"
+        && matches!(event, tauri::WindowEvent::Destroyed)
+        && let Some(logs) = window.app_handle().get_webview_window(WINDOW_LABEL)
+    {
+        let _ = logs.destroy();
     }
 }
 

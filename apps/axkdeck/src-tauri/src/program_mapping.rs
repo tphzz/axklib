@@ -144,8 +144,7 @@ impl MappingCommand {
         | MappingAction::Move {
             range, boundaries, ..
         } = &self.action
-        {
-            if range.low > range.high
+            && (range.low > range.high
                 || range.high > 127
                 || range.velocity_low > range.velocity_high
                 || range.velocity_high > 127
@@ -154,30 +153,27 @@ impl MappingCommand {
                 || boundaries
                     .iter()
                     .enumerate()
-                    .any(|(index, value)| boundaries[..index].contains(value))
-            {
-                return Err("Invalid key or velocity range".to_owned());
-            }
+                    .any(|(index, value)| boundaries[..index].contains(value)))
+        {
+            return Err("Invalid key or velocity range".to_owned());
         }
         if let MappingAction::Move {
             original, range, ..
         } = &self.action
-        {
-            if original.low > original.high
+            && (original.low > original.high
                 || original.high > 127
                 || original.velocity_low > original.velocity_high
                 || original.velocity_high > 127
                 || range.high - range.low != original.high - original.low
                 || range.velocity_high - range.velocity_low
-                    != original.velocity_high - original.velocity_low
-            {
-                return Err("Moving a mapping must preserve its dimensions".to_owned());
-            }
+                    != original.velocity_high - original.velocity_low)
+        {
+            return Err("Moving a mapping must preserve its dimensions".to_owned());
         }
-        if let MappingAction::Root { note, .. } = self.action {
-            if !matches!(self.role, MappingRole::Sample) || note > 127 {
-                return Err("Root editing is not available in this mapping context".to_owned());
-            }
+        if let MappingAction::Root { note, .. } = self.action
+            && (!matches!(self.role, MappingRole::Sample) || note > 127)
+        {
+            return Err("Root editing is not available in this mapping context".to_owned());
         }
         if let MappingAction::Note {
             client_id,
@@ -192,14 +188,12 @@ impl MappingCommand {
             client_id,
             sequence,
         } = &self.action
-        {
-            if client_id.is_empty()
+            && (client_id.is_empty()
                 || client_id.len() > 128
                 || *sequence == 0
-                || *sequence > 9_007_199_254_740_991
-            {
-                return Err("Invalid held-note identity".to_owned());
-            }
+                || *sequence > 9_007_199_254_740_991)
+        {
+            return Err("Invalid held-note identity".to_owned());
         }
         if let MappingAction::Note {
             note,
@@ -207,14 +201,12 @@ impl MappingCommand {
             image_revision,
             ..
         } = self.action
-        {
-            if note > 127
+            && (note > 127
                 || velocity == 0
                 || velocity > 127
-                || image_revision > 9_007_199_254_740_991
-            {
-                return Err("Invalid audition note or velocity".to_owned());
-            }
+                || image_revision > 9_007_199_254_740_991)
+        {
+            return Err("Invalid audition note or velocity".to_owned());
         }
         Ok(())
     }

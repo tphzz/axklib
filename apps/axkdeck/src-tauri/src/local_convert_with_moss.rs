@@ -196,15 +196,14 @@ fn canonical_clean_path(path: PathBuf, label: &str) -> Result<PathBuf, String> {
 }
 
 fn extract_server_error(status: u16, body: &str, fallback: &str) -> String {
-    if let Ok(parsed) = serde_json::from_str::<Value>(body) {
-        if let Some(message) = parsed
+    if let Ok(parsed) = serde_json::from_str::<Value>(body)
+        && let Some(message) = parsed
             .get("error")
             .and_then(|err| err.get("message"))
             .and_then(Value::as_str)
             .filter(|msg| !msg.trim().is_empty())
-        {
-            return message.to_owned();
-        }
+    {
+        return message.to_owned();
     }
     format!("{fallback} (HTTP {status})")
 }

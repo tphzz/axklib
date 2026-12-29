@@ -196,10 +196,10 @@ pub(crate) async fn start_native_files_drag(
     let finish = Arc::new(move |dropped: bool| {
         if let Ok(mut state) = state.lock() {
             state.active = false;
-            if let Some(cache) = &mut state.cache {
-                if let Err(error) = cache.end(&ticket, dropped) {
-                    log::warn!("{error}");
-                }
+            if let Some(cache) = &mut state.cache
+                && let Err(error) = cache.end(&ticket, dropped)
+            {
+                log::warn!("{error}");
             }
         }
         let _ = finished_sender.send(dropped);
