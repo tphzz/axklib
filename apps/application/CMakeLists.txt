@@ -84,7 +84,7 @@ add_library(axk_application STATIC src/alteration_journal.cpp src/alteration_jou
                                    src/write_manifest_support.cpp src/write_operations.cpp src/write_plan_support.cpp)
 add_library(axklib::application ALIAS axk_application)
 target_sources(axk_application PRIVATE src/read_diagnostics.cpp src/image_audition_access.cpp src/operation_read_scheduling.cpp src/image_read_jobs.cpp)
-target_sources(axk_application PRIVATE src/operation_job_admission.cpp src/job_submission.cpp)
+target_sources(axk_application PRIVATE src/operation_job_admission.cpp src/job_output_flusher.cpp src/job_submission.cpp)
 target_sources(axk_application PRIVATE src/image_document_discovery.cpp src/image_document_browsing.cpp src/native_document_snapshot.cpp
   src/session_formats.cpp
   src/conversion_plan_store.cpp src/conversion_operations.cpp src/conversion_sources.cpp src/conversion_inspection.cpp src/companion_source_resolution.cpp src/companion_source_resolution_a_series.cpp src/prepared_session_commit.cpp

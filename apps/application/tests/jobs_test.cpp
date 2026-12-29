@@ -1117,6 +1117,19 @@ TEST(JobManager, FlushesBufferedConsoleOutputAutomaticallyAfterIdleIntervalWhile
     EXPECT_EQ(streamed[2].text, "startup-3");
 }
 
+TEST(JobManager, IdleLifecycleAndRepeatedShutdownDrainCleanlyWithoutSubmittedJobs) {
+    auto registry = test_registry([](const nlohmann::json &, const axk::app::OperationContext &) {
+        return axk::app::Result<nlohmann::json>{nlohmann::json{{"ok", true}}};
+    });
+    for (int iteration = 0; iteration < 16; ++iteration) {
+        axk::app::JobManager jobs{registry, 1U, 1U, 4U, 8U};
+        if (iteration % 2 == 0) {
+            jobs.shutdown();
+            jobs.shutdown();
+        }
+    }
+}
+
 TEST(JobManager, SanitizesInvalidUtf8AndTruncatesMultiByteLinesSafelyForJsonDump) {
     auto registry = test_registry([&](const nlohmann::json &, const axk::app::OperationContext &context) {
         if (context.output) {

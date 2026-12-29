@@ -115,15 +115,21 @@ struct axk::app::JobManager::Impl {
           maximum_replay(std::max<std::size_t>(replay_events_per_job, 1U)),
           maximum_jobs(std::max<std::size_t>(maximum_retained_jobs, 1U)), retention(retention),
           now(std::move(now_function)), uploads(upload_store), path_reservations(reservations),
-          output_flusher(now, kOutputFlushInterval) {
-        output_flusher.start([this](const std::shared_ptr<Record> &record) { flush_pending_output(record); });
+          output_flusher(now, kOutputFlushInterval, [this](const std::shared_ptr<void> &raw) {
+              flush_pending_output(std::static_pointer_cast<Record>(raw));
+          }) {
         const auto readers = std::max<std::size_t>(read_worker_count, 1U);
         const auto writers = std::max<std::size_t>(write_worker_count, 1U);
         workers.reserve(readers + writers);
-        for (std::size_t index = 0; index < readers; ++index)
-            workers.emplace_back([this] { worker_loop(OperationClass::read); });
-        for (std::size_t index = 0; index < writers; ++index)
-            workers.emplace_back([this] { worker_loop(OperationClass::write); });
+        try {
+            for (std::size_t index = 0; index < readers; ++index)
+                workers.emplace_back([this] { worker_loop(OperationClass::read); });
+            for (std::size_t index = 0; index < writers; ++index)
+                workers.emplace_back([this] { worker_loop(OperationClass::write); });
+        } catch (...) {
+            shutdown();
+            throw;
+        }
     }
 
     ~Impl() { shutdown(); }
@@ -665,8 +671,6 @@ struct axk::app::JobManager::Impl {
     std::function<void()> before_running_claim;
     std::function<void()> before_queue_publication;
     std::function<void(std::string_view)> before_terminal_cleanup;
-    job_runtime_detail::OutputFlushScheduler<Record> output_flusher;
-    std::vector<std::thread> workers;
     SubscriptionId next_subscription{1U};
     std::atomic_bool stopping{};
     std::atomic<std::uint64_t> submitted_jobs{};
@@ -681,4 +685,6 @@ struct axk::app::JobManager::Impl {
     std::atomic<std::uint64_t> total_execution_ms{};
     std::atomic<std::uint64_t> total_phase_duration_ms{};
     std::atomic<std::uint64_t> total_cancellation_latency_ms{};
+    job_runtime_detail::OutputFlushScheduler output_flusher;
+    std::vector<std::thread> workers;
 };
