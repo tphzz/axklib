@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -139,6 +140,31 @@ int run_fake_cwm(int argc, char **argv) {
                 std::cerr << "Failed to copy fixture HDS: " << ec.message() << "\n";
                 return 1;
             }
+        }
+    } else if (get_env("AXK_FAKE_CWM_WRAP_IN_STEM_DIR").value_or("") == "1") {
+        // Mirror real ConvertWithMoss 22.2.0: write output under <dest>/<input_stem>/<program>/ with default umask.
+        const std::filesystem::path input_path{positional.front()};
+        const auto stem_dir = dest_dir / input_path.stem();
+        const auto prog_dir = stem_dir / "Pgm 001";
+        std::filesystem::create_directories(prog_dir, ec);
+        if (ec) {
+            std::cerr << "Failed to create wrapped export directory: " << ec.message() << "\n";
+            return 1;
+        }
+        std::filesystem::permissions(stem_dir,
+                                     std::filesystem::perms::owner_all | std::filesystem::perms::group_read |
+                                         std::filesystem::perms::group_exec | std::filesystem::perms::others_read |
+                                         std::filesystem::perms::others_exec,
+                                     std::filesystem::perm_options::replace, ec);
+        if (ec) {
+            std::cerr << "Failed to set wrapped export directory permissions: " << ec.message() << "\n";
+            return 1;
+        }
+        std::ofstream out(prog_dir / ("Pgm 001." + dest_fmt), std::ios::binary);
+        out << "source=" << source_fmt << "\ndest=" << dest_fmt << "\nwrapped=1\n";
+        if (!out) {
+            std::cerr << "Failed to write wrapped export output file\n";
+            return 1;
         }
     } else {
         std::ofstream out(dest_dir / ("exported." + dest_fmt), std::ios::binary);

@@ -379,6 +379,83 @@ TEST(ConvertWithMossOperationsTest, ExportsVolumeToWorkspaceAndDownloadArchiveVi
     EXPECT_EQ(remaining_run_dirs, 0U);
 }
 
+TEST(ConvertWithMossOperationsTest, ExportsWrappedNonPrivateStemSubdirectoryToDownloadAndWorkspace) {
+    const ScopedEnv mode_env{"AXK_FAKE_CWM_MODE", "1"};
+    const ScopedEnv wrap_env{"AXK_FAKE_CWM_WRAP_IN_STEM_DIR", "1"};
+    ConvertWithMossTestHarness harness{"export_wrapped_stem"};
+
+    const auto source_hds = harness.workspace_dir_ / "source.hds";
+    std::filesystem::copy_file(fixture_hds_path(), source_hds);
+
+    axk::app::OperationContext ctx;
+    ctx.owner_id = "loopback";
+    ctx.request_id = "req-wrapped-export";
+
+    const auto opened = harness.registry_.invoke(
+        "images.open",
+        {{"sources", Json::array({{{"kind", "FILE"}, {"file", {{"rootId", "ws1"}, {"relativePath", "source.hds"}}}}})},
+         {"accessMode", "READ_ONLY"}},
+        ctx);
+    ASSERT_TRUE(opened.has_value()) << opened.error().message;
+    const std::string image_id = opened->at("imageId").get<std::string>();
+    const std::string document_id = opened->at("documents").at(0).at("id").get<std::string>();
+    const std::uint64_t revision = opened->at("revision").get<std::uint64_t>();
+
+    const auto root_page = harness.images_.content({image_id, document_id}, "loopback", 50U);
+    ASSERT_TRUE(root_page.has_value());
+    ASSERT_FALSE(root_page->items.empty());
+    const auto part_page =
+        harness.images_.content({image_id, document_id}, "loopback", 50U, std::nullopt, root_page->items.front().id);
+    ASSERT_TRUE(part_page.has_value());
+    ASSERT_FALSE(part_page->items.empty());
+    const std::string volume_id = part_page->items.front().id;
+
+    // 1. DOWNLOAD archive must restrict unwrapped ConvertWithMoss output/<stem> permissions to 0700 and archive it.
+    const Json dl_export_req{
+        {"imageId", image_id},
+        {"documentId", document_id},
+        {"expectedRevision", revision},
+        {"destinationFormat", "sfz"},
+        {"roots", Json::array({{{"kind", "VOLUME"}, {"contentId", volume_id}}})},
+        {"destination", {{"kind", "DOWNLOAD"}, {"directoryName", "WrappedExport"}}},
+    };
+    const auto dl_res = harness.registry_.invoke("images.convert_with_moss_export", dl_export_req, ctx);
+    ASSERT_TRUE(dl_res.has_value()) << dl_res.error().code << ": " << dl_res.error().message;
+    EXPECT_EQ(dl_res->at("destination"), "DOWNLOAD");
+    EXPECT_EQ(dl_res->at("fileCount"), 1U);
+    const std::string archive_id = dl_res->at("download").at("archiveId").get<std::string>();
+    ASSERT_FALSE(archive_id.empty());
+    auto opened_archive = harness.downloads_.open({archive_id}, "loopback");
+    ASSERT_TRUE(opened_archive.has_value()) << opened_archive.error().message;
+    EXPECT_EQ(opened_archive->snapshot.entry_count, std::size_t{2U});
+    ASSERT_GT(opened_archive->snapshot.size_bytes, std::uint64_t{1024U});
+    std::vector<std::byte> tar_bytes(static_cast<std::size_t>(opened_archive->snapshot.size_bytes));
+    ASSERT_TRUE(opened_archive->reader->read_exact_at(0U, tar_bytes));
+    const auto tar_header_name = [&](std::size_t offset) {
+        const std::string_view raw{reinterpret_cast<const char *>(tar_bytes.data() + offset), 100U};
+        const auto nul = raw.find('\0');
+        return std::string{nul == std::string_view::npos ? raw : raw.substr(0U, nul)};
+    };
+    EXPECT_EQ(tar_header_name(0U), "Pgm 001");
+    EXPECT_EQ(tar_header_name(512U), "Pgm 001/Pgm 001.sfz");
+
+    // 2. WORKSPACE export unwraps output/<stem> cleanly into the destination folder.
+    const Json ws_export_req{
+        {"imageId", image_id},
+        {"documentId", document_id},
+        {"expectedRevision", revision},
+        {"destinationFormat", "sfz"},
+        {"roots", Json::array({{{"kind", "VOLUME"}, {"contentId", volume_id}}})},
+        {"destination",
+         {{"kind", "WORKSPACE"},
+          {"output", {{"rootId", "ws1"}, {"relativePath", "WrappedWorkspace"}}},
+          {"overwrite", false}}},
+    };
+    const auto ws_res = harness.registry_.invoke("images.convert_with_moss_export", ws_export_req, ctx);
+    ASSERT_TRUE(ws_res.has_value()) << ws_res.error().code << ": " << ws_res.error().message;
+    EXPECT_TRUE(std::filesystem::exists(harness.workspace_dir_ / "WrappedWorkspace" / "Pgm 001" / "Pgm 001.sfz"));
+}
+
 TEST(ConvertWithMossOperationsTest, CompiledMultiProgramSelectionDeduplicatesSharedWavesAndRejectsCrossImageSelection) {
     TempWorkspace temp{"compiled_selection"};
     const auto wav_path = temp.root / "shared.wav";

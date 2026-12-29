@@ -312,7 +312,8 @@ std::filesystem::path select_publish_root(const std::filesystem::path &output_di
     }
     if (!ec && top_level.size() == 1U) {
         std::error_code dir_ec;
-        if (std::filesystem::is_directory(top_level.front(), dir_ec) && !dir_ec &&
+        const auto status = std::filesystem::symlink_status(top_level.front(), dir_ec);
+        if (!dir_ec && std::filesystem::is_directory(status) && !std::filesystem::is_symlink(status) &&
             axk::text::path_to_utf8(top_level.front().filename()) == synthetic_stem) {
             return top_level.front();
         }
@@ -473,7 +474,12 @@ Result<void> bind_export_operation(OperationRegistry &registry, const Sandbox &s
                 if (!cli_outcome)
                     return std::unexpected(cli_outcome.error());
 
-                const auto publish_root = select_publish_root(output_dir, bundle->default_stem);
+                const auto publish_root =
+                    select_publish_root(output_dir, axk::text::path_to_utf8(populated_hds->stem()));
+                if (publish_root != output_dir) {
+                    if (auto restricted = detail::restrict_private_directory(publish_root); !restricted)
+                        return std::unexpected(restricted.error());
+                }
                 const std::size_t file_count = count_regular_files(publish_root);
                 if (file_count == 0U) {
                     return std::unexpected(

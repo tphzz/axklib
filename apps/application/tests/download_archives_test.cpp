@@ -24,6 +24,7 @@
 
 #include "axklib/application/download_archives.hpp"
 #include "axklib/io.hpp"
+#include "private_storage.hpp"
 
 namespace {
 
@@ -425,6 +426,31 @@ TEST_F(DownloadArchiveStoreTest, CountsAndArchivesWideEmptyDirectoryTrees) {
         offset += 512U + static_cast<std::size_t>((size + 511U) / 512U) * 512U;
     }
     EXPECT_EQ(directory_headers, 2U);
+}
+
+TEST_F(DownloadArchiveStoreTest, RestrictPrivateDirectoryTightensPermissionsAndRejectsSymlinks) {
+    const auto target = root_ / "restrict-target";
+    std::filesystem::create_directories(target);
+#if !defined(_WIN32)
+    constexpr auto mode_0755 = std::filesystem::perms::owner_all | std::filesystem::perms::group_read |
+                               std::filesystem::perms::group_exec | std::filesystem::perms::others_read |
+                               std::filesystem::perms::others_exec;
+    std::filesystem::permissions(target, mode_0755, std::filesystem::perm_options::replace);
+    const auto link = root_ / "restrict-link";
+    std::filesystem::create_directory_symlink(target, link);
+
+    const auto link_result = axk::app::detail::restrict_private_directory(link);
+    EXPECT_FALSE(link_result.has_value());
+    EXPECT_EQ(std::filesystem::status(target).permissions() & std::filesystem::perms::all, mode_0755);
+
+    const auto restricted = axk::app::detail::restrict_private_directory(target);
+    ASSERT_TRUE(restricted.has_value()) << restricted.error().message;
+    EXPECT_EQ(std::filesystem::status(target).permissions() & std::filesystem::perms::all,
+              std::filesystem::perms::owner_all);
+#else
+    const auto restricted = axk::app::detail::restrict_private_directory(target);
+    ASSERT_TRUE(restricted.has_value()) << restricted.error().message;
+#endif
 }
 
 } // namespace
