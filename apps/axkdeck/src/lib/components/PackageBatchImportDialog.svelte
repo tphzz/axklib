@@ -1,6 +1,6 @@
 <script lang="ts">
     import { tick } from 'svelte';
-    import { importCapacityGroups, isImportSpaceConflict } from '../importCapacity';
+    import { importCapacityGroups } from '../importCapacity';
     import ImportCapacityIssues from './ImportCapacityIssues.svelte';
     import type { ImportCompletion } from '../../features/import/importCompletion.svelte';
     import {
@@ -8,12 +8,12 @@
         compiledSelectionExceedsLimit,
         filterBatchItems,
         isCompiledConvertWithMossSelection,
-        maxCompiledStagedItemsPerImage,
     } from '../../features/import/packageBatchPlanning';
     import type {
         BatchPackageItem,
         ConvertWithMossReviewGranularity,
         PackageBatchDestinationStrategy,
+        PackageBatchErrorStage,
         StagedConvertWithMossOrigin,
     } from '../../features/import/packageBatchTypes';
     import type {
@@ -21,26 +21,28 @@
         ImportPartitionOption,
         ImportVolumeOption,
     } from '../../features/import/packageDestinations';
-    import { formatStoredSize } from '../formatBytes';
     import { modal } from '../modal';
     import type { ImageSessionPackageImportPlan, PackageOpaqueSequenceDecision } from '../transport';
     import ConvertWithMossStagedHeader from './ConvertWithMossStagedHeader.svelte';
     import Icon from './Icon.svelte';
     import ImportSourceChoice from './ImportSourceChoice.svelte';
     import PackageBatchConflictControls from './PackageBatchConflictControls.svelte';
+    import PackageBatchConflictsCard from './PackageBatchConflictsCard.svelte';
     import PackageBatchDestinationChooser from './PackageBatchDestinationChooser.svelte';
+    import PackageBatchErrorCallout from './PackageBatchErrorCallout.svelte';
     import ImportCapacityControl from './ImportCapacityControl.svelte';
     import PackageBatchFilterBar from './PackageBatchFilterBar.svelte';
     import PackageBatchItemsTable from './PackageBatchItemsTable.svelte';
+    import PackageBatchSequenceDecisions from './PackageBatchSequenceDecisions.svelte';
+    import {
+        formatBatchSummaryDetail,
+        isBatchRecoveryPhase,
+        resolveBatchCalloutState,
+        resolveBatchFooterState,
+        resolveBatchPlanConflicts,
+        resolveDisplayPlan,
+    } from './packageBatchDialogState';
 
-    const renameConflictCodes = new Set([
-        'SFS_NAME_CONFLICT',
-        'SFS_TARGET_NAME_AMBIGUOUS',
-        'FAT12_NAME_CONFLICT',
-        'FAT12_TARGET_NAME_AMBIGUOUS',
-        'ISO9660_NAME_CONFLICT',
-        'ISO9660_TARGET_NAME_AMBIGUOUS',
-    ]);
     const filterThreshold = 8;
 
     interface Props {
@@ -71,6 +73,7 @@
         totalFiles: number;
         progress: number;
         error: string;
+        errorStage?: PackageBatchErrorStage | null;
         onchooseworkspace: () => void;
         onchooselocal: () => void;
         ondestinationstrategy: (strategy: PackageBatchDestinationStrategy) => void;
@@ -125,6 +128,7 @@
         totalFiles,
         progress,
         error,
+        errorStage = null,
         onchooseworkspace,
         onchooselocal,
         ondestinationstrategy,
@@ -147,7 +151,7 @@
         onconfirm,
     }: Props = $props();
     let batchPackageContent = $state<HTMLDivElement>();
-    let batchResults = $state<HTMLElement>();
+    let batchResultsScroll = $state<HTMLDivElement>();
 
     const busy = $derived(status === 'loading' || status === 'planning' || status === 'applying');
     const locked = $derived(completion.phase !== 'refresh-failed' && (completion.locked || status === 'applying'));
@@ -171,22 +175,9 @@
     const currentSelectionKey = $derived(
         batchSelectionPlanKey(stagedConvertWithMossOrigin, destinationStrategy, selectedItems),
     );
-    const displayPlan = $derived.by(() => {
-        if (!plan) return null;
-        if (plannedSelectionKey !== null) {
-            if (plannedSelectionKey !== currentSelectionKey) return null;
-            const expectedCount = plannedPackages.length > 0 ? plannedPackages.length : selectedItems.length;
-            return plan.packages.length === expectedCount ? plan : null;
-        }
-        if (plan.packages.length !== selectedItems.length) return null;
-        return plan.packages.every(
-            (summary, packageIndex) =>
-                summary.packageIndex === packageIndex &&
-                summary.packageId === selectedItems[packageIndex]?.summary.packageId,
-        )
-            ? plan
-            : null;
-    });
+    const displayPlan = $derived(
+        resolveDisplayPlan({ plan, plannedSelectionKey, currentSelectionKey, plannedPackages, selectedItems }),
+    );
     const conflictItems = $derived(
         displayPlan && plannedPackages.length === displayPlan.packages.length ? plannedPackages : selectedItems,
     );
@@ -230,85 +221,63 @@
     const itemNounPlural = $derived(
         cwmGranularity === 'programs' ? 'programs' : cwmGranularity === 'volumes' ? 'volumes' : 'packages',
     );
-    const summaryDetail = $derived.by(() => {
-        if (compiledCwmShared) {
-            if (selectedCount === 0) {
-                return `Select ${itemNounPlural} below to compile into one deduplicated package`;
-            }
-            const bundleNoun = compiledBundleCount === 1 ? 'package' : 'packages';
-            const destSuffix = destinationVolumeName ? ` for ${destinationVolumeName}` : '';
-            const estimateNote = displayPlan ? '' : ' (estimated before deduplication)';
-            return `Compiled into ${compiledBundleCount} deduplicated ${bundleNoun}${destSuffix} · ${totalObjects} objects · ${formatStoredSize(totalPayload)}${estimateNote}`;
-        }
-        return `${
-            destinationStrategy === 'separate'
-                ? `${selectedCount} volume${selectedCount === 1 ? '' : 's'} will be created`
-                : `${selectedCount} package${selectedCount === 1 ? '' : 's'} will be imported into one volume`
-        } · ${totalObjects} objects · ${formatStoredSize(totalPayload)}`;
-    });
-    const placementNodes = $derived(
-        new Set(
-            displayPlan?.programSlotPlacements.flatMap((placement) =>
-                placement.mappings.map((mapping) => `${mapping.packageIndex}:${mapping.nodeId}`),
-            ) ?? [],
-        ),
+    const summaryDetail = $derived(
+        formatBatchSummaryDetail({
+            compiledCwmShared,
+            compiledBundleCount,
+            destinationStrategy,
+            destinationVolumeName,
+            selectedCount,
+            itemNounPlural,
+            hasDisplayPlan: Boolean(displayPlan),
+            totalObjects,
+            totalPayload,
+        }),
     );
-    const actionableRenameNodes = $derived(
-        new Set(
-            displayPlan?.actions
-                .filter((action) => action.actions.includes('CONFLICT'))
-                .map((action) => `${action.packageIndex}:${action.nodeId}`) ?? [],
-        ),
-    );
-    const visibleConflicts = $derived(
-        displayPlan?.conflicts.filter(
-            (conflict) =>
-                !isImportSpaceConflict(conflict) &&
-                conflict.code !== 'OPAQUE_SEQUENCE_DECISION_REQUIRED' &&
-                conflict.code !== 'SFS_RECORD_CAPACITY_EXHAUSTED' &&
-                !(
-                    renameConflictCodes.has(conflict.code) &&
-                    (placementNodes.has(`${conflict.packageIndex}:${conflict.nodeId}`) ||
-                        actionableRenameNodes.has(`${conflict.packageIndex}:${conflict.nodeId}`))
-                ),
-        ) ?? [],
-    );
+    const planConflicts = $derived(resolveBatchPlanConflicts(displayPlan));
+    const visibleConflicts = $derived(planConflicts.visibleConflicts);
     const capacityGroups = $derived(importCapacityGroups(displayPlan?.conflicts ?? [], partitionOptions));
-    const showResults = $derived(
-        Boolean(error) ||
-            (Boolean(displayPlan) &&
-                (capacityGroups.length > 0 ||
-                    visibleConflicts.length > 0 ||
-                    actionableRenameNodes.size > 0 ||
-                    (displayPlan?.opaqueSequences.length ?? 0) > 0 ||
-                    (displayPlan?.programSlotPlacements.length ?? 0) > 0)),
+    const calloutState = $derived(
+        resolveBatchCalloutState({
+            completionPhase: completion.phase,
+            completionMessage: completion.message,
+            error,
+            errorStage,
+            status,
+            itemCount: items.length,
+        }),
     );
-    const footerStatus = $derived.by(() => {
-        if (status === 'loading') return 'Preparing packages…';
-        if (status === 'planning') return 'Reviewing import';
-        if (status === 'applying') return 'Importing packages…';
-        if (error) return 'Import failed';
-        if (hasUnvalidatedChanges) {
-            if (selectedCount === 0) return `Select at least one ${itemNounSingular}`;
-            if (compiledSelectionTooLarge) {
-                return `Select at most ${maxCompiledStagedItemsPerImage} ${itemNounPlural} per image, or switch to Volumes`;
-            }
-            return displayPlan ? 'Review import issues' : 'Review changes before importing';
-        }
-        if (plan && plan.capacity.target !== completion.capacity.target) {
-            return selectedCount === 0 ? `Select at least one ${itemNounSingular}` : 'Review changes before importing';
-        }
-        if (visibleConflicts.length > 0) {
-            return `${visibleConflicts.length} issue${visibleConflicts.length === 1 ? '' : 's'} prevent import`;
-        }
-        if (canImport) return 'Ready to import';
-        if (plan) return 'Review import issues';
-        return 'Choose packages to import';
-    });
-
-    function opaqueKey(itemId: string, nodeId: string): string {
-        return `${itemId}:${nodeId}`;
-    }
+    const hasScrollableResults = $derived(
+        Boolean(displayPlan) &&
+            (capacityGroups.length > 0 ||
+                visibleConflicts.length > 0 ||
+                planConflicts.actionableRenameCount > 0 ||
+                (displayPlan?.opaqueSequences.length ?? 0) > 0 ||
+                (displayPlan?.programSlotPlacements.length ?? 0) > 0),
+    );
+    const showResults = $derived(Boolean(calloutState) || hasScrollableResults);
+    const showPinnedResults = $derived(
+        !(items.length === 0 && status === 'choosing') && status !== 'loading' && showResults,
+    );
+    const footerState = $derived(
+        resolveBatchFooterState({
+            completionPhase: completion.phase,
+            completionMessage: completion.message,
+            completionCapacityTarget: completion.capacity.target,
+            status,
+            busy,
+            calloutState,
+            hasUnvalidatedChanges,
+            selectedCount,
+            compiledSelectionTooLarge,
+            itemNounSingular,
+            itemNounPlural,
+            displayPlan,
+            plan,
+            visibleConflictCount: visibleConflicts.length,
+            canImport,
+        }),
+    );
 
     function toggleVisibleItems(selected: boolean): void {
         const ids = visibleItems.map((item) => item.id);
@@ -329,7 +298,7 @@
         if (error) return;
         const tableRows = batchPackageContent?.querySelector<HTMLElement>('.batch-table-rows');
         if (tableRows) tableRows.scrollTop = 0;
-        if (batchResults) batchResults.scrollTop = 0;
+        if (batchResultsScroll) batchResultsScroll.scrollTop = 0;
     }
 </script>
 
@@ -351,18 +320,27 @@
             >
         </header>
 
-        <div class="batch-package-content" bind:this={batchPackageContent}>
+        <div class="batch-package-content" class:has-results={showPinnedResults} bind:this={batchPackageContent}>
             {#if items.length === 0 && status === 'choosing'}
-                <ImportSourceChoice
-                    label="Package sources"
-                    heading="Choose packages"
-                    description="Import portable axklib packages or A3K archives into the open SFS image."
-                    workspaceDetail="Select one or more package files"
-                    computerDetail="Select local package files and upload them"
-                    computerAvailable={desktop}
-                    {onchooseworkspace}
-                    {onchooselocal}
-                />
+                <div class="batch-choosing-body">
+                    <ImportSourceChoice
+                        label="Package sources"
+                        heading="Choose packages"
+                        description="Import portable axklib packages or A3K archives into the open SFS image."
+                        workspaceDetail="Select one or more package files"
+                        computerDetail="Select local package files and upload them"
+                        computerAvailable={desktop}
+                        {onchooseworkspace}
+                        {onchooselocal}
+                    />
+                    {#if calloutState}
+                        <PackageBatchErrorCallout
+                            variant={calloutState.variant}
+                            message={calloutState.message}
+                            canCheck={completion.canCheck}
+                        />
+                    {/if}
+                </div>
             {:else if status === 'loading'}
                 <section class="batch-progress" aria-live="polite">
                     <strong>Preparing packages</strong>
@@ -433,121 +411,94 @@
                     />
                 {/if}
 
-                <div class="batch-workspace">
-                    <div class="batch-table-region">
-                        <PackageBatchItemsTable
-                            {items}
-                            {visibleItems}
-                            plan={displayPlan}
-                            {cwmGranularity}
-                            {destinationStrategy}
-                            {destinationVolumeName}
-                            {volumeNames}
-                            {hasUnvalidatedChanges}
-                            {busy}
-                            {onrenamevolume}
-                            {ontoggleselected}
-                            {ontoggleall}
-                            ontogglevisible={toggleVisibleItems}
-                        />
-                    </div>
-
-                    {#if showResults}
-                        <section class="batch-results" aria-label="Import results" bind:this={batchResults}>
-                            <ImportCapacityIssues groups={capacityGroups} />
-                            {#if displayPlan?.opaqueSequences.length}
-                                <section class="batch-sequence-decisions" aria-label="Sequence decisions">
-                                    {#each displayPlan.opaqueSequences as sequence (`${sequence.packageIndex}:${sequence.nodeId}`)}
-                                        {@const packageIndex = sequence.packageIndex ?? 0}
-                                        {@const item = conflictItems[packageIndex]}
-                                        {@const selected = item
-                                            ? (opaqueSequenceActions[opaqueKey(item.id, sequence.nodeId)] ??
-                                              sequence.action)
-                                            : sequence.action}
-                                        {#if item}<fieldset>
-                                                <legend
-                                                    >Sequence “{sequence.name || 'Unnamed'}” could not be decoded</legend
-                                                >
-                                                <small
-                                                    >Choose whether to preserve its original bytes or leave it out.</small
-                                                >
-                                                <label>
-                                                    <input
-                                                        type="radio"
-                                                        name={`batch-sequence-${packageIndex}-${sequence.nodeId}`}
-                                                        checked={selected === 'PRESERVE_UNCHANGED'}
-                                                        disabled={busy}
-                                                        onchange={() =>
-                                                            onopaquesequenceaction(
-                                                                item.id,
-                                                                sequence.nodeId,
-                                                                'PRESERVE_UNCHANGED',
-                                                            )}
-                                                    />
-                                                    Preserve unchanged
-                                                </label>
-                                                <label>
-                                                    <input
-                                                        type="radio"
-                                                        name={`batch-sequence-${packageIndex}-${sequence.nodeId}`}
-                                                        checked={selected === 'SKIP'}
-                                                        disabled={busy}
-                                                        onchange={() =>
-                                                            onopaquesequenceaction(item.id, sequence.nodeId, 'SKIP')}
-                                                    />
-                                                    Skip Sequence
-                                                </label>
-                                            </fieldset>{/if}
-                                    {/each}
-                                </section>
-                            {/if}
-
-                            {#if displayPlan}
-                                <PackageBatchConflictControls
-                                    items={conflictItems}
-                                    plan={displayPlan}
-                                    {renames}
-                                    {programSlots}
-                                    disabled={busy}
-                                    {onrename}
-                                    {onprogramslot}
-                                    {onprogramstart}
-                                />
-                            {/if}
-
-                            {#if visibleConflicts.length > 0}
-                                <section class="batch-conflicts" role="alert">
-                                    <strong
-                                        >{visibleConflicts.length} issue{visibleConflicts.length === 1 ? '' : 's'} prevent
-                                        import</strong
-                                    >
-                                    {#each visibleConflicts as conflict (`${conflict.packageIndex}:${conflict.code}:${conflict.nodeId}`)}
-                                        <p>{conflict.message}</p>
-                                    {/each}
-                                </section>
-                            {/if}
-                            {#if error}<p class="dialog-error" role="alert">{error}</p>{/if}
-                        </section>
-                    {/if}
+                <div class="batch-table-region">
+                    <PackageBatchItemsTable
+                        {items}
+                        {visibleItems}
+                        plan={displayPlan}
+                        {cwmGranularity}
+                        {destinationStrategy}
+                        {destinationVolumeName}
+                        {volumeNames}
+                        {hasUnvalidatedChanges}
+                        {busy}
+                        {onrenamevolume}
+                        {ontoggleselected}
+                        {ontoggleall}
+                        ontogglevisible={toggleVisibleItems}
+                    />
                 </div>
             {/if}
         </div>
 
+        {#if showPinnedResults}
+            <section class="batch-results" class:has-callout={Boolean(calloutState)} aria-label="Import results">
+                {#if calloutState}
+                    <PackageBatchErrorCallout
+                        variant={calloutState.variant}
+                        message={calloutState.message}
+                        canCheck={completion.canCheck}
+                    />
+                {/if}
+                {#if hasScrollableResults}
+                    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Bounded scrollable results area must be keyboard scrollable.) -->
+                    <div
+                        class="batch-results-scroll"
+                        tabindex="0"
+                        aria-label="Import details"
+                        bind:this={batchResultsScroll}
+                    >
+                        <ImportCapacityIssues groups={capacityGroups} />
+                        {#if displayPlan?.opaqueSequences.length}
+                            <PackageBatchSequenceDecisions
+                                sequences={displayPlan.opaqueSequences}
+                                {conflictItems}
+                                {opaqueSequenceActions}
+                                {busy}
+                                {onopaquesequenceaction}
+                            />
+                        {/if}
+
+                        {#if displayPlan}
+                            <PackageBatchConflictControls
+                                items={conflictItems}
+                                plan={displayPlan}
+                                {renames}
+                                {programSlots}
+                                disabled={busy}
+                                {onrename}
+                                {onprogramslot}
+                                {onprogramstart}
+                            />
+                        {/if}
+
+                        {#if visibleConflicts.length > 0}
+                            <PackageBatchConflictsCard conflicts={visibleConflicts} {conflictItems} />
+                        {/if}
+                    </div>
+                {/if}
+            </section>
+        {/if}
+
         <footer class="dialog-footer">
             <p
-                class:error-status={Boolean(error)}
-                class="dialog-footer-status"
+                class="dialog-footer-status batch-footer-status"
+                class:error-status={footerState.tone === 'danger'}
+                class:warning-status={footerState.tone === 'warning'}
                 role="status"
-                title={footerStatus}
+                title={footerState.text}
                 aria-live="polite"
             >
-                {completion.message || footerStatus}
+                {#if footerState.tone !== 'default'}
+                    <Icon name="triangle-alert" size={12} class="batch-footer-status-icon" />
+                {/if}
+                <span class="batch-footer-status-text">{footerState.text}</span>
             </p>
             <div class="dialog-footer-actions">
                 <button class="secondary-button" type="button" disabled={locked} onclick={oncancel}
                     >{completion.phase === 'refresh-failed' ? 'Close' : 'Cancel'}</button
                 >
-                {#if ['unconfirmed', 'checking', 'refresh-failed', 'refreshing'].includes(completion.phase)}
+                {#if isBatchRecoveryPhase(completion.phase)}
                     <button
                         class="primary-button"
                         type="button"
@@ -599,6 +550,14 @@
         padding: 8px 12px;
     }
 
+    .batch-package-content.has-results {
+        overflow-y: auto;
+    }
+
+    .batch-package-content.has-results .batch-table-region {
+        min-height: 156px;
+    }
+
     .batch-progress,
     .batch-summary {
         display: flex;
@@ -625,73 +584,108 @@
         gap: 4px;
     }
 
-    .batch-summary small,
-    .batch-sequence-decisions small {
+    .batch-summary small {
         color: var(--color-text-muted);
         font-size: var(--dialog-metadata-font-size);
     }
 
-    .batch-workspace,
     .batch-table-region {
         display: grid;
-        min-height: 0;
-    }
-
-    .batch-workspace {
-        flex: 1;
-        grid-template-rows: minmax(140px, 1fr) auto;
-        gap: 8px;
-    }
-
-    .batch-table-region {
+        flex: 1 1 auto;
+        min-height: 140px;
         overflow: hidden;
     }
 
-    .batch-results {
-        max-height: min(220px, 30vh);
-        overflow-y: auto;
-        border-top: 1px solid var(--color-border);
-        padding-top: 8px;
-    }
-
-    .batch-sequence-decisions,
-    .batch-conflicts {
-        display: grid;
+    .batch-choosing-body {
+        display: flex;
+        flex-direction: column;
         gap: 10px;
-        padding: 10px;
-        border: 1px solid color-mix(in srgb, var(--color-warning) 50%, transparent);
-        border-radius: 6px;
-        background: color-mix(in srgb, var(--color-warning) 10%, transparent);
+        min-height: 0;
+        overflow-y: auto;
     }
 
-    .batch-sequence-decisions fieldset {
+    .batch-results {
+        display: flex;
+        flex: none;
+        flex-direction: column;
+        gap: 8px;
+        min-height: 0;
+        overflow: hidden;
+        border-top: 1px solid var(--color-border);
+        padding: 8px 12px;
+    }
+
+    .batch-results-scroll {
         display: grid;
         gap: 8px;
-        border: 0;
-        padding: 0;
+        flex: 1 1 auto;
+        min-height: 0;
+        max-height: min(180px, 26vh);
+        overflow-y: auto;
     }
 
-    .batch-sequence-decisions label {
+    .batch-results.has-callout .batch-results-scroll {
+        max-height: min(120px, 18vh);
+    }
+
+    .batch-results-scroll:focus-visible {
+        outline: 2px solid var(--state-focus);
+        outline-offset: -2px;
+        border-radius: 4px;
+    }
+
+    .batch-footer-status {
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: 6px;
     }
 
-    .batch-conflicts p {
-        margin: 0;
+    .batch-footer-status-text {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .batch-footer-status :global(.batch-footer-status-icon) {
+        flex-shrink: 0;
     }
 
     .error-status {
         color: var(--color-danger);
+        font-weight: 600;
+    }
+
+    .warning-status {
+        color: var(--color-warning);
+        font-weight: 600;
+    }
+
+    @media (forced-colors: active) {
+        .batch-results-scroll:focus-visible {
+            outline: 2px solid Highlight;
+        }
+        .batch-footer-status :global(.batch-footer-status-icon),
+        .error-status,
+        .warning-status {
+            color: CanvasText;
+        }
     }
 
     @media (max-height: 680px) {
         .batch-package-content {
             overflow-y: auto;
         }
-        .batch-workspace {
+        .batch-table-region {
             flex: 0 0 auto;
-            grid-template-rows: minmax(160px, 240px) auto;
+            height: min(220px, 34vh);
+            min-height: 140px;
+        }
+        .batch-results-scroll {
+            max-height: min(168px, 28vh);
+        }
+        .batch-results.has-callout .batch-results-scroll {
+            max-height: min(104px, 17vh);
         }
     }
 </style>

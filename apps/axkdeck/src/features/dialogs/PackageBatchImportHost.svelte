@@ -39,6 +39,7 @@
         totalFiles={workflow.request.totalFiles}
         progress={workflow.request.progress}
         error={workflow.request.error}
+        errorStage={workflow.request.errorStage}
         onchooseworkspace={() => void workflow.chooseWorkspace()}
         onchooselocal={() => void workflow.chooseLocal()}
         ondestinationstrategy={(strategy) => workflow.setDestinationStrategy(strategy)}

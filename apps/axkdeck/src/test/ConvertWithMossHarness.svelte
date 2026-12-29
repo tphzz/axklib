@@ -14,7 +14,11 @@
         buildStagedConvertWithMossItems,
         packageSummaryFromStagedItem,
     } from '../features/import/packageBatchSources';
-    import type { BatchPackageItem, ConvertWithMossReviewGranularity } from '../features/import/packageBatchTypes';
+    import type {
+        BatchPackageItem,
+        ConvertWithMossReviewGranularity,
+        PackageBatchErrorStage,
+    } from '../features/import/packageBatchTypes';
     import { ImportCompletion } from '../features/import/importCompletion.svelte';
     import { JobController } from '../features/jobs/actions';
     import ConvertWithMossImportSourceDialog from '../lib/components/ConvertWithMossImportSourceDialog.svelte';
@@ -33,7 +37,14 @@
         | 'progress-error'
         | 'batch-handoff'
         | 'batch-handoff-programs'
-        | 'batch-handoff-unselected';
+        | 'batch-handoff-unselected'
+        | 'batch-error-review'
+        | 'batch-error-apply'
+        | 'batch-error-unconfirmed'
+        | 'batch-error-refresh-failed'
+        | 'batch-error-choosing'
+        | 'batch-error-conflicts'
+        | 'batch-error-programs-combined';
 
     const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
     const mode = untrack(() => (params?.get('mode') as HarnessMode | null) ?? 'settings-available');
@@ -306,13 +317,103 @@
     };
 
     const batchCompletion = new ImportCompletion(
-        { waitForJob: async () => ({ jobId: 1, kind: 'import', status: 'completed' }) } as never,
-        new JobController({
-            waitForJob: async () => ({ jobId: 1, kind: 'import', status: 'completed' }),
-            cancelJob: async () => undefined,
-        } as never),
+        { waitForJob: async () => ({ jobId: 42, kind: 'import', status: 'completed' }) } as never,
+        mode === 'batch-error-unconfirmed'
+            ? ({
+                  run: async (start: () => Promise<unknown>) => {
+                      await start();
+                      throw new Error('Connection dropped while waiting for job #42');
+                  },
+              } as never)
+            : new JobController({
+                  waitForJob: async () => ({ jobId: 1, kind: 'import', status: 'completed' }),
+                  cancelJob: async () => undefined,
+              } as never),
     );
     batchCompletion.capacity.target = 'A3000';
+    if (mode === 'batch-error-unconfirmed') {
+        void batchCompletion.run(
+            async () => ({ jobId: 42, kind: 'import', status: 'running' }) as never,
+            async () => undefined,
+        );
+    } else if (mode === 'batch-error-refresh-failed') {
+        batchCompletion.phase = 'refresh-failed';
+        batchCompletion.message = 'Import saved; refresh failed: Timed out reloading image session';
+    }
+
+    const blockedVolumePlan: ImageSessionPackageImportPlan = {
+        ...volumePlan,
+        valid: false,
+        conflicts: [
+            {
+                code: 'PROGRAM_LIMIT_EXCEEDED',
+                message: 'Destination volume already has 128 programs; no free program slots remain in Strings.',
+                packageIndex: 0,
+                rootIndex: 0,
+                packageId: 'vol-1',
+                nodeId: 'prog-1',
+                partitionIndex: 0,
+                groupName: '',
+                volumeName: 'Orchestral-Library',
+                rawGroup: '',
+                rawVolume: '',
+            },
+            {
+                code: 'WAVE_ALLOCATION_EXCEEDED',
+                message: 'Referenced Wave Data payload exceeds maximum contiguous block allocation.',
+                packageIndex: null,
+                rootIndex: null,
+                packageId: '',
+                nodeId: '',
+                partitionIndex: 0,
+                groupName: '',
+                volumeName: '',
+                rawGroup: '',
+                rawVolume: '',
+            },
+        ],
+    };
+
+    const isBatchMode =
+        mode === 'batch-handoff' ||
+        mode === 'batch-handoff-programs' ||
+        mode === 'batch-handoff-unselected' ||
+        mode === 'batch-error-review' ||
+        mode === 'batch-error-apply' ||
+        mode === 'batch-error-unconfirmed' ||
+        mode === 'batch-error-refresh-failed' ||
+        mode === 'batch-error-choosing' ||
+        mode === 'batch-error-conflicts' ||
+        mode === 'batch-error-programs-combined';
+
+    const batchErrorText =
+        mode === 'batch-error-review' || mode === 'batch-error-programs-combined'
+            ? 'Package closure requires one known PROG_ASSIGNMENT_TO_SBNK relationship'
+            : mode === 'batch-error-apply'
+              ? 'Alteration journal storage is full — unable to stage rollback journal for Partition 1. Free at least 64 MiB in server state storage or import fewer items in one transaction.'
+              : mode === 'batch-error-unconfirmed' || mode === 'batch-error-refresh-failed'
+                ? batchCompletion.message
+                : mode === 'batch-error-choosing'
+                  ? 'Select at most 256 packages at once'
+                  : '';
+
+    const batchErrorStage: PackageBatchErrorStage | null =
+        mode === 'batch-error-review' || mode === 'batch-error-programs-combined'
+            ? 'review'
+            : mode === 'batch-error-apply' ||
+                mode === 'batch-error-unconfirmed' ||
+                mode === 'batch-error-refresh-failed'
+              ? 'apply'
+              : mode === 'batch-error-choosing'
+                ? 'choosing'
+                : null;
+
+    const batchStatus: 'choosing' | 'ready' | 'applying' =
+        mode === 'batch-error-choosing'
+            ? 'choosing'
+            : mode === 'batch-error-unconfirmed' || mode === 'batch-error-refresh-failed'
+              ? 'applying'
+              : 'ready';
 
     let sampleOutput = $state<'STEREO' | 'EFFECT1'>('STEREO');
     let libraryName = $state('Orchestral-Library');
@@ -321,11 +422,38 @@
     let programItems = $state<BatchPackageItem[]>(
         buildStagedConvertWithMossItems(1, 'staged-1', stagedPrograms, false).map((item, idx) => ({
             ...item,
-            selected: mode === 'batch-handoff-programs' ? idx < 4 : false,
+            selected: mode === 'batch-handoff-programs' || mode === 'batch-error-programs-combined' ? idx < 4 : false,
         })),
     );
+    const combinedProgramPlan: ImageSessionPackageImportPlan = {
+        ...blockedVolumePlan,
+        packages: [
+            {
+                packageIndex: 0,
+                packageId: 'cwm-bundle-0',
+                sourceVolumeName: 'Orchestral-Library',
+                destinationVolumeName: 'Strings',
+                objectCount: 56,
+                payloadBytes: 16384,
+                objectCounts: { programs: 4, sampleBanks: 4, samples: 24, waveData: 24, sequences: 0 },
+            },
+        ],
+    };
+    const combinedProgramSelectionKey = `cwm-shared:staged-1:programs:${stagedPrograms
+        .slice(0, 4)
+        .map((entry) => entry.stagedItemId)
+        .join(',')}`;
     let programFilterQuery = $state(mode === 'batch-handoff-programs' ? 'STR' : '');
-    let activeGranularity = $state<ConvertWithMossReviewGranularity>(mode === 'batch-handoff' ? 'volumes' : 'programs');
+    let activeGranularity = $state<ConvertWithMossReviewGranularity>(
+        mode === 'batch-handoff' ||
+            mode === 'batch-error-review' ||
+            mode === 'batch-error-apply' ||
+            mode === 'batch-error-unconfirmed' ||
+            mode === 'batch-error-refresh-failed' ||
+            mode === 'batch-error-conflicts'
+            ? 'volumes'
+            : 'programs',
+    );
 </script>
 
 <main class="fixture-stage">
@@ -417,25 +545,43 @@
             oncancel={() => undefined}
             onretry={() => undefined}
         />
-    {:else if mode === 'batch-handoff' || mode === 'batch-handoff-programs' || mode === 'batch-handoff-unselected'}
+    {:else if isBatchMode}
         <PackageBatchImportDialog
             completion={batchCompletion}
             onrecover={() => undefined}
             desktop={true}
-            canChangeSources={false}
-            stagedConvertWithMossOrigin={{
-                stagedImportId: 'staged-1',
-                sourceFormatLabel: 'Akai S1000 / S3000',
-                libraryName: 'Orchestral-Library',
-                volumes: stagedVolumes,
-                items: stagedPrograms,
-                granularity: activeGranularity,
-                warnings:
-                    mode === 'batch-handoff' ? ['Rounded 1 sample loop boundary to A-Series frame alignment'] : [],
-            }}
-            items={activeGranularity === 'volumes' ? volumeBatchItems : programItems}
+            canChangeSources={mode === 'batch-error-choosing'}
+            stagedConvertWithMossOrigin={mode === 'batch-error-choosing'
+                ? null
+                : {
+                      stagedImportId: 'staged-1',
+                      sourceFormatLabel: 'Akai S1000 / S3000',
+                      libraryName: 'Orchestral-Library',
+                      volumes: stagedVolumes,
+                      items: stagedPrograms,
+                      granularity: activeGranularity,
+                      warnings:
+                          mode === 'batch-handoff'
+                              ? ['Rounded 1 sample loop boundary to A-Series frame alignment']
+                              : [],
+                  }}
+            items={mode === 'batch-error-choosing'
+                ? []
+                : activeGranularity === 'volumes'
+                  ? volumeBatchItems
+                  : programItems}
             filterQuery={activeGranularity === 'programs' ? programFilterQuery : ''}
-            plan={activeGranularity === 'volumes' ? volumePlan : null}
+            plannedPackages={mode === 'batch-error-programs-combined' ? [volumeBatchItems[0]!] : []}
+            plannedSelectionKey={mode === 'batch-error-programs-combined' ? combinedProgramSelectionKey : null}
+            plan={mode === 'batch-error-programs-combined'
+                ? combinedProgramPlan
+                : mode === 'batch-error-conflicts'
+                  ? blockedVolumePlan
+                  : mode === 'batch-error-choosing' || mode === 'batch-error-review'
+                    ? null
+                    : activeGranularity === 'volumes'
+                      ? volumePlan
+                      : null}
             partitionOptions={[{ partitionIndex: 0, name: 'Partition 1' }]}
             volumeOptions={[
                 { partitionIndex: 0, name: 'Partition 1', volumeName: 'Strings', label: 'Partition 1 / Strings' },
@@ -453,12 +599,13 @@
             renames={{}}
             programSlots={{}}
             opaqueSequenceActions={{}}
-            hasUnvalidatedChanges={activeGranularity !== 'volumes'}
-            status="ready"
+            hasUnvalidatedChanges={activeGranularity !== 'volumes' || mode === 'batch-error-review'}
+            status={batchStatus}
             completedFiles={activeGranularity === 'volumes' ? 3 : 40}
             totalFiles={activeGranularity === 'volumes' ? 3 : 40}
             progress={1}
-            error=""
+            error={batchErrorText}
+            errorStage={batchErrorStage}
             onchooseworkspace={() => undefined}
             onchooselocal={() => undefined}
             ondestinationstrategy={() => undefined}

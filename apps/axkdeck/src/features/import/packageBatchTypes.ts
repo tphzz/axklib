@@ -9,6 +9,7 @@ import type { PackagePickerHistory } from './packagePickerHistory';
 
 export type PackageBatchDestinationStrategy = 'shared' | 'separate';
 export type ConvertWithMossReviewGranularity = 'programs' | 'volumes';
+export type PackageBatchErrorStage = 'choosing' | 'review' | 'apply';
 
 export interface BatchPackageSummary {
     packageId: string;
@@ -67,6 +68,7 @@ export interface PackageBatchImportRequest {
     totalFiles: number;
     progress: number;
     error: string;
+    errorStage: PackageBatchErrorStage | null;
 }
 
 export interface PackageBatchImportDependencies {

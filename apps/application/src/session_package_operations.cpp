@@ -136,6 +136,7 @@ axk::app::bind_session_package_operations(OperationRegistry &registry, const San
                     std::vector<axk::PortablePackage> packages;
                     packages.reserve(sources.size());
                     std::uint64_t retained_bytes{};
+                    ConvertWithMossStagingStore::SelectionSession staged_selection_session;
                     for (const auto &source : sources) {
                         std::optional<axk::PortablePackage> loaded_package;
                         if (const auto *staged = std::get_if<package_plan_internal::StagedConvertWithMossPackageRef>(
@@ -147,7 +148,7 @@ axk::app::bind_session_package_operations(OperationRegistry &registry, const San
                             }
                             auto built = convert_with_moss_staging->build_selection_package(
                                 staged->staged_import_id, staged->staged_item_ids, context.owner_id,
-                                context.cancellation);
+                                context.cancellation, &staged_selection_session);
                             if (!built)
                                 return std::unexpected(built.error());
                             loaded_package.emplace(std::move(*built));

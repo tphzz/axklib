@@ -1040,6 +1040,83 @@ TEST(JobManager, StreamsBoundedCoalescedConsoleOutputAndFlushesOnCompletion) {
     EXPECT_EQ(streamed.back().line_number, 550U);
 }
 
+TEST(JobManager, FlushesBufferedConsoleOutputAutomaticallyAfterIdleIntervalWhileRunning) {
+    std::mutex gate_mutex;
+    std::condition_variable gate_cv;
+    bool allow_finish = false;
+
+    auto registry = test_registry([&](const nlohmann::json &, const axk::app::OperationContext &context) {
+        if (context.output) {
+            // Line 1 flushes immediately; lines 2 and 3 arrive within <200ms and sit in pending_output_lines
+            // while the operation goes quiet (e.g. ConvertWithMoss scanning a large ISO).
+            context.output(axk::app::JobOutputStream::stdout_stream, "startup-1");
+            context.output(axk::app::JobOutputStream::stdout_stream, "startup-2");
+            context.output(axk::app::JobOutputStream::stderr_stream, "startup-3");
+        }
+        std::unique_lock lock{gate_mutex};
+        gate_cv.wait(lock, [&] { return allow_finish || context.cancellation.is_cancelled(); });
+        return axk::app::Result<nlohmann::json>{nlohmann::json{{"ok", true}}};
+    });
+
+    axk::app::JobManager jobs{registry, 1U, 1U, 4U, 32U};
+    std::mutex streamed_mutex;
+    std::condition_variable streamed_cv;
+    std::vector<axk::app::JobOutputLine> streamed;
+    const auto sub = jobs.subscribe([&](const axk::app::JobEvent &event) {
+        if (event.output_lines.empty())
+            return;
+        {
+            const std::scoped_lock lock{streamed_mutex};
+            streamed.insert(streamed.end(), event.output_lines.begin(), event.output_lines.end());
+        }
+        streamed_cv.notify_all();
+    });
+
+    const auto context = axk::app::OperationContext{.owner_id = "owner",
+                                                    .request_id = "out-idle-flush",
+                                                    .cancellation = {},
+                                                    .progress = nullptr,
+                                                    .display_path = {}};
+    const auto submitted = jobs.submit("test.job", {}, context);
+    ASSERT_TRUE(submitted);
+
+    // Wait for all 3 lines to arrive via the timer-triggered flush BEFORE releasing the running job.
+    {
+        std::unique_lock lock{streamed_mutex};
+        const bool arrived = streamed_cv.wait_for(lock, 10s, [&] { return streamed.size() >= 3U; });
+        EXPECT_TRUE(arrived) << "Expected buffered startup lines to flush automatically while job is still running; "
+                                "received "
+                             << streamed.size();
+    }
+
+    const auto mid_status = jobs.status(submitted->job_id, "owner");
+    ASSERT_TRUE(mid_status);
+    EXPECT_EQ(mid_status->state, axk::app::JobState::running);
+
+    {
+        const std::scoped_lock lock{gate_mutex};
+        allow_finish = true;
+    }
+    gate_cv.notify_all();
+
+    const auto terminal = wait_terminal(jobs, submitted->job_id);
+    jobs.unsubscribe(sub);
+    ASSERT_EQ(terminal.state, axk::app::JobState::completed);
+    ASSERT_TRUE(terminal.output.has_value());
+    EXPECT_EQ(terminal.output->total_line_count, 3U);
+
+    // Verify exact order and zero duplicate emission on terminal flush.
+    const std::scoped_lock lock{streamed_mutex};
+    ASSERT_EQ(streamed.size(), 3U);
+    EXPECT_EQ(streamed[0].line_number, 1U);
+    EXPECT_EQ(streamed[0].text, "startup-1");
+    EXPECT_EQ(streamed[1].line_number, 2U);
+    EXPECT_EQ(streamed[1].text, "startup-2");
+    EXPECT_EQ(streamed[2].line_number, 3U);
+    EXPECT_EQ(streamed[2].stream, axk::app::JobOutputStream::stderr_stream);
+    EXPECT_EQ(streamed[2].text, "startup-3");
+}
+
 TEST(JobManager, SanitizesInvalidUtf8AndTruncatesMultiByteLinesSafelyForJsonDump) {
     auto registry = test_registry([&](const nlohmann::json &, const axk::app::OperationContext &context) {
         if (context.output) {

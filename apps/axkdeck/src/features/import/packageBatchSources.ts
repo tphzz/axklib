@@ -94,6 +94,32 @@ export function createInitialPackageBatchRequest(
         totalFiles: 0,
         progress: 0,
         error: '',
+        errorStage: null,
+    };
+}
+
+export function createLoadingBatchRequest(
+    previous: PackageBatchImportRequest,
+    totalFiles: number,
+): PackageBatchImportRequest {
+    return {
+        ...previous,
+        items: [],
+        filterQuery: '',
+        plannedPackages: [],
+        plannedSelectionKey: null,
+        plan: null,
+        volumeNames: {},
+        renames: {},
+        programSlots: {},
+        opaqueSequenceActions: {},
+        hasUnvalidatedChanges: false,
+        status: 'loading',
+        completedFiles: 0,
+        totalFiles,
+        progress: 0,
+        error: '',
+        errorStage: null,
     };
 }
 
@@ -107,9 +133,17 @@ export function defaultConvertWithMossGranularity(
     return 'programs';
 }
 
-export function shouldAutoSelectStagedItems(granularity: ConvertWithMossReviewGranularity, itemCount: number): boolean {
+export function shouldAutoSelectStagedItems(
+    granularity: ConvertWithMossReviewGranularity,
+    itemCount: number,
+    totalLibraryItemCount = itemCount,
+): boolean {
     if (itemCount === 0) return false;
-    return !(granularity === 'programs' && itemCount > largeStagedLibraryAutoSelectLimit);
+    if (granularity === 'programs') return itemCount <= largeStagedLibraryAutoSelectLimit;
+    return (
+        itemCount === 1 ||
+        (itemCount <= largeStagedLibraryAutoSelectLimit && totalLibraryItemCount <= largeStagedLibraryAutoSelectLimit)
+    );
 }
 
 export function buildStagedConvertWithMossItems(
@@ -142,10 +176,10 @@ export function buildStagedConvertWithMossRequest(
         warnings: string[];
         target: DiskTreeItem | null;
     },
-): { request: PackageBatchImportRequest; autoSelect: boolean } {
+): PackageBatchImportRequest {
     const granularity = defaultConvertWithMossGranularity(input.target, input.volumes, input.items);
     const sourceList = granularity === 'volumes' ? input.volumes : input.items;
-    const autoSelect = shouldAutoSelectStagedItems(granularity, sourceList.length);
+    const autoSelect = shouldAutoSelectStagedItems(granularity, sourceList.length, input.items.length);
     const items = buildStagedConvertWithMossItems(generation, input.stagedImportId, sourceList, autoSelect);
     const preferredStrategy: PackageBatchDestinationStrategy =
         granularity === 'volumes' && separateVolumesAvailable(items) && input.target?.kind !== 'volume'
@@ -154,25 +188,22 @@ export function buildStagedConvertWithMossRequest(
     const nextBase: PackageBatchImportRequest = { ...baseRequest, destinationStrategy: preferredStrategy };
     const destination = normalizedBatchDestination(nextBase, items, destinations);
     return {
-        autoSelect,
-        request: {
-            ...nextBase,
-            canChangeSources: false,
-            stagedConvertWithMossOrigin: {
-                stagedImportId: input.stagedImportId,
-                sourceFormatLabel: input.sourceFormatLabel,
-                libraryName: input.libraryName,
-                volumes: input.volumes,
-                items: input.items,
-                granularity,
-                warnings: input.warnings,
-            },
-            items,
-            filterQuery: '',
-            ...destination,
-            status: 'ready',
-            hasUnvalidatedChanges: true,
+        ...nextBase,
+        canChangeSources: false,
+        stagedConvertWithMossOrigin: {
+            stagedImportId: input.stagedImportId,
+            sourceFormatLabel: input.sourceFormatLabel,
+            libraryName: input.libraryName,
+            volumes: input.volumes,
+            items: input.items,
+            granularity,
+            warnings: input.warnings,
         },
+        items,
+        filterQuery: '',
+        ...destination,
+        status: 'ready',
+        hasUnvalidatedChanges: true,
     };
 }
 
@@ -182,10 +213,10 @@ export function buildGranularitySwitchedRequest(
     granularity: ConvertWithMossReviewGranularity,
     generation: number,
     destinations: ImportDestinations,
-): { request: PackageBatchImportRequest; autoSelect: boolean } | null {
+): PackageBatchImportRequest | null {
     const sourceList = granularity === 'volumes' ? origin.volumes : origin.items;
     if (sourceList.length === 0) return null;
-    const autoSelect = shouldAutoSelectStagedItems(granularity, sourceList.length);
+    const autoSelect = shouldAutoSelectStagedItems(granularity, sourceList.length, origin.items.length);
     const items = buildStagedConvertWithMossItems(generation, origin.stagedImportId, sourceList, autoSelect);
     const nextStrategy: PackageBatchDestinationStrategy =
         granularity === 'volumes' && separateVolumesAvailable(items) ? 'separate' : 'shared';
@@ -205,9 +236,10 @@ export function buildGranularitySwitchedRequest(
         hasUnvalidatedChanges: true,
         status: 'ready',
         error: '',
+        errorStage: null,
     };
     const destination = normalizedBatchDestination(base, items, destinations);
-    return { autoSelect, request: { ...base, ...destination } };
+    return { ...base, ...destination };
 }
 
 interface UploadCallbacks {

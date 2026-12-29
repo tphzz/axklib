@@ -84,11 +84,29 @@ class ConvertWithMossStagingStore {
     ConvertWithMossStagingStore(ConvertWithMossStagingStore &&) noexcept;
     ConvertWithMossStagingStore &operator=(ConvertWithMossStagingStore &&) noexcept;
 
+    // Single-request cache reusing opened staged .hds MediaContainers across multiple volume/item builds.
+    // Not thread-safe; scope to one planning pass because it pins staging directory leases until destroyed.
+    class SelectionSession {
+      public:
+        SelectionSession();
+        ~SelectionSession();
+        SelectionSession(SelectionSession &&) noexcept;
+        SelectionSession &operator=(SelectionSession &&) noexcept;
+        SelectionSession(const SelectionSession &) = delete;
+        SelectionSession &operator=(const SelectionSession &) = delete;
+
+      private:
+        friend class ConvertWithMossStagingStore;
+        struct Cache;
+        std::unique_ptr<Cache> cache_;
+    };
+
     [[nodiscard]] Result<StoredConvertWithMossImport> store(std::string owner_id, StagedConvertWithMossImportData data);
     [[nodiscard]] Result<axk::PortablePackage> build_selection_package(std::string_view staged_import_id,
                                                                        std::span<const std::string> staged_item_ids,
                                                                        std::string_view owner_id,
-                                                                       const CancellationToken &cancellation = {});
+                                                                       const CancellationToken &cancellation = {},
+                                                                       SelectionSession *session = nullptr);
     [[nodiscard]] Result<void> release(std::string_view staged_import_id, std::string_view owner_id);
     void cleanup_expired();
 

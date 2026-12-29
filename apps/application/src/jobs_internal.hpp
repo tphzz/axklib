@@ -2,6 +2,7 @@
 
 #include "axklib/application/jobs.hpp"
 #include "axklib/application/secure_random.hpp"
+#include "job_output_flusher.hpp"
 #include "job_progress.hpp"
 #include "job_request_resources.hpp"
 #include "jobs_support.hpp"
@@ -29,6 +30,9 @@
 
 struct axk::app::JobManager::Impl {
     struct Record {
+        // Lock hierarchy (outermost -> innermost): emit_mutex -> Impl::mutex -> Record::mutex.
+        // OutputFlushScheduler::mutex_ is never held concurrently with any of these locks.
+        std::recursive_mutex emit_mutex;
         mutable std::mutex mutex;
         bool admitted{};
         bool finishing{};
@@ -46,6 +50,7 @@ struct axk::app::JobManager::Impl {
         std::optional<nlohmann::json> result;
         std::optional<Error> error;
         std::deque<JobEvent> events;
+        std::deque<JobEvent> pending_emit_events;
         std::deque<JobOutputLine> output_lines;
         std::size_t retained_output_bytes{};
         std::uint64_t total_output_lines{};
@@ -81,42 +86,6 @@ struct axk::app::JobManager::Impl {
         bool reserved{true};
     };
 
-    struct SubmissionCompletion {
-        Impl &owner;
-        const std::shared_ptr<PendingSubmission> &pending;
-        const std::optional<std::string> &index;
-        void finish() noexcept {
-            {
-                const std::scoped_lock lock{owner.mutex};
-                if (pending->completed)
-                    return;
-                if (pending->reserved)
-                    --owner.pending_admissions;
-                pending->completed = true;
-                if (index)
-                    owner.pending_submissions.erase(*index);
-            }
-            owner.condition.notify_all();
-        }
-        ~SubmissionCompletion() { finish(); }
-    };
-
-    struct SubmissionCall {
-        Impl &owner;
-        bool active{true};
-        void release() {
-            if (!active)
-                return;
-            {
-                const std::scoped_lock lock{owner.mutex};
-                --owner.active_submissions;
-                active = false;
-            }
-            owner.condition.notify_all();
-        }
-        ~SubmissionCall() { release(); }
-    };
-
     struct TerminalRecord {
         Clock::time_point completed_at;
         std::string job_id;
@@ -145,7 +114,9 @@ struct axk::app::JobManager::Impl {
         : registry(operation_registry), maximum_queue(std::max<std::size_t>(maximum_queued_jobs, 1U)),
           maximum_replay(std::max<std::size_t>(replay_events_per_job, 1U)),
           maximum_jobs(std::max<std::size_t>(maximum_retained_jobs, 1U)), retention(retention),
-          now(std::move(now_function)), uploads(upload_store), path_reservations(reservations) {
+          now(std::move(now_function)), uploads(upload_store), path_reservations(reservations),
+          output_flusher(now, kOutputFlushInterval) {
+        output_flusher.start([this](const std::shared_ptr<Record> &record) { flush_pending_output(record); });
         const auto readers = std::max<std::size_t>(read_worker_count, 1U);
         const auto writers = std::max<std::size_t>(write_worker_count, 1U);
         workers.reserve(readers + writers);
@@ -194,7 +165,7 @@ struct axk::app::JobManager::Impl {
     }
 
     JobEvent append_event_locked(Record &record, std::string type, std::optional<JobProgress> progress = std::nullopt,
-                                 std::vector<JobOutputLine> output_lines = {}) {
+                                 std::vector<JobOutputLine> output_lines = {}, bool enqueue_for_emit = false) {
         ++record.latest_sequence;
         JobEvent event{.event_id = record.job_id + '-' + std::to_string(record.latest_sequence),
                        .sequence = record.latest_sequence,
@@ -209,8 +180,25 @@ struct axk::app::JobManager::Impl {
         record.events.push_back(event);
         while (record.events.size() > maximum_replay)
             record.events.pop_front();
+        if (enqueue_for_emit)
+            record.pending_emit_events.push_back(event);
         published_events.fetch_add(1U, std::memory_order_relaxed);
         return event;
+    }
+
+    void flush_emit_queue(const std::shared_ptr<Record> &record) noexcept {
+        const std::scoped_lock emit_lock{record->emit_mutex};
+        for (;;) {
+            JobEvent next_event;
+            {
+                const std::scoped_lock lock{record->mutex};
+                if (record->pending_emit_events.empty())
+                    return;
+                next_event = std::move(record->pending_emit_events.front());
+                record->pending_emit_events.pop_front();
+            }
+            emit(next_event);
+        }
     }
 
     void record_transition_locked(Record &record, JobState previous, JobState next) noexcept {
@@ -309,7 +297,7 @@ struct axk::app::JobManager::Impl {
                 flushed_output = std::move(record->pending_output_lines);
                 record->pending_output_lines.clear();
             }
-            event = append_event_locked(*record, std::move(type), record->progress, std::move(flushed_output));
+            event = append_event_locked(*record, std::move(type), record->progress, std::move(flushed_output), publish);
             terminal_jobs.push_back({now(), record->job_id});
         } else {
             const std::scoped_lock lock{record->mutex};
@@ -320,17 +308,19 @@ struct axk::app::JobManager::Impl {
             record->result = std::move(result);
             record->error = std::move(error);
             record_transition_locked(*record, previous, state);
-            event = append_event_locked(*record, std::move(type), record->progress);
+            event = append_event_locked(*record, std::move(type), record->progress, {}, publish);
         }
         released_upload_leases.clear();
         released_admission.reset();
+        if (is_terminal(state))
+            output_flusher.cancel(record->job_id);
         if (publish)
-            emit(*event);
+            flush_emit_queue(record);
         return event;
     }
 
     void report_progress(const std::shared_ptr<Record> &record, const Progress &progress) {
-        std::optional<JobEvent> event;
+        bool drained_output = false;
         {
             const std::scoped_lock lock{record->mutex};
             if (record->state != JobState::running)
@@ -359,17 +349,21 @@ struct axk::app::JobManager::Impl {
                 flushed_output = std::move(record->pending_output_lines);
                 record->pending_output_lines.clear();
                 record->last_output_emitted_at = current;
+                drained_output = true;
             }
-            event = append_event_locked(*record, "progress", update, std::move(flushed_output));
+            (void)append_event_locked(*record, "progress", update, std::move(flushed_output), true);
         }
-        emit(*event);
+        if (drained_output)
+            output_flusher.cancel(record->job_id);
+        flush_emit_queue(record);
     }
 
     void report_output(const std::shared_ptr<Record> &record, JobOutputStream stream, std::string_view raw_line) {
         std::string cleaned = sanitize_output_line(raw_line);
         if (cleaned.empty())
             return;
-        std::optional<JobEvent> event;
+        bool flushed = false;
+        std::optional<Clock::time_point> flush_due_at;
         {
             const std::scoped_lock lock{record->mutex};
             if (record->state != JobState::running)
@@ -388,14 +382,46 @@ struct axk::app::JobManager::Impl {
             const bool should_flush = !record->last_output_emitted_at ||
                                       current - *record->last_output_emitted_at >= kOutputFlushInterval ||
                                       record->pending_output_lines.size() >= kMaxPendingOutputBatchLines;
-            if (!should_flush)
-                return;
-            auto batch = std::move(record->pending_output_lines);
-            record->pending_output_lines.clear();
-            record->last_output_emitted_at = current;
-            event = append_event_locked(*record, "output", record->progress, std::move(batch));
+            if (!should_flush) {
+                flush_due_at = *record->last_output_emitted_at + kOutputFlushInterval;
+            } else {
+                auto batch = std::move(record->pending_output_lines);
+                record->pending_output_lines.clear();
+                record->last_output_emitted_at = current;
+                (void)append_event_locked(*record, "output", record->progress, std::move(batch), true);
+                flushed = true;
+            }
         }
-        emit(*event);
+        if (flushed) {
+            output_flusher.cancel(record->job_id);
+            flush_emit_queue(record);
+        } else if (flush_due_at) {
+            output_flusher.schedule(record->job_id, record, *flush_due_at);
+        }
+    }
+
+    void flush_pending_output(const std::shared_ptr<Record> &record) {
+        bool flushed = false;
+        std::optional<Clock::time_point> reschedule_at;
+        {
+            const std::scoped_lock lock{record->mutex};
+            if (record->state != JobState::running || record->finishing || record->pending_output_lines.empty())
+                return;
+            const auto current = now();
+            if (!record->last_output_emitted_at || current - *record->last_output_emitted_at >= kOutputFlushInterval) {
+                auto batch = std::move(record->pending_output_lines);
+                record->pending_output_lines.clear();
+                record->last_output_emitted_at = current;
+                (void)append_event_locked(*record, "output", record->progress, std::move(batch), true);
+                flushed = true;
+            } else {
+                reschedule_at = *record->last_output_emitted_at + kOutputFlushInterval;
+            }
+        }
+        if (flushed)
+            flush_emit_queue(record);
+        else if (reschedule_at)
+            output_flusher.schedule(record->job_id, record, *reschedule_at);
     }
 
     std::deque<std::shared_ptr<Record>> &queue_for(OperationClass operation_class) {
@@ -489,7 +515,6 @@ struct axk::app::JobManager::Impl {
     }
 
     bool claim_running(const std::shared_ptr<Record> &record) {
-        std::optional<JobEvent> event;
         {
             const std::scoped_lock lock{mutex, record->mutex};
             if (stopping || record->state != JobState::queued || record->cancellation_requested || record->finishing)
@@ -497,9 +522,9 @@ struct axk::app::JobManager::Impl {
             const auto previous = record->state;
             record->state = JobState::running;
             record_transition_locked(*record, previous, record->state);
-            event = append_event_locked(*record, "running");
+            (void)append_event_locked(*record, "running", std::nullopt, {}, true);
         }
-        emit(*event);
+        flush_emit_queue(record);
         return true;
     }
 
@@ -611,6 +636,7 @@ struct axk::app::JobManager::Impl {
                 worker.join();
         }
         workers.clear();
+        output_flusher.shutdown();
     }
 
     const OperationRegistry &registry;
@@ -639,6 +665,7 @@ struct axk::app::JobManager::Impl {
     std::function<void()> before_running_claim;
     std::function<void()> before_queue_publication;
     std::function<void(std::string_view)> before_terminal_cleanup;
+    job_runtime_detail::OutputFlushScheduler<Record> output_flusher;
     std::vector<std::thread> workers;
     SubscriptionId next_subscription{1U};
     std::atomic_bool stopping{};

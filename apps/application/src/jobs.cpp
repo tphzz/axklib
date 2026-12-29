@@ -81,7 +81,7 @@ axk::app::Result<void> axk::app::JobManager::cancel(std::string_view job_id, std
         record = found->second;
     }
 
-    std::optional<JobEvent> event;
+    bool emit_requested{};
     bool queued{};
     {
         const std::scoped_lock lock{impl_->mutex, record->mutex};
@@ -93,13 +93,14 @@ axk::app::Result<void> axk::app::JobManager::cancel(std::string_view job_id, std
         if (record->state == JobState::queued) {
             queued = true;
         } else {
-            event = impl_->append_event_locked(*record, "cancellation_requested", record->progress);
+            (void)impl_->append_event_locked(*record, "cancellation_requested", record->progress, {}, true);
+            emit_requested = true;
         }
     }
     if (queued)
         impl_->transition(record, JobState::cancelled, "cancelled");
-    else if (event)
-        impl_->emit(*event);
+    else if (emit_requested)
+        impl_->flush_emit_queue(record);
     impl_->condition.notify_all();
     return {};
 }

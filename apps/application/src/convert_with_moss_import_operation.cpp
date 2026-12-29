@@ -301,6 +301,9 @@ Result<void> bind_import_operation(OperationRegistry &registry, const Sandbox &s
                                         "or leading hyphens."));
                 }
 
+                report_percent(context, axk::ProgressPhase::reading, 0U, "Preparing ConvertWithMoss");
+                emit_job_output(context, JobOutputStream::stdout_stream, "[axklib] Preparing ConvertWithMoss…");
+
                 auto runtime = provider(context.cancellation);
                 if (!runtime)
                     return std::unexpected(runtime.error());

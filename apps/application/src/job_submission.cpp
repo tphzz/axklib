@@ -3,6 +3,45 @@
 #include <exception>
 
 namespace axk::app {
+namespace {
+
+template <typename Owner, typename Pending> struct SubmissionCompletion {
+    Owner &owner;
+    const std::shared_ptr<Pending> &pending;
+    const std::optional<std::string> &index;
+    void finish() noexcept {
+        {
+            const std::scoped_lock lock{owner.mutex};
+            if (pending->completed)
+                return;
+            if (pending->reserved)
+                --owner.pending_admissions;
+            pending->completed = true;
+            if (index)
+                owner.pending_submissions.erase(*index);
+        }
+        owner.condition.notify_all();
+    }
+    ~SubmissionCompletion() { finish(); }
+};
+
+template <typename Owner> struct SubmissionCall {
+    Owner &owner;
+    bool active{true};
+    void release() {
+        if (!active)
+            return;
+        {
+            const std::scoped_lock lock{owner.mutex};
+            --owner.active_submissions;
+            active = false;
+        }
+        owner.condition.notify_all();
+    }
+    ~SubmissionCall() { release(); }
+};
+
+} // namespace
 
 Result<JobSnapshot> JobManager::submit(std::string operation_id, nlohmann::json request, OperationContext context,
                                        std::optional<std::string> idempotency_key) {
@@ -16,7 +55,7 @@ Result<JobSnapshot> JobManager::submit(std::string operation_id, nlohmann::json 
                 job_runtime_detail::job_error("job_runtime_stopping", "job runtime is stopping", true));
         ++runtime->active_submissions;
     }
-    Impl::SubmissionCall call{*runtime};
+    SubmissionCall<Impl> call{*runtime};
     const auto *descriptor = runtime->registry.find(operation_id);
     if (!descriptor)
         return std::unexpected(job_runtime_detail::job_error("unknown_operation", "operation is not registered"));
@@ -86,7 +125,7 @@ Result<JobSnapshot> JobManager::submit(std::string operation_id, nlohmann::json 
         ++runtime->pending_admissions;
     }
 
-    Impl::SubmissionCompletion completion{*runtime, pending, index};
+    SubmissionCompletion<Impl, Impl::PendingSubmission> completion{*runtime, pending, index};
     static_assert(std::is_nothrow_move_assignable_v<Result<JobSnapshot>>);
     JobEvent queued_event;
     std::vector<EventSink> sinks;

@@ -127,13 +127,103 @@ try {
         }
     }
 
-    // 5. Forced-colors active on Source Prompt, Progress Running, Progress Error, Programs & Volumes Batch Handoff
+    // 5. Import Packages High-Visibility Failure Callout, DS-10 Recovery & Blocking Issues
+    for (const [mode, marker, viewports] of [
+        [
+            'batch-error-review',
+            'Import review failed',
+            [
+                { tag: '100', width: 1366, height: 768, dpr: 1 },
+                { tag: '125', width: Math.round(1366 / 1.25), height: Math.round(768 / 1.25), dpr: 1.25 },
+                { tag: '760', width: 760, height: 768, dpr: 1 },
+            ],
+        ],
+        ['batch-error-apply', 'Original image was left unchanged.', [{ tag: '100', width: 1366, height: 768, dpr: 1 }]],
+        [
+            'batch-error-unconfirmed',
+            'Import outcome unconfirmed',
+            [{ tag: '100', width: 1366, height: 768, dpr: 1 }],
+        ],
+        [
+            'batch-error-refresh-failed',
+            'Import saved — refresh failed',
+            [{ tag: '100', width: 1366, height: 768, dpr: 1 }],
+        ],
+        ['batch-error-choosing', 'Could not load packages', [{ tag: '100', width: 1366, height: 768, dpr: 1 }]],
+        [
+            'batch-error-conflicts',
+            '2 issues prevent import',
+            [
+                { tag: '100', width: 1366, height: 768, dpr: 1 },
+                { tag: '125', width: Math.round(1366 / 1.25), height: Math.round(768 / 1.25), dpr: 1.25 },
+            ],
+        ],
+        [
+            'batch-error-programs-combined',
+            'Import review failed',
+            [
+                { tag: '100', width: 1366, height: 768, dpr: 1 },
+                { tag: '760', width: 760, height: 768, dpr: 1 },
+            ],
+        ],
+    ]) {
+        for (const vp of viewports) {
+            const page = await browser.newPage({
+                viewport: { width: vp.width, height: vp.height },
+                deviceScaleFactor: vp.dpr,
+            });
+            const errors = [];
+            page.on('pageerror', (err) => errors.push(err.message));
+            await page.goto(`${baseUrl}?mode=${mode}`);
+            const dialog = page.getByRole('dialog', { name: 'Import packages' });
+            await dialog.getByText(marker).first().waitFor();
+            await assertDialogBounds(page, dialog, vp.width, vp.height);
+            const alertBox = await dialog.getByRole('alert').first().boundingBox();
+            const footerBox = await dialog.locator('.dialog-footer').first().boundingBox();
+            const resultsLoc = dialog.locator('.batch-results').first();
+            const resultsBox = (await resultsLoc.count()) > 0 ? await resultsLoc.boundingBox() : alertBox;
+            assert(
+                alertBox &&
+                    resultsBox &&
+                    footerBox &&
+                    resultsBox.y >= 0 &&
+                    resultsBox.y + resultsBox.height <= footerBox.y + 1 &&
+                    alertBox.y >= resultsBox.y - 1 &&
+                    alertBox.y + Math.min(alertBox.height, resultsBox.height) <= footerBox.y + 1,
+                `${mode} alert not immediately visible above footer at ${vp.width}x${vp.height}: alert=${JSON.stringify(alertBox)} results=${JSON.stringify(resultsBox)} footer=${JSON.stringify(footerBox)}`,
+            );
+            if (mode === 'batch-error-programs-combined') {
+                const tableBox = await dialog.locator('.batch-table-region').first().boundingBox();
+                const contentOverflow = await dialog
+                    .locator('.batch-package-content')
+                    .first()
+                    .evaluate((el) => getComputedStyle(el).overflowY);
+                assert(
+                    tableBox && tableBox.height >= 140 && (contentOverflow === 'auto' || contentOverflow === 'scroll'),
+                    `${mode} table clipped/unreachable at ${vp.width}x${vp.height}: table=${JSON.stringify(tableBox)} overflowY=${contentOverflow}`,
+                );
+            }
+            if (mode === 'batch-error-unconfirmed') {
+                const checkStatusBtn = dialog.getByRole('button', { name: 'Check status' });
+                assert.equal(await checkStatusBtn.isDisabled(), false, 'Check status CTA must be enabled');
+            }
+            await page.screenshot({ path: resolve(output, `cwm-${mode}-${vp.tag}.png`) });
+            assert.deepEqual(errors, []);
+            await page.close();
+            console.log(`PASS ${mode} at ${vp.tag} (${vp.width}x${vp.height})`);
+        }
+    }
+
+    // 6. Forced-colors active on Source Prompt, Progress Running, Progress Error, Programs & Volumes Batch Handoff, Failure Callouts
     for (const [mode, title] of [
         ['source-prompt', 'Import Akai S1000 / S3000 via ConvertWithMoss'],
         ['progress-running', 'Importing Akai S1000 / S3000 via ConvertWithMoss'],
         ['progress-error', 'Import Akai S1000 / S3000 via ConvertWithMoss'],
         ['batch-handoff-programs', 'Import packages'],
         ['batch-handoff', 'Import packages'],
+        ['batch-error-review', 'Import packages'],
+        ['batch-error-unconfirmed', 'Import packages'],
+        ['batch-error-conflicts', 'Import packages'],
     ]) {
         const page = await browser.newPage({ viewport: { width: 1366, height: 768 } });
         const errors = [];

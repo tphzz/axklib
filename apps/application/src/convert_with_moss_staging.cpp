@@ -144,6 +144,23 @@ struct ConvertWithMossStagingStore::State {
     }
 };
 
+struct ConvertWithMossStagingStore::SelectionSession::Cache {
+    struct CachedMedia {
+        // Declare directory lease BEFORE media so MediaContainer closes file handles
+        // before OwnedStagingDirectory could ever remove the staging directory.
+        std::shared_ptr<ConvertWithMossStagingStore::State::OwnedStagingDirectory> directory_lease;
+        axk::MediaContainer media;
+    };
+
+    std::unordered_map<std::string, CachedMedia> media_by_key;
+};
+
+ConvertWithMossStagingStore::SelectionSession::SelectionSession() = default;
+ConvertWithMossStagingStore::SelectionSession::~SelectionSession() = default;
+ConvertWithMossStagingStore::SelectionSession::SelectionSession(SelectionSession &&) noexcept = default;
+ConvertWithMossStagingStore::SelectionSession &
+ConvertWithMossStagingStore::SelectionSession::operator=(SelectionSession &&) noexcept = default;
+
 ConvertWithMossStagingStore::ConvertWithMossStagingStore(std::chrono::seconds retention,
                                                          std::size_t maximum_imports_per_owner,
                                                          std::size_t maximum_total_imports,
@@ -220,10 +237,9 @@ Result<StoredConvertWithMossImport> ConvertWithMossStagingStore::store(std::stri
     return StoredConvertWithMossImport{staged_id, static_cast<std::uint64_t>(state_->retention.count())};
 }
 
-Result<axk::PortablePackage>
-ConvertWithMossStagingStore::build_selection_package(std::string_view staged_import_id,
-                                                     std::span<const std::string> staged_item_ids,
-                                                     std::string_view owner_id, const CancellationToken &cancellation) {
+Result<axk::PortablePackage> ConvertWithMossStagingStore::build_selection_package(
+    std::string_view staged_import_id, std::span<const std::string> staged_item_ids, std::string_view owner_id,
+    const CancellationToken &cancellation, SelectionSession *session) {
     if (staged_item_ids.empty() || staged_item_ids.size() > 1024U) {
         return std::unexpected(
             Error{"invalid_request", "stagedItemIds must contain 1 to 1024 staged ConvertWithMoss items."});
@@ -233,6 +249,7 @@ ConvertWithMossStagingStore::build_selection_package(std::string_view staged_imp
     // before OwnedStagingDirectory could ever remove the staging directory.
     std::shared_ptr<State::OwnedStagingDirectory> directory_lease;
     std::filesystem::path hds_path;
+    std::size_t resolved_image_index{};
     std::vector<axk::PackageRootSelector> selectors;
     selectors.reserve(staged_item_ids.size());
 
@@ -268,17 +285,45 @@ ConvertWithMossStagingStore::build_selection_package(std::string_view staged_imp
             return std::unexpected(Error{"staged_import_not_found", "Staged ConvertWithMoss image is unavailable."});
         }
         directory_lease = entry.directory;
-        hds_path = entry.hds_files[*image_index];
+        resolved_image_index = *image_index;
+        hds_path = entry.hds_files[resolved_image_index];
     }
     pruned.clear();
 
-    auto media = axk::open_media(hds_path, cancellation);
-    if (!media) {
-        const auto code = media.error().code == axk::ErrorCode::operation_cancelled ? "operation_cancelled"
-                                                                                    : "external_tool_execution_failed";
-        return std::unexpected(Error{code, media.error().message});
+    const axk::MediaContainer *media_ptr = nullptr;
+    std::optional<axk::MediaContainer> owned_media;
+    if (session != nullptr) {
+        if (!session->cache_)
+            session->cache_ = std::make_unique<SelectionSession::Cache>();
+        const std::string cache_key = std::string{staged_import_id} + ':' + std::to_string(resolved_image_index);
+        auto cached = session->cache_->media_by_key.find(cache_key);
+        if (cached == session->cache_->media_by_key.end()) {
+            auto opened = axk::open_media(hds_path, cancellation);
+            if (!opened) {
+                const auto code = opened.error().code == axk::ErrorCode::operation_cancelled
+                                      ? "operation_cancelled"
+                                      : "external_tool_execution_failed";
+                return std::unexpected(Error{code, opened.error().message});
+            }
+            cached = session->cache_->media_by_key
+                         .emplace(cache_key,
+                                  SelectionSession::Cache::CachedMedia{std::move(directory_lease), std::move(*opened)})
+                         .first;
+        }
+        media_ptr = &cached->second.media;
+    } else {
+        auto opened = axk::open_media(hds_path, cancellation);
+        if (!opened) {
+            const auto code = opened.error().code == axk::ErrorCode::operation_cancelled
+                                  ? "operation_cancelled"
+                                  : "external_tool_execution_failed";
+            return std::unexpected(Error{code, opened.error().message});
+        }
+        owned_media.emplace(std::move(*opened));
+        media_ptr = &*owned_media;
     }
-    auto built = axk::build_portable_graph(*media, selectors, cancellation);
+
+    auto built = axk::build_portable_graph(*media_ptr, selectors, cancellation);
     if (!built) {
         const auto code = built.error().code == axk::ErrorCode::operation_cancelled ? "operation_cancelled"
                                                                                     : "external_tool_execution_failed";
@@ -500,6 +545,7 @@ Result<RunConversionOutcome> run_convert_with_moss_cli(const RunConversionReques
 
     if (!request.command_summary.empty())
         emit_job_output(context, JobOutputStream::stdout_stream, request.command_summary);
+    report_percent(context, request.progress_phase, request.progress_start, request.default_label);
 
     ExternalProcessRequest process_request;
     process_request.executable = request.executable;

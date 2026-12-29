@@ -607,8 +607,39 @@ TEST(ConvertWithMossOperationsTest, CompiledMultiProgramSelectionDeduplicatesSha
     ASSERT_FALSE(rejected.has_value());
     EXPECT_EQ(rejected.error().code, "invalid_request");
 
-    // 3. Releasing the staged import cleans up the disk-backed run_dir immediately.
-    ASSERT_TRUE(store.release(stored->staged_import_id, "loopback").has_value());
+    // 3. Reusing a SelectionSession across multiple selections from the same staged .hds keeps handles valid,
+    //    enforces owner & release checks even with a warm cache, and defers staging directory deletion until
+    //    the SelectionSession closes its open MediaContainer handles on destruction.
+    {
+        axk::app::ConvertWithMossStagingStore::SelectionSession session;
+        const std::vector<std::string> first_prog{img0_prog_ids[0]};
+        const std::vector<std::string> second_prog{img0_prog_ids[1]};
+        const auto pkg_a =
+            store.build_selection_package(stored->staged_import_id, first_prog, "loopback", {}, &session);
+        ASSERT_TRUE(pkg_a.has_value()) << pkg_a.error().message;
+        const auto pkg_b =
+            store.build_selection_package(stored->staged_import_id, second_prog, "loopback", {}, &session);
+        ASSERT_TRUE(pkg_b.has_value()) << pkg_b.error().message;
+        EXPECT_NE(pkg_a->roots.front().display_name, pkg_b->roots.front().display_name);
+
+        // Warm session must still reject another owner.
+        const auto wrong_owner =
+            store.build_selection_package(stored->staged_import_id, first_prog, "other-user", {}, &session);
+        ASSERT_FALSE(wrong_owner.has_value());
+        EXPECT_EQ(wrong_owner.error().code, "staged_import_not_found");
+
+        // Releasing while session is alive removes store visibility immediately but keeps run_dir on disk
+        // until session closes its MediaContainer handles (Windows close-before-unlink safety).
+        ASSERT_TRUE(store.release(stored->staged_import_id, "loopback").has_value());
+        EXPECT_TRUE(std::filesystem::exists(run_dir));
+
+        const auto after_release =
+            store.build_selection_package(stored->staged_import_id, first_prog, "loopback", {}, &session);
+        ASSERT_FALSE(after_release.has_value());
+        EXPECT_EQ(after_release.error().code, "staged_import_not_found");
+    }
+
+    // 4. Once SelectionSession destructs, handles close first and run_dir is deleted cleanly.
     EXPECT_FALSE(std::filesystem::exists(run_dir));
 }
 

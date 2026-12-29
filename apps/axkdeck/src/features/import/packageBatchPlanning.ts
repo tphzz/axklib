@@ -26,10 +26,21 @@ export function batchDecisionKey(itemId: string, nodeId: string): string {
 }
 
 export function separateVolumesAvailable(items: readonly BatchPackageItem[]): boolean {
-    return (
-        items.length > 0 &&
-        items.every((item) => item.summary.packageKind === 'VOLUME' && item.summary.rootKind === 'VOLUME')
-    );
+    if (items.length === 0) return false;
+    for (const item of items) {
+        if (item.summary.packageKind !== 'VOLUME' || item.summary.rootKind !== 'VOLUME') return false;
+    }
+    return true;
+}
+
+export function selectedSeparateVolumesAvailable(items: readonly BatchPackageItem[]): boolean {
+    let hasSelected = false;
+    for (const item of items) {
+        if (!item.selected) continue;
+        hasSelected = true;
+        if (item.summary.packageKind !== 'VOLUME' || item.summary.rootKind !== 'VOLUME') return false;
+    }
+    return hasSelected ? true : separateVolumesAvailable(items);
 }
 
 export function suggestedSharedVolumeName(items: readonly BatchPackageItem[]): string {
@@ -135,15 +146,25 @@ export function buildPlannedBatchTargets(
     });
 }
 
-export function filterBatchItems(items: readonly BatchPackageItem[], query: string): BatchPackageItem[] {
-    const needle = query.trim().toLocaleLowerCase();
-    if (!needle) return [...items];
-    return items.filter(
-        (item) =>
-            item.sourceName.toLocaleLowerCase().includes(needle) ||
-            item.summary.rootDisplayName.toLocaleLowerCase().includes(needle) ||
-            item.summary.sourceVolumeName.toLocaleLowerCase().includes(needle),
-    );
+const batchSearchHaystackCache = new WeakMap<BatchPackageItem, string>();
+
+function batchItemSearchHaystack(item: BatchPackageItem): string {
+    let cached = batchSearchHaystackCache.get(item);
+    if (cached === undefined) {
+        cached = `${item.sourceName}\0${item.summary.rootDisplayName}\0${item.summary.sourceVolumeName}`.toLowerCase();
+        batchSearchHaystackCache.set(item, cached);
+    }
+    return cached;
+}
+
+export function filterBatchItems(items: readonly BatchPackageItem[], query: string): readonly BatchPackageItem[] {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return items;
+    const filtered: BatchPackageItem[] = [];
+    for (const item of items) {
+        if (batchItemSearchHaystack(item).includes(needle)) filtered.push(item);
+    }
+    return filtered;
 }
 
 export function batchDestinationName(request: PackageBatchImportRequest, itemId: string): string {
@@ -304,7 +325,7 @@ export function applySelectionToRequest(
     items: BatchPackageItem[],
 ): PackageBatchImportRequest {
     const nextStrategy =
-        request.destinationStrategy === 'separate' && !separateVolumesAvailable(items.filter((e) => e.selected))
+        request.destinationStrategy === 'separate' && !selectedSeparateVolumesAvailable(items)
             ? 'shared'
             : request.destinationStrategy;
     const resetCompiledDecisions = isCompiledConvertWithMossSelection(
@@ -324,6 +345,7 @@ export function applySelectionToRequest(
             : {}),
         hasUnvalidatedChanges: true,
         error: '',
+        errorStage: null,
     };
 }
 
@@ -344,7 +366,16 @@ export function applyProgramStartToRequest(
         const item = planTargets[mapping.packageIndex];
         if (item) programSlots[batchDecisionKey(item.id, mapping.nodeId)] = start + offset;
     }
-    return { ...request, programSlots, hasUnvalidatedChanges: true };
+    return { ...request, programSlots, hasUnvalidatedChanges: true, error: '', errorStage: null };
+}
+
+export function withInlineBatchDecision(
+    request: PackageBatchImportRequest,
+    patch: Partial<
+        Pick<PackageBatchImportRequest, 'volumeNames' | 'renames' | 'programSlots' | 'opaqueSequenceActions'>
+    >,
+): PackageBatchImportRequest {
+    return { ...request, ...patch, hasUnvalidatedChanges: true, error: '', errorStage: null };
 }
 
 export function applyDestinationUpdateToRequest(
@@ -367,5 +398,51 @@ export function applyDestinationUpdateToRequest(
         hasUnvalidatedChanges: true,
         status: request.items.length > 0 ? ('ready' as const) : request.status,
         error: '',
+        errorStage: null,
+    };
+}
+
+export function resetStaleBatchPlanRequest(request: PackageBatchImportRequest): PackageBatchImportRequest {
+    return {
+        ...request,
+        plan: null,
+        plannedPackages: [],
+        plannedSelectionKey: null,
+        hasUnvalidatedChanges: true,
+        status: 'planning',
+        error: '',
+        errorStage: null,
+    };
+}
+
+export function applyBatchPlanResult(
+    request: PackageBatchImportRequest,
+    planTargets: BatchPackageItem[],
+    selectionKey: string,
+    plan: ImageSessionPackageImportPlan,
+    allowAutomaticProgramSlotCheck: boolean,
+): { request: PackageBatchImportRequest; automaticPlanToken: string | null } {
+    const merged = mergeBatchPlanSuggestions(request, planTargets, plan);
+    const checkSuggestedProgramSlots =
+        allowAutomaticProgramSlotCheck &&
+        merged.suggestedSlotsAdded &&
+        plan.programSlotPlacements.some(
+            (placement) => !placement.applied && placement.mode !== 'UNAVAILABLE' && placement.mappings.length > 0,
+        );
+    return {
+        request: {
+            ...request,
+            plan,
+            plannedPackages: planTargets,
+            plannedSelectionKey: selectionKey,
+            volumeNames: merged.volumeNames,
+            renames: merged.renames,
+            programSlots: merged.programSlots,
+            hasUnvalidatedChanges: merged.suggestedSlotsAdded,
+            status: checkSuggestedProgramSlots ? 'planning' : 'ready',
+            error: '',
+            errorStage: null,
+        },
+        automaticPlanToken: checkSuggestedProgramSlots ? plan.planToken : null,
     };
 }

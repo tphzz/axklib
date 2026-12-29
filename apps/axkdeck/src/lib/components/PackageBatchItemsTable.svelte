@@ -7,10 +7,11 @@
     } from '../../features/import/packageBatchTypes';
     import { formatStoredSize } from '../formatBytes';
     import type { ImageSessionPackageImportPlan } from '../transport';
+    import { computePackageBatchTableWindow } from './packageBatchTableWindow';
 
     interface Props {
-        items: BatchPackageItem[];
-        visibleItems?: BatchPackageItem[];
+        items: readonly BatchPackageItem[];
+        visibleItems?: readonly BatchPackageItem[];
         plan: ImageSessionPackageImportPlan | null;
         cwmGranularity?: ConvertWithMossReviewGranularity | null;
         destinationStrategy: PackageBatchDestinationStrategy;
@@ -40,15 +41,40 @@
         ontogglevisible,
     }: Props = $props();
     let selectAllCheckbox = $state<HTMLInputElement>();
+    let rowsViewport = $state<HTMLDivElement>();
+    let scrollTop = $state(0);
+    let viewportHeight = $state(360);
+    let measuredRowHeight = $state<number | null>(null);
 
     const renderedItems = $derived(visibleItems ?? items);
     const isFiltered = $derived(renderedItems.length !== items.length);
-    const selectedItems = $derived(items.filter((item) => item.selected));
-    const renderedSelectedCount = $derived(renderedItems.filter((item) => item.selected).length);
+    const isCwmPrograms = $derived(cwmGranularity === 'programs');
+    const isCwmVolumes = $derived(cwmGranularity === 'volumes');
+    const isCompiledBundle = $derived(cwmGranularity !== null && destinationStrategy === 'shared');
+    const renderedSelectedCount = $derived.by(() => {
+        let count = 0;
+        for (const item of renderedItems) {
+            if (item.selected) ++count;
+        }
+        return count;
+    });
     const allSelected = $derived(renderedItems.length > 0 && renderedSelectedCount === renderedItems.length);
     const someSelected = $derived(renderedSelectedCount > 0 && !allSelected);
-    const packageIndexById = $derived(new Map(selectedItems.map((item, index) => [item.id, index])));
+    const packageIndexById = $derived.by(() => {
+        const map = new Map<string, number>();
+        if (isCompiledBundle) return map;
+        let packageIndex = 0;
+        for (const item of items) {
+            if (item.selected) map.set(item.id, packageIndex++);
+        }
+        return map;
+    });
     const summaries = $derived(plan?.packages ?? []);
+    const summaryByPackageIndex = $derived.by(() => {
+        const map = new Map<number, (typeof summaries)[number]>();
+        for (const entry of summaries) map.set(entry.packageIndex, entry);
+        return map;
+    });
     const capacityReports = $derived(plan?.sfsIndexCapacity.filter((capacity) => capacity.packages.length > 0) ?? []);
     const capacityByPackage = $derived.by(() => {
         const result = new Map<number, (typeof capacityReports)[number]['packages'][number]>();
@@ -64,10 +90,21 @@
         }
         return result;
     });
-    const isCwmPrograms = $derived(cwmGranularity === 'programs');
-    const isCwmVolumes = $derived(cwmGranularity === 'volumes');
-    const isCompiledBundle = $derived(cwmGranularity !== null && destinationStrategy === 'shared');
     const showRecordColumn = $derived(!isCompiledBundle && (!isCwmVolumes || capacityByPackage.size > 0));
+    const estimatedRowHeight = $derived(
+        measuredRowHeight ?? (isCwmPrograms ? 30 : destinationStrategy === 'separate' ? 42 : 34),
+    );
+    const tableWindow = $derived(
+        computePackageBatchTableWindow({
+            itemCount: renderedItems.length,
+            scrollTop,
+            viewportHeight,
+            rowHeight: estimatedRowHeight,
+        }),
+    );
+    const windowedItems = $derived(
+        tableWindow.virtualized ? renderedItems.slice(tableWindow.startIndex, tableWindow.endIndex) : renderedItems,
+    );
     const selectAllAriaLabel = $derived(
         isFiltered
             ? 'Select all visible items'
@@ -100,8 +137,60 @@
         ontoggleall(checked);
     }
 
+    function handleRowsScroll(event: Event): void {
+        const target = event.currentTarget as HTMLDivElement;
+        scrollTop = target.scrollTop;
+    }
+
+    let previousModeKey: string | null = null;
+    let previousListResetKey: string | null = null;
+    const listResetKey = $derived(
+        `${cwmGranularity ?? ''}:${destinationStrategy}:${renderedItems.length}:${renderedItems[0]?.id ?? ''}:${renderedItems.at(-1)?.id ?? ''}`,
+    );
+
     $effect(() => {
         if (selectAllCheckbox) selectAllCheckbox.indeterminate = someSelected;
+    });
+
+    $effect(() => {
+        const modeKey = `${cwmGranularity ?? ''}:${destinationStrategy}`;
+        if (previousModeKey !== null && previousModeKey !== modeKey) {
+            measuredRowHeight = null;
+        }
+        previousModeKey = modeKey;
+    });
+
+    $effect(() => {
+        const key = listResetKey;
+        if (previousListResetKey !== null && previousListResetKey !== key) {
+            scrollTop = 0;
+            if (rowsViewport) rowsViewport.scrollTop = 0;
+        }
+        previousListResetKey = key;
+    });
+
+    $effect(() => {
+        const viewport = rowsViewport;
+        if (!viewport) return;
+        const measureViewport = () => {
+            if (viewport.clientHeight > 0) viewportHeight = viewport.clientHeight;
+        };
+        measureViewport();
+        if (typeof ResizeObserver === 'undefined') return;
+        const observer = new ResizeObserver(measureViewport);
+        observer.observe(viewport);
+        return () => observer.disconnect();
+    });
+
+    $effect(() => {
+        const viewport = rowsViewport;
+        if (!viewport || measuredRowHeight !== null || windowedItems.length === 0) return;
+        const rows = viewport.querySelectorAll<HTMLElement>('.batch-table-row');
+        // Prefer the second row when present so the 1px top border between rows is included in the measured pitch.
+        const sampleRow = rows.length > 1 ? rows[1] : rows[0];
+        if (sampleRow && sampleRow.offsetHeight >= 24) {
+            measuredRowHeight = rows.length > 1 ? sampleRow.offsetHeight : sampleRow.offsetHeight + 1;
+        }
     });
 </script>
 
@@ -136,9 +225,10 @@
     <div
         class="batch-table"
         role="table"
+        aria-rowcount={renderedItems.length === 0 ? 2 : renderedItems.length + 1}
         aria-label={isCwmPrograms ? 'Programs to import' : isCwmVolumes ? 'Volumes to import' : 'Packages to import'}
     >
-        <div class="batch-table-header" role="row">
+        <div class="batch-table-header" role="row" aria-rowindex={1}>
             <span class="selection-cell" role="columnheader">
                 <input
                     bind:this={selectAllCheckbox}
@@ -161,7 +251,7 @@
             <span role="columnheader">Contents</span>
             <span role="columnheader">{showRecordColumn ? 'SFS records' : 'Size'}</span>
         </div>
-        <div class="batch-table-rows" role="rowgroup">
+        <div class="batch-table-rows" role="rowgroup" bind:this={rowsViewport} onscroll={handleRowsScroll}>
             {#if renderedItems.length === 0}
                 <div class="batch-table-empty-row" role="row">
                     <div class="batch-table-empty" role="cell">
@@ -169,12 +259,16 @@
                     </div>
                 </div>
             {:else}
-                {#each renderedItems as item (item.id)}
+                {#if tableWindow.topSpacerPx > 0}
+                    <div
+                        class="batch-table-spacer"
+                        style:height={`${tableWindow.topSpacerPx}px`}
+                        aria-hidden="true"
+                    ></div>
+                {/if}
+                {#each windowedItems as item, localIndex (item.id)}
                     {@const packageIndex = isCompiledBundle ? undefined : packageIndexById.get(item.id)}
-                    {@const summary =
-                        packageIndex === undefined
-                            ? undefined
-                            : summaries.find((entry) => entry.packageIndex === packageIndex)}
+                    {@const summary = packageIndex === undefined ? undefined : summaryByPackageIndex.get(packageIndex)}
                     {@const recordUsage = packageIndex === undefined ? undefined : capacityByPackage.get(packageIndex)}
                     {@const allocatableRecords =
                         packageIndex === undefined ? 0 : (allocatableRecordsByPackage.get(packageIndex) ?? 0)}
@@ -185,6 +279,7 @@
                         class:row-selected={item.selected && isCwmPrograms}
                         class="batch-table-row"
                         role="row"
+                        aria-rowindex={tableWindow.startIndex + localIndex + 2}
                     >
                         <div class="selection-cell" role="cell">
                             <input
@@ -286,6 +381,13 @@
                         {/if}
                     </div>
                 {/each}
+                {#if tableWindow.bottomSpacerPx > 0}
+                    <div
+                        class="batch-table-spacer"
+                        style:height={`${tableWindow.bottomSpacerPx}px`}
+                        aria-hidden="true"
+                    ></div>
+                {/if}
             {/if}
         </div>
     </div>
@@ -387,8 +489,14 @@
         scrollbar-gutter: stable;
     }
 
-    .batch-table-row + .batch-table-row {
+    .batch-table-row + .batch-table-row,
+    .batch-table-spacer + .batch-table-row {
         border-top: 1px solid var(--color-border);
+    }
+
+    .batch-table-spacer {
+        flex: none;
+        pointer-events: none;
     }
 
     .batch-table-empty {
