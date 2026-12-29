@@ -472,6 +472,7 @@ TEST(ConvertWithMossOperationsTest, CompiledMultiProgramSelectionDeduplicatesSha
                     .has_value());
 
     std::vector<std::string> img0_prog_ids;
+    std::vector<std::string> img0_prog_names;
     std::string img1_prog_id;
     std::size_t standalone_leaf_count = 0U;
     for (const auto &entry : indexed_items) {
@@ -481,16 +482,19 @@ TEST(ConvertWithMossOperationsTest, CompiledMultiProgramSelectionDeduplicatesSha
             EXPECT_EQ(entry.object_counts.wave_data, 1U);
             EXPECT_GT(entry.total_payload_bytes, 0U);
             EXPECT_TRUE(entry.parent_volume_item_id.has_value());
-            if (entry.source_image_index == 0U)
+            if (entry.source_image_index == 0U) {
                 img0_prog_ids.push_back(entry.staged_item_id);
-            else if (img1_prog_id.empty())
+                img0_prog_names.push_back(entry.display_name);
+            } else if (img1_prog_id.empty()) {
                 img1_prog_id = entry.staged_item_id;
+            }
         } else if (entry.root_kind != axk::PackageRootKind::volume) {
             ++standalone_leaf_count;
         }
     }
     EXPECT_EQ(standalone_leaf_count, 0U);
     ASSERT_EQ(img0_prog_ids.size(), 2U);
+    EXPECT_EQ(img0_prog_names, (std::vector<std::string>{"001: ProgA", "002: ProgB"}));
     ASSERT_FALSE(img1_prog_id.empty());
 
     axk::app::ConvertWithMossStagingStore store;
@@ -575,6 +579,40 @@ TEST(ConvertWithMossOperationsTest, RejectsUnsafeLibraryNamesAndHandlesTrailingS
     EXPECT_EQ(ok_result->at("libraryName"), "BrassSection");
     ASSERT_TRUE(
         harness.staging_store_.release(ok_result->at("stagedImportId").get<std::string>(), "loopback").has_value());
+}
+
+TEST(ConvertWithMossOperationsTest, NaturalSortsSplitHdsFilesAndSanitizesProgramDisplayNames) {
+    TempWorkspace temp{"natural_sort"};
+    const auto out_dir = temp.root / "out";
+    const auto sub_dir = out_dir / "sub";
+    std::filesystem::create_directories(sub_dir);
+
+    for (const char *name :
+         {"Lib 10.hds", "Lib 2.hds", "Lib 02.hds", "Lib 1.hds", "Lib 0.hds", "Lib.hds", "Lib 2a.hds", " 2.hds"}) {
+        std::ofstream{out_dir / name} << "hds";
+    }
+    std::ofstream{sub_dir / "Lib 2.hds"} << "hds";
+    std::ofstream{sub_dir / "Lib.hds"} << "hds";
+
+    const auto sorted = axk::app::convert_with_moss_internal::collect_generated_hds_files(out_dir);
+    std::vector<std::string> relative_names;
+    relative_names.reserve(sorted.size());
+    for (const auto &path : sorted)
+        relative_names.push_back(axk::text::path_to_utf8(std::filesystem::relative(path, out_dir)));
+
+    const std::vector<std::string> expected{
+        " 2.hds",    "Lib.hds",    "Lib 0.hds",  "Lib 1.hds",   "Lib 02.hds",
+        "Lib 2.hds", "Lib 10.hds", "Lib 2a.hds", "sub/Lib.hds", "sub/Lib 2.hds",
+    };
+    EXPECT_EQ(relative_names, expected);
+
+    using axk::app::convert_with_moss_internal::format_staged_item_display_name;
+    EXPECT_EQ(format_staged_item_display_name("001", "ProgA", "Fallback"), "001: ProgA");
+    EXPECT_EQ(format_staged_item_display_name("001", "  \tLead\n1\x7f  ", "Fallback"), "001: Lead 1");
+    EXPECT_EQ(format_staged_item_display_name("001", "  \t\r\n ", "Fallback"), "001");
+    EXPECT_EQ(format_staged_item_display_name("001", "001", "Fallback"), "001");
+    EXPECT_EQ(format_staged_item_display_name("", "  Solo  ", "Fallback"), "Solo");
+    EXPECT_EQ(format_staged_item_display_name("  ", std::nullopt, "Fallback"), "Fallback");
 }
 
 } // namespace

@@ -7,6 +7,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -1090,4 +1091,67 @@ TEST(SfsReader, ReportsShrunkSuperblockOutOfRangeAndOverlappingPartitionsInDiagn
     }));
     const auto raw_overlap = axk::detail::inspect_sfs_file_edit_support(*overlap_opened, axk::PartitionIndex{0U});
     EXPECT_FALSE(raw_overlap);
+}
+
+TEST(SfsReader, ReadsDirectoriesLargerThan64KiBWithDefaultOptions) {
+    auto bytes = image_fixture();
+    axk::ByteWriter writer{bytes};
+    constexpr std::size_t entry_count = 2102U; // '.' + '..' + 2,100 entries = 67,264 bytes (> 64 KiB)
+    constexpr std::uint32_t dir_bytes = static_cast<std::uint32_t>(entry_count * 32U);
+    constexpr std::uint32_t dir_clusters = (dir_bytes + 1023U) / 1024U; // 66 clusters of 1,024 bytes
+
+    constexpr auto index = 11U * sector_size;
+    ASSERT_TRUE(writer.write_be16(index + 4U, static_cast<std::uint16_t>(dir_clusters)));
+    ASSERT_TRUE(writer.write_be32(index + 6U, dir_bytes));
+    ASSERT_TRUE(writer.write_be32(index + 0x0eU, dir_clusters));
+    ASSERT_TRUE(writer.write_be32(index + 0x12U, dir_bytes));
+    ASSERT_TRUE(writer.write_be16(index + 0x46U, 2U));
+
+    constexpr auto directory = 15U * sector_size;
+    write_directory_entry(writer, bytes, directory, ".", 0U);
+    write_directory_entry(writer, bytes, directory + 32U, "..", 0U);
+    for (std::size_t i = 2U; i < entry_count; ++i) {
+        write_directory_entry(writer, bytes, directory + i * 32U, "Obj_" + std::to_string(i),
+                              static_cast<std::uint32_t>(100U + i));
+    }
+    constexpr auto partition = 3U * sector_size;
+    constexpr auto bitmap = 9U * sector_size;
+    for (std::uint32_t c = 6U; c < 6U + dir_clusters; ++c) {
+        bytes[bitmap + c / 8U] |= static_cast<std::byte>(0x80U >> (c & 7U));
+    }
+    mirror_fixture_allocation_bitmap(bytes, partition, bitmap);
+
+    const auto reader = std::make_shared<axk::MemoryReader>(std::move(bytes));
+    const auto image = axk::open_image(reader, "large-dir.hds");
+    ASSERT_TRUE(image) << image.error().message;
+    ASSERT_EQ(image->partitions().size(), 1U);
+    const auto &opened_partition = image->partitions().front();
+    EXPECT_EQ(opened_partition.allocation.extent_total_mismatch_count, 0U);
+    const auto &record = opened_partition.records.front();
+    EXPECT_EQ(record.directory_entries.size(), entry_count);
+    EXPECT_EQ(record.directory_entries.back().name, "Obj_" + std::to_string(entry_count - 1U));
+    EXPECT_FALSE(std::ranges::any_of(opened_partition.diagnostics, [](const axk::Error &err) {
+        return err.message.find("directory payload exceeds") != std::string::npos;
+    }));
+
+    // Verify per-directory and cumulative partition bounds still reject directories exceeding configured caps.
+    axk::OpenOptions tight_single;
+    tight_single.max_directory_bytes = 64U * 1024U;
+    const auto limited_single = axk::open_image(reader, "large-dir.hds", tight_single);
+    ASSERT_TRUE(limited_single) << limited_single.error().message;
+    ASSERT_EQ(limited_single->partitions().size(), 1U);
+    EXPECT_EQ(limited_single->partitions().front().records.front().directory_entries.size(), 16U);
+    EXPECT_TRUE(std::ranges::any_of(limited_single->partitions().front().diagnostics, [](const axk::Error &err) {
+        return err.message.find("directory payload exceeds") != std::string::npos;
+    }));
+
+    axk::OpenOptions tight_total;
+    tight_total.max_total_directory_bytes = 64U * 1024U;
+    const auto limited_total = axk::open_image(reader, "large-dir.hds", tight_total);
+    ASSERT_TRUE(limited_total) << limited_total.error().message;
+    ASSERT_EQ(limited_total->partitions().size(), 1U);
+    EXPECT_EQ(limited_total->partitions().front().records.front().directory_entries.size(), 16U);
+    EXPECT_TRUE(std::ranges::any_of(limited_total->partitions().front().diagnostics, [](const axk::Error &err) {
+        return err.message.find("cumulative directory payload exceeds") != std::string::npos;
+    }));
 }

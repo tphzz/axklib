@@ -99,9 +99,15 @@ describe('ConvertWithMoss dialogs', () => {
         expect(progress.value).toBe(62);
         expect(screen.getByRole('log').textContent).toContain('Analyzing: GrandPiano.sf2');
         expect(screen.getByRole('log').textContent).toContain('[stderr] Clamped loop end');
-        await fireEvent.click(screen.getByRole('button', { name: 'Hide' }));
+        expect(screen.queryByRole('button', { name: 'Hide' })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Show' })).toBeNull();
+        const consoleToggle = screen.getByRole('button', { name: /ConvertWithMoss output/ });
+        expect(consoleToggle.getAttribute('aria-expanded')).toBe('true');
+        await fireEvent.click(consoleToggle);
+        expect(consoleToggle.getAttribute('aria-expanded')).toBe('false');
         expect(screen.queryByRole('log')).toBeNull();
-        await fireEvent.click(screen.getByRole('button', { name: 'Show' }));
+        await fireEvent.click(consoleToggle);
+        expect(consoleToggle.getAttribute('aria-expanded')).toBe('true');
         expect(screen.getByRole('log')).toBeTruthy();
         expect((screen.getByRole('button', { name: 'Close' }) as HTMLButtonElement).disabled).toBe(false);
         await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));

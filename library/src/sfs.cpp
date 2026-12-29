@@ -400,6 +400,7 @@ Result<Partition> parse_partition(const RandomAccessReader &image, const Partiti
     }
 
     std::vector<std::byte> reconstructed(static_cast<std::size_t>(bitmap_layout->useful_bytes));
+    std::size_t total_expanded_directory_bytes{};
     const auto owner_bytes = checked_multiply(result.cluster_count, sizeof(std::uint32_t));
     if (!owner_bytes || *owner_bytes > std::numeric_limits<std::size_t>::max() ||
         *owner_bytes > options.max_allocation_owner_bytes) {
@@ -520,15 +521,25 @@ Result<Partition> parse_partition(const RandomAccessReader &image, const Partiti
                 classify_record(record, *prefix);
                 if (record.payload_kind == PayloadKind::directory && record.data_size > prefix->size() &&
                     record.data_size <= options.max_directory_bytes) {
-                    const auto expanded = read_logical_prefix(image, result, sector_size, record,
-                                                              static_cast<std::size_t>(record.data_size), options);
-                    if (expanded) {
-                        record.directory_entries = parse_directory_entries(*expanded);
+                    const auto expanded_bytes = static_cast<std::size_t>(record.data_size);
+                    if (expanded_bytes > options.max_total_directory_bytes ||
+                        total_expanded_directory_bytes > options.max_total_directory_bytes - expanded_bytes) {
+                        result.diagnostics.push_back(
+                            partition_error(ErrorCode::object_malformed,
+                                            "cumulative directory payload exceeds the configured traversal bound",
+                                            result.index, record.record_offset.value));
                     } else {
-                        auto diagnostic = expanded.error();
-                        diagnostic.context.partition_index = result.index.value;
-                        diagnostic.context.raw_offset = record.record_offset.value;
-                        result.diagnostics.push_back(std::move(diagnostic));
+                        total_expanded_directory_bytes += expanded_bytes;
+                        const auto expanded =
+                            read_logical_prefix(image, result, sector_size, record, expanded_bytes, options);
+                        if (expanded) {
+                            record.directory_entries = parse_directory_entries(*expanded);
+                        } else {
+                            auto diagnostic = expanded.error();
+                            diagnostic.context.partition_index = result.index.value;
+                            diagnostic.context.raw_offset = record.record_offset.value;
+                            result.diagnostics.push_back(std::move(diagnostic));
+                        }
                     }
                 }
             } else {

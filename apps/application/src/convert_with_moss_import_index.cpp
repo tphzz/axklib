@@ -7,12 +7,14 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
 #include <tuple>
 #include <unordered_map>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "axklib/catalog.hpp"
@@ -169,6 +171,30 @@ ClosureStats compute_closure_stats(const std::vector<std::string> &seed_keys, co
 
 } // namespace
 
+std::string format_staged_item_display_name(std::string_view header_name, std::optional<std::string_view> program_name,
+                                            std::string_view fallback_volume_name) {
+    const auto sanitize = [](std::string_view raw) {
+        std::string cleaned;
+        cleaned.reserve(raw.size());
+        for (const char ch : raw) {
+            const auto byte = static_cast<unsigned char>(ch);
+            cleaned.push_back((byte < 0x20U || byte >= 0x7fU) ? ' ' : ch);
+        }
+        std::size_t start = 0U;
+        while (start < cleaned.size() && cleaned[start] == ' ')
+            ++start;
+        std::size_t end = cleaned.size();
+        while (end > start && cleaned[end - 1U] == ' ')
+            --end;
+        return cleaned.substr(start, end - start);
+    };
+    const std::string clean_header = sanitize(header_name);
+    const std::string clean_prog = program_name ? sanitize(*program_name) : std::string{};
+    if (!clean_prog.empty() && clean_prog != clean_header)
+        return clean_header.empty() ? clean_prog : (clean_header + ": " + clean_prog);
+    return clean_header.empty() ? std::string{fallback_volume_name} : clean_header;
+}
+
 Json staged_item_json(const StagedConvertWithMossItem &item) {
     Json issues = Json::array();
     for (const auto &issue : item.issues) {
@@ -302,8 +328,11 @@ Result<void> index_items_from_hds(const std::filesystem::path &hds_path, std::si
 
                 const auto pkg_kind = package_kind_for_object_type(target_type);
                 const auto root_kind = root_kind_for_object_type(target_type);
+                std::optional<std::string_view> prog_name;
+                if (const auto *prog = std::get_if<axk::CurrentProg>(&obj->object.payload); prog != nullptr)
+                    prog_name = prog->program_name;
                 const std::string item_display =
-                    obj->object.header.name.empty() ? display_vol : obj->object.header.name;
+                    format_staged_item_display_name(obj->object.header.name, prog_name, display_vol);
                 const std::string ext{axk::required_package_extension(pkg_kind)};
 
                 axk::PackageRootSelector selector;

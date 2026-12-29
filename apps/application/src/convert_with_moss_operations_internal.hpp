@@ -43,6 +43,10 @@ void report_percent(const OperationContext &context, axk::ProgressPhase phase, s
 void emit_job_output(const OperationContext &context, JobOutputStream stream, std::string_view line);
 [[nodiscard]] Result<RunConversionOutcome> run_convert_with_moss_cli(const RunConversionRequest &request,
                                                                      const OperationContext &context);
+[[nodiscard]] std::vector<std::filesystem::path> collect_generated_hds_files(const std::filesystem::path &output_dir);
+[[nodiscard]] std::string format_staged_item_display_name(std::string_view header_name,
+                                                          std::optional<std::string_view> program_name,
+                                                          std::string_view fallback_volume_name);
 
 [[nodiscard]] Result<void> index_items_from_hds(const std::filesystem::path &hds_path, std::size_t source_image_index,
                                                 const OperationContext &context, std::size_t &next_volume_index,

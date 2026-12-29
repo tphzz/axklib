@@ -219,15 +219,6 @@
                             >
                                 {copied ? 'Copied' : 'Copy'}
                             </button>
-                            <button
-                                class="cwm-console-action"
-                                type="button"
-                                aria-expanded={consoleExpanded}
-                                aria-controls={consoleExpanded ? 'cwm-console-log' : undefined}
-                                onclick={() => (consoleExpanded = !consoleExpanded)}
-                            >
-                                {consoleExpanded ? 'Hide' : 'Show'}
-                            </button>
                         </div>
                     </div>
                     {#if consoleExpanded}
@@ -377,13 +368,16 @@
         align-items: center;
         gap: 6px;
         min-width: 0;
-        padding: 2px 4px;
+        padding: 2px 6px 2px 4px;
         border: 0;
         border-radius: 4px;
         background: transparent;
         color: var(--color-text-strong);
         font-size: var(--dialog-label-font-size);
         cursor: pointer;
+    }
+    .cwm-console-toggle:hover {
+        background: var(--color-secondary-hover);
     }
     .cwm-console-toggle:focus-visible,
     .cwm-console-action:focus-visible,

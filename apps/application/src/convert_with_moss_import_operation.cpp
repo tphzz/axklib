@@ -13,6 +13,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -222,6 +223,22 @@ Result<PreparedImportInputs> prepare_import_inputs(const Json &source, const Ope
     }
 }
 
+std::tuple<std::string, bool, std::uint64_t> split_trailing_copy_number(std::string_view stem) {
+    const auto space = stem.rfind(' ');
+    if (space != std::string_view::npos && space > 0U && space + 1U < stem.size()) {
+        const auto tail = stem.substr(space + 1U);
+        if (tail.size() <= 9U && std::ranges::all_of(tail, [](char ch) { return ch >= '0' && ch <= '9'; })) {
+            std::uint64_t num = 0U;
+            for (const char ch : tail)
+                num = num * 10U + static_cast<std::uint64_t>(ch - '0');
+            return {std::string{stem.substr(0U, space)}, true, num};
+        }
+    }
+    return {std::string{stem}, false, 0U};
+}
+
+} // namespace
+
 std::vector<std::filesystem::path> collect_generated_hds_files(const std::filesystem::path &output_dir) {
     std::vector<std::filesystem::path> files;
     std::error_code ec;
@@ -231,12 +248,20 @@ std::vector<std::filesystem::path> collect_generated_hds_files(const std::filesy
             files.push_back(it->path());
     }
     std::ranges::sort(files, [](const auto &left, const auto &right) {
-        return axk::text::path_to_utf8(left) < axk::text::path_to_utf8(right);
+        const auto left_parent = axk::text::path_to_utf8(left.parent_path());
+        const auto right_parent = axk::text::path_to_utf8(right.parent_path());
+        if (left_parent != right_parent)
+            return left_parent < right_parent;
+        const auto left_stem = axk::text::path_to_utf8(left.stem());
+        const auto right_stem = axk::text::path_to_utf8(right.stem());
+        const auto left_key = split_trailing_copy_number(left_stem);
+        const auto right_key = split_trailing_copy_number(right_stem);
+        if (left_key != right_key)
+            return left_key < right_key;
+        return axk::text::path_to_utf8(left.filename()) < axk::text::path_to_utf8(right.filename());
     });
     return files;
 }
-
-} // namespace
 
 Result<void> bind_import_operation(OperationRegistry &registry, const Sandbox &sandbox, UploadStore &uploads,
                                    ConvertWithMossStagingStore &staging_store,
