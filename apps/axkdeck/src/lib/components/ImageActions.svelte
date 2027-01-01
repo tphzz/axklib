@@ -145,15 +145,29 @@
                         Protected from writes while browsing.
                     {/if}
                 </p>
-                {#if liveAccess === 'read-only' && live?.canAuthorizeWrites}
-                    <button
-                        class="secondary-button live-device-upgrade"
-                        type="button"
-                        disabled={opening || live.authorizing}
-                        onclick={() => live.openUpgradeModal()}
-                    >
-                        Enable Read &amp; Write…
-                    </button>
+                {#if (liveAccess === 'read-only' && live?.canAuthorizeWrites) || devices?.imagingAvailable}
+                    <div class="live-device-actions">
+                        {#if liveAccess === 'read-only' && live?.canAuthorizeWrites}
+                            <button
+                                class="secondary-button live-device-upgrade"
+                                type="button"
+                                disabled={opening || live.authorizing}
+                                onclick={() => live.openUpgradeModal()}
+                            >
+                                Enable Read &amp; Write…
+                            </button>
+                        {/if}
+                        {#if devices?.imagingAvailable}
+                            <button
+                                class="secondary-button live-device-upgrade"
+                                type="button"
+                                disabled={opening || Boolean(live?.authorizing)}
+                                onclick={() => void devices.openBackup()}
+                            >
+                                Back up to image…
+                            </button>
+                        {/if}
+                    </div>
                 {/if}
             </div>
         {/if}
@@ -179,6 +193,24 @@
             onkeydown={(event) => event.stopPropagation()}
         >
             {#if devices}
+                {#if devices.imagingAvailable}
+                    <button
+                        type="button"
+                        role="menuitem"
+                        onclick={() => {
+                            imageMenuOpen = false;
+                            void devices.openBackup();
+                        }}><Icon name="hard-drive" size={14} /> Read device to image…</button
+                    >
+                    <button
+                        type="button"
+                        role="menuitem"
+                        onclick={() => {
+                            imageMenuOpen = false;
+                            void devices.openWriteImage();
+                        }}><Icon name="upload" size={14} /> Write image to device…</button
+                    >
+                {/if}
                 <button
                     type="button"
                     role="menuitem"
@@ -187,6 +219,7 @@
                         void devices.show();
                     }}><Icon name="refresh" size={14} /> Device operation status...</button
                 >
+                <div class="image-options-separator" role="separator"></div>
             {/if}
             {#if image}
                 {#if onconvert}<button
@@ -286,8 +319,13 @@
             border: 2px solid Highlight;
         }
     }
-    .live-device-upgrade {
+    .live-device-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
         margin-top: 2px;
+    }
+    .live-device-upgrade {
         justify-self: start;
         font-size: 10px;
         height: 26px;

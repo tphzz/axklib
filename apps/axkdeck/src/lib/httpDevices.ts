@@ -6,6 +6,7 @@ import { randomIdempotencyKey } from './httpTransportWire';
 import type { PendingDeviceWrite } from './deviceWriteTracking';
 import type { JobState } from './transport';
 import { HttpDeviceFormatting, type DeviceFormattingService } from './httpDeviceFormatting';
+import { HttpDeviceImaging, type DeviceImagingService } from './httpDeviceImaging';
 
 export function createHttpDeviceConnection(connection: AxklibApiConnection & { mode: string }) {
     const enabled = connection.mode === 'local' && '__TAURI_INTERNALS__' in window;
@@ -31,6 +32,7 @@ export interface DeviceRecoveryConsent {
 
 export interface DeviceService {
     readonly formatting?: DeviceFormattingService;
+    readonly imaging?: DeviceImagingService;
     available(): Promise<boolean>;
     inspectXml(xml: string): Promise<DeviceXmlInspection>;
     list(): Promise<components['schemas']['DeviceCandidateList']>;
@@ -61,11 +63,13 @@ export interface DeviceService {
 
 export class HttpDevices implements DeviceService {
     readonly formatting: DeviceFormattingService;
+    readonly imaging: DeviceImagingService;
     constructor(
         private readonly client: AxklibHttpApiClient,
         private readonly jobs: HttpJobController,
     ) {
         this.formatting = new HttpDeviceFormatting(client, jobs);
+        this.imaging = new HttpDeviceImaging(client, jobs);
     }
     async available(): Promise<boolean> {
         const capabilities = await this.client.serverCapabilities();
@@ -153,15 +157,27 @@ export class HttpDevices implements DeviceService {
                     });
                 if (job && ['COMPLETED', 'FAILED', 'CANCELLED'].includes(job.state)) {
                     this.client.deviceWrites.terminal(job.jobId);
-                    if (record.operation !== 'devices.sfs.format') continue;
+                    if (record.operation !== 'devices.sfs.format' && record.operation !== 'devices.write_image.start')
+                        continue;
                 } else if (job) continue;
             }
             if (record.operation === 'devices.sfs.format') await this.formatting.resolve(record.operationId);
+            else if (record.operation === 'devices.write_image.start')
+                await this.imaging.resolveWrite(record.operationId);
             else {
                 const resolved = (await this.client.invoke<DeviceOperation>('devices.resolve', {
                     operationId: record.operationId,
                 })) as DeviceOperation;
-                if (['NO_WRITE', 'COMMITTED', 'ROLLED_BACK', 'ABANDONED'].includes(resolved.state))
+                if (
+                    [
+                        'NO_WRITE',
+                        'COMMITTED',
+                        'ROLLED_BACK',
+                        'ABANDONED',
+                        'CANCELLED_PARTIAL',
+                        'FAILED_PARTIAL',
+                    ].includes(resolved.state)
+                )
                     this.client.deviceWrites.reconcile(record.operationId);
             }
         }

@@ -19,7 +19,9 @@ export type PickerParentDialog =
     | 'integrity-repair'
     | 'sequence-import'
     | 'convert-with-moss-import'
-    | 'convert-with-moss-export';
+    | 'convert-with-moss-export'
+    | 'device-backup'
+    | 'device-write-image';
 export type PickerSelection = ImageLocation | DirectoryLocation | ImageLocation[];
 
 export interface PickerNavigation {

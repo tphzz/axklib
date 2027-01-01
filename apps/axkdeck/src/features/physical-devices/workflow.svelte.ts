@@ -8,16 +8,20 @@ import type {
 } from '../../lib/httpDevices';
 import type { PendingDeviceWrite } from '../../lib/deviceWriteTracking';
 import type { ImageSessionWorkflow } from '../image-session/workflow.svelte';
+import type { PickerController } from '../dialogs/picker';
 import { AxklibApiError } from '../../lib/httpErrors';
 import { userFacingMessage } from '../../lib/userFacingMessage';
 import { LiveDeviceState } from './liveDeviceState.svelte';
+import { DeviceBackupWorkflow } from './backupWorkflow.svelte';
+import { DeviceWriteImageWorkflow } from './writeImageWorkflow.svelte';
 
 const contextKey = Symbol('physical-devices');
 export function provideDevices(
     service: DeviceService | undefined,
     images: ImageSessionWorkflow,
+    picker?: PickerController,
 ): DeviceWorkflow | undefined {
-    const workflow = service ? new DeviceWorkflow(service, images) : undefined;
+    const workflow = service ? new DeviceWorkflow(service, images, picker) : undefined;
     setContext(contextKey, workflow);
     return workflow;
 }
@@ -27,6 +31,8 @@ export function useDevices(): DeviceWorkflow | undefined {
 
 export class DeviceWorkflow {
     readonly live: LiveDeviceState;
+    readonly backup: DeviceBackupWorkflow;
+    readonly writeImage: DeviceWriteImageWorkflow;
     mode = $state<'recovery' | null>(null);
     busy = $state(false);
     status = $state('');
@@ -51,8 +57,20 @@ export class DeviceWorkflow {
     constructor(
         readonly service: DeviceService,
         readonly images: ImageSessionWorkflow,
+        picker?: PickerController,
     ) {
         this.live = new LiveDeviceState(service, images);
+        this.backup = new DeviceBackupWorkflow(service, images, picker);
+        this.writeImage = new DeviceWriteImageWorkflow(service, images, picker);
+    }
+    get imagingAvailable(): boolean {
+        return Boolean(this.service.imaging);
+    }
+    get hasOpenDialog(): boolean {
+        return Boolean(this.mode || this.backup.visible || this.writeImage.visible);
+    }
+    get operationBlocked(): boolean {
+        return this.busy || this.backup.busy || this.writeImage.busy;
     }
     get target() {
         return this.connection?.targets.find((target) => target.id === this.targetId);
@@ -64,8 +82,12 @@ export class DeviceWorkflow {
         return this.operations.find(
             (operation) =>
                 operation.operationId === this.recoveryId &&
-                ['PREPARED', 'RECOVERY_REQUIRED'].includes(operation.state),
+                (['PREPARED', 'RECOVERY_REQUIRED'].includes(operation.state) ||
+                    (operation.kind === 'WRITE_IMAGE' && operation.state === 'WRITING')),
         );
+    }
+    get nonRecoverableWriteOperation(): boolean {
+        return this.selectedPendingOperation?.kind === 'WRITE_IMAGE';
     }
     get formatRecovery() {
         return this.operations.find((operation) => operation.operationId === this.recoveryId)?.kind === 'FORMAT';
@@ -84,6 +106,7 @@ export class DeviceWorkflow {
     }
     get canRecover() {
         return (
+            !this.nonRecoverableWriteOperation &&
             !!this.connection &&
             !this.connection.invalidated &&
             this.connection.writesSupported &&
@@ -116,6 +139,24 @@ export class DeviceWorkflow {
         this.confirmationText = '';
         this.dataLossAcknowledged = false;
         this.allowTornPatchedSectors = false;
+    }
+    async openBackup(): Promise<void> {
+        if (this.live.isPhysicalDevice && this.live.sessionId && this.live.targetId) {
+            try {
+                const session = await this.service.status(this.live.sessionId);
+                if (!session.invalidated) {
+                    await this.backup.open({ session, targetId: this.live.targetId });
+                    return;
+                }
+            } catch {
+                // Fall back to fresh candidate discovery if the live session is gone.
+            }
+        }
+        await this.backup.open();
+    }
+    async openWriteImage(): Promise<void> {
+        const initial = this.images.activeLocation?.kind === 'server-file' ? this.images.activeLocation : null;
+        await this.writeImage.open(initial);
     }
     async show(): Promise<void> {
         this.mode = 'recovery';
@@ -225,6 +266,7 @@ export class DeviceWorkflow {
     async confirmAbandon(): Promise<void> {
         if (!this.canAbandon || !this.service.abandon) return;
         const operationId = this.recoveryId;
+        const wasNonJournaled = this.selectedPendingOperation?.kind === 'WRITE_IMAGE';
         this.busy = true;
         this.abandonError = '';
         try {
@@ -236,7 +278,9 @@ export class DeviceWorkflow {
             this.resetConsent();
             this.recoveryId = '';
             await this.checkStatus();
-            this.status = 'Interrupted operation abandoned. Its recovery journal was discarded.';
+            this.status = wasNonJournaled
+                ? 'Interrupted raw image write abandoned. The carrier lock has been cleared.'
+                : 'Interrupted operation abandoned. Its recovery journal was discarded.';
         } catch (error) {
             this.abandonError = userFacingMessage(error);
         } finally {

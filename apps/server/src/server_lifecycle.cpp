@@ -248,7 +248,7 @@ ServerApplication::ServerApplication(axk::server::Config config, axk::app::Opera
           std::move(registry), sandbox_, uploads_, images_, alteration_journals_, download_archives_,
           {config_.maximum_media_build_object_bytes, config_.maximum_media_build_payload_bytes,
            config_.maximum_media_build_output_bytes},
-          devices_, convert_with_moss_staging_,
+          devices_, !config_.connection_file.empty() && config_.enable_devices, convert_with_moss_staging_,
           [this](const axk::CancellationToken &cancellation) {
               return external_tools_.runtime_config(external_tools_configuration_editable(), cancellation);
           })),
@@ -388,12 +388,13 @@ axk::app::OperationRegistry ServerApplication::prepare_registry(
     axk::app::OperationRegistry registry, const axk::app::Sandbox &sandbox, axk::app::UploadStore &uploads,
     axk::app::ImageSessionManager &images, axk::app::AlterationJournalStore &journals,
     axk::app::DownloadArchiveStore &downloads, const axk::MediaBuildLimits &media_limits,
-    axk::app::DeviceSessionManager &devices, axk::app::ConvertWithMossStagingStore &convert_with_moss_staging,
+    axk::app::DeviceSessionManager &devices, bool allow_local_device_paths,
+    axk::app::ConvertWithMossStagingStore &convert_with_moss_staging,
     axk::app::ConvertWithMossRuntimeProvider convert_with_moss_runtime) {
     auto prepared = axk::app::make_application_registry(sandbox, uploads, std::move(registry), media_limits);
     if (!prepared)
         std::terminate();
-    if (!axk::app::bind_device_operations(*prepared, devices))
+    if (!axk::app::bind_device_operations(*prepared, devices, &sandbox, allow_local_device_paths))
         std::terminate();
     if (const auto session_operations = axk::app::bind_session_application_operations(
             *prepared, sandbox, uploads, images, journals, downloads, media_limits, &convert_with_moss_staging);

@@ -142,4 +142,57 @@ describe('device dialog safety controls', () => {
         workflow.tornSectorsDetected = true;
         await waitFor(() => expect(view.getByText('Torn sectors detected in interrupted write range')).toBeTruthy());
     });
+    it('disables Recover and offers non-journaled Abandon for interrupted WRITE_IMAGE operations', async () => {
+        const { workflow, service } = fixture();
+        workflow.connection = {
+            sessionId: 'owned',
+            candidate: workflow.candidates[0]!,
+            targets: [
+                {
+                    recoveryConfirmationText: 'RESTORE /dev/synthetic',
+                    id: 'disk',
+                    label: 'Disk',
+                    sizeBytes: 1024,
+                    offsetBytes: 0,
+                    scsi: null,
+                    sectorSize: 512,
+                    readOnly: false,
+                    notices: [],
+                },
+            ],
+            writesSupported: true,
+            writesAuthorized: false,
+            invalidated: false,
+        };
+        workflow.operations = [
+            {
+                operationId: 'crashed-write',
+                kind: 'WRITE_IMAGE',
+                state: 'WRITING',
+                journaled: false,
+                bytesWritten: 512,
+                model: 'Test',
+                serial: '1',
+                targetLabel: 'Disk',
+                targetSize: 1024,
+            },
+        ];
+        workflow.selectTarget('disk');
+        workflow.selectOperation('crashed-write');
+        workflow.acknowledged = true;
+        const view = render(DeviceDialog, { workflow });
+
+        expect((view.getByRole('button', { name: 'Recover' }) as HTMLButtonElement).disabled).toBe(true);
+        expect(view.getByText(/interrupted raw image write was not journaled/i)).toBeTruthy();
+        await fireEvent.click(view.getByRole('button', { name: 'Abandon…' }));
+        const modal = view.getByRole('dialog', { name: 'Abandon interrupted operation' });
+        const scoped = within(modal);
+        expect(scoped.getByText(/interrupted non-journaled raw image write/i)).toBeTruthy();
+        await fireEvent.click(scoped.getByRole('checkbox'));
+        await fireEvent.input(scoped.getByRole('textbox', { name: 'Abandon confirmation' }), {
+            target: { value: 'ABANDON' },
+        });
+        await fireEvent.click(scoped.getByRole('button', { name: 'Abandon operation' }));
+        await waitFor(() => expect(service.abandon).toHaveBeenCalledWith('crashed-write'));
+    });
 });

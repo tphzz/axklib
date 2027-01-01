@@ -204,4 +204,74 @@ describe('ImageActions live USB hardware state', () => {
         ).toBeTruthy();
         expect(view.queryByText(/Open Disk integrity for details/)).toBeNull();
     });
+
+    it('exposes Read device to image, Write image to device, and live Back up to image when imaging is available', async () => {
+        const service = {
+            imaging: {
+                available: vi.fn(async () => true),
+                inspectBackup: vi.fn(async () => ({
+                    sessionId: 'usb-1',
+                    targetId: 'disk',
+                    candidate: baseSession.candidate,
+                    target: baseSession.targets[0]!,
+                    sfsExtent: { available: false, validated: false, reason: 'Raw' },
+                    rawExtent: { sizeBytes: 256_901_120, sectorCount: 501760, sectorSize: 512 },
+                    recommendedScope: 'FULL_RAW' as const,
+                    mountedVolumes: [],
+                    warnings: [],
+                })),
+                startWorkspaceBackup: vi.fn(),
+                startLocalBackup: vi.fn(),
+                inspectWorkspaceWrite: vi.fn(),
+                inspectLocalWrite: vi.fn(),
+                planWrite: vi.fn(),
+                startWrite: vi.fn(),
+                wait: vi.fn(),
+                status: vi.fn(),
+                cancel: vi.fn(),
+                resolveWrite: vi.fn(),
+            },
+            available: vi.fn(async () => true),
+            inspectXml: vi.fn(),
+            list: vi.fn(async () => ({ devices: [baseSession.candidate], writesSupported: true })),
+            connect: vi.fn(),
+            inspectContents: vi.fn(),
+            status: vi.fn(async () => baseSession),
+            close: vi.fn(async () => {}),
+            authorize: vi.fn(),
+            recover: vi.fn(),
+            operations: vi.fn(),
+        } satisfies DeviceService;
+        const location = {
+            kind: 'device' as const,
+            reference: { sessionId: 'usb-1', targetId: 'disk' },
+            displayName: 'Generic MassStorageClass (000000001210) · Whole disk',
+        };
+        const images = {
+            location,
+            activeLocation: location,
+            imageFormat: 'sfs',
+            refresh: vi.fn(async () => {}),
+            setStatus: vi.fn(),
+        } as unknown as ImageSessionWorkflow;
+        let workflow: DeviceWorkflow | undefined;
+        const view = render(ImageActionsHarness, {
+            service,
+            images,
+            image: location,
+            onready: (value) => {
+                workflow = value;
+            },
+        });
+        await workflow!.live.sync(location);
+
+        await fireEvent.click(view.getByRole('button', { name: 'Image options' }));
+        expect(view.getByRole('menuitem', { name: /Read device to image/ })).toBeTruthy();
+        expect(view.getByRole('menuitem', { name: /Write image to device/ })).toBeTruthy();
+
+        await fireEvent.click(view.getByRole('button', { name: 'Back up to image…' }));
+        await waitFor(() => expect(workflow!.backup.visible).toBe(true));
+        expect(service.connect).not.toHaveBeenCalled();
+        expect(workflow!.backup.selection.borrowedSession).toBe(true);
+    });
 });

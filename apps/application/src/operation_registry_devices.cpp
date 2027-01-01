@@ -1,6 +1,7 @@
 #include "operation_registry_devices.hpp"
 #include "axklib/application/device_xml.hpp"
 #include "device_format.hpp"
+#include "device_image_transfer.hpp"
 #include "device_wire.hpp"
 
 #include <array>
@@ -181,7 +182,8 @@ Json session_json(const DeviceSessionSummary &session, bool write_supported) {
 }
 } // namespace
 
-Result<void> bind_device_operations(OperationRegistry &registry, DeviceSessionManager &devices) {
+Result<void> bind_device_operations(OperationRegistry &registry, DeviceSessionManager &devices, const Sandbox *sandbox,
+                                    bool allow_local_host_paths) {
     if (!devices.enabled())
         return {};
     const auto bind = [&](std::string_view id, OperationRegistry::Handler handler) {
@@ -312,7 +314,9 @@ Result<void> bind_device_operations(OperationRegistry &registry, DeviceSessionMa
                                            {"model", operation.model},
                                            {"serial", operation.serial},
                                            {"targetLabel", operation.target_label},
-                                           {"targetSize", operation.target_size}});
+                                           {"targetSize", operation.target_size},
+                                           {"journaled", operation.journaled},
+                                           {"bytesWritten", operation.bytes_written}});
                      return Json{{"operations", values}};
                  });
         !bound)
@@ -329,7 +333,9 @@ Result<void> bind_device_operations(OperationRegistry &registry, DeviceSessionMa
                                           {"model", operation->model},
                                           {"serial", operation->serial},
                                           {"targetLabel", operation->target_label},
-                                          {"targetSize", operation->target_size}};
+                                          {"targetSize", operation->target_size},
+                                          {"journaled", operation->journaled},
+                                          {"bytesWritten", operation->bytes_written}};
                           });
         !bound)
         return bound;
@@ -346,7 +352,9 @@ Result<void> bind_device_operations(OperationRegistry &registry, DeviceSessionMa
                                           {"model", operation->model},
                                           {"serial", operation->serial},
                                           {"targetLabel", operation->target_label},
-                                          {"targetSize", operation->target_size}};
+                                          {"targetSize", operation->target_size},
+                                          {"journaled", operation->journaled},
+                                          {"bytesWritten", operation->bytes_written}};
                           });
         !bound)
         return bound;
@@ -365,6 +373,8 @@ Result<void> bind_device_operations(OperationRegistry &registry, DeviceSessionMa
                           });
         !bound)
         return bound;
-    return bind_device_format_operations(registry, devices);
+    if (auto bound = bind_device_format_operations(registry, devices); !bound)
+        return bound;
+    return bind_device_image_transfer_operations(registry, devices, sandbox, allow_local_host_paths);
 }
 } // namespace axk::app

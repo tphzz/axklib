@@ -4381,7 +4381,10 @@
               "COMMITTED",
               "ROLLED_BACK",
               "RECOVERY_REQUIRED",
-              "ABANDONED"
+              "ABANDONED",
+              "WRITING",
+              "CANCELLED_PARTIAL",
+              "FAILED_PARTIAL"
             ],
             "x-axklib-application-enum": {
               "NO_WRITE": "no_write",
@@ -4389,7 +4392,10 @@
               "COMMITTED": "committed",
               "ROLLED_BACK": "rolled_back",
               "RECOVERY_REQUIRED": "recovery_required",
-              "ABANDONED": "abandoned"
+              "ABANDONED": "abandoned",
+              "WRITING": "writing",
+              "CANCELLED_PARTIAL": "cancelled_partial",
+              "FAILED_PARTIAL": "failed_partial"
             }
           },
           "model": {
@@ -4410,13 +4416,22 @@
             "enum": [
               "EDIT",
               "FORMAT",
-              "UNSTARTED"
+              "UNSTARTED",
+              "WRITE_IMAGE"
             ],
             "x-axklib-application-enum": {
               "EDIT": "edit",
               "FORMAT": "format",
-              "UNSTARTED": "unstarted"
+              "UNSTARTED": "unstarted",
+              "WRITE_IMAGE": "write_image"
             }
+          },
+          "journaled": {
+            "type": "boolean"
+          },
+          "bytesWritten": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       },
@@ -21855,6 +21870,571 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "DeviceImageLocation": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "file"
+            ],
+            "properties": {
+              "kind": {
+                "const": "WORKSPACE_FILE"
+              },
+              "file": {
+                "$ref": "#/components/schemas/FileRef"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "path"
+            ],
+            "properties": {
+              "kind": {
+                "const": "LOCAL_HOST_PATH"
+              },
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              }
+            }
+          }
+        ]
+      },
+      "DeviceBackupScope": {
+        "type": "string",
+        "enum": [
+          "LOGICAL_SFS",
+          "FULL_RAW"
+        ]
+      },
+      "DeviceBackupInspectRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sessionId",
+          "targetId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "targetId": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "DeviceBackupSfsExtent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "available",
+          "validated"
+        ],
+        "properties": {
+          "available": {
+            "type": "boolean"
+          },
+          "validated": {
+            "type": "boolean"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sectorCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "partitionCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "volumeCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "summary": {
+            "type": "string"
+          },
+          "warning": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "DeviceBackupRawExtent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sizeBytes",
+          "sectorCount",
+          "sectorSize"
+        ],
+        "properties": {
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sectorCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sectorSize": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "DeviceBackupInspection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sessionId",
+          "targetId",
+          "candidate",
+          "target",
+          "sfsExtent",
+          "rawExtent",
+          "recommendedScope",
+          "mountedVolumes",
+          "warnings"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "targetId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "candidate": {
+            "$ref": "#/components/schemas/DeviceCandidate"
+          },
+          "target": {
+            "$ref": "#/components/schemas/DeviceTarget"
+          },
+          "sfsExtent": {
+            "$ref": "#/components/schemas/DeviceBackupSfsExtent"
+          },
+          "rawExtent": {
+            "$ref": "#/components/schemas/DeviceBackupRawExtent"
+          },
+          "recommendedScope": {
+            "$ref": "#/components/schemas/DeviceBackupScope"
+          },
+          "mountedVolumes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeviceHostVolume"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "DeviceBackupStartRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sessionId",
+          "targetId",
+          "scope",
+          "destination"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "targetId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "scope": {
+            "$ref": "#/components/schemas/DeviceBackupScope"
+          },
+          "destination": {
+            "$ref": "#/components/schemas/DeviceImageLocation"
+          },
+          "overwrite": {
+            "type": "boolean"
+          },
+          "computeSha256": {
+            "type": "boolean"
+          }
+        }
+      },
+      "DeviceBackupResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sessionId",
+          "targetId",
+          "scope",
+          "bytesRead",
+          "sectorCount",
+          "sectorSize",
+          "durationMs",
+          "destination"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "targetId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "scope": {
+            "$ref": "#/components/schemas/DeviceBackupScope"
+          },
+          "bytesRead": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sectorCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sectorSize": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "durationMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sha256": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64
+          },
+          "destination": {
+            "$ref": "#/components/schemas/DeviceImageLocation"
+          }
+        }
+      },
+      "DeviceWriteImageSourceSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "displayName",
+          "sizeBytes",
+          "sectorCount",
+          "sectorAligned",
+          "formatKind",
+          "summary"
+        ],
+        "properties": {
+          "displayName": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sectorCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sectorAligned": {
+            "type": "boolean"
+          },
+          "formatKind": {
+            "type": "string",
+            "enum": [
+              "VALIDATED_SFS",
+              "INCONSISTENT_SFS",
+              "RAW_NON_SFS"
+            ]
+          },
+          "summary": {
+            "type": "string"
+          },
+          "partitionCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "volumeCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "warning": {
+            "type": "string"
+          }
+        }
+      },
+      "DeviceWriteImageInspectRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sessionId",
+          "targetId",
+          "source"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "targetId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source": {
+            "$ref": "#/components/schemas/DeviceImageLocation"
+          }
+        }
+      },
+      "DeviceWriteImageInspection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "inspectionToken",
+          "sessionId",
+          "candidate",
+          "target",
+          "sourceImage",
+          "contents",
+          "mountedVolumes",
+          "warnings",
+          "blockedReasons",
+          "complete",
+          "writeBytes",
+          "unusedTailBytes",
+          "confirmationText"
+        ],
+        "properties": {
+          "inspectionToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "candidate": {
+            "$ref": "#/components/schemas/DeviceCandidate"
+          },
+          "target": {
+            "$ref": "#/components/schemas/DeviceTarget"
+          },
+          "sourceImage": {
+            "$ref": "#/components/schemas/DeviceWriteImageSourceSummary"
+          },
+          "contents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeviceDetectedContent"
+            }
+          },
+          "mountedVolumes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeviceHostVolume"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "blockedReasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "complete": {
+            "type": "boolean"
+          },
+          "writeBytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unusedTailBytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "confirmationText": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "DeviceWriteImagePlanRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sessionId",
+          "inspectionToken"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "inspectionToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "verifyReadback": {
+            "type": "boolean"
+          }
+        }
+      },
+      "DeviceWriteImagePlan": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "planToken",
+          "inspection",
+          "verifyReadback",
+          "nonJournaledWarning",
+          "expiresInSeconds"
+        ],
+        "properties": {
+          "planToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "inspection": {
+            "$ref": "#/components/schemas/DeviceWriteImageInspection"
+          },
+          "verifyReadback": {
+            "type": "boolean"
+          },
+          "nonJournaledWarning": {
+            "type": "boolean",
+            "const": true
+          },
+          "expiresInSeconds": {
+            "type": "integer",
+            "const": 900
+          }
+        }
+      },
+      "DeviceWriteImageStartRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sessionId",
+          "planToken",
+          "confirmationText",
+          "exclusiveUseAcknowledged",
+          "dataLossAcknowledged",
+          "nonJournaledAcknowledged"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "planToken": {
+            "type": "string",
+            "minLength": 1
+          },
+          "confirmationText": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "exclusiveUseAcknowledged": {
+            "type": "boolean",
+            "const": true
+          },
+          "dataLossAcknowledged": {
+            "type": "boolean",
+            "const": true
+          },
+          "nonJournaledAcknowledged": {
+            "type": "boolean",
+            "const": true
+          }
+        }
+      },
+      "DeviceWriteImageResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "operationId",
+          "sessionId",
+          "targetId",
+          "bytesWritten",
+          "sectorCount",
+          "sectorSize",
+          "unusedTailBytes",
+          "sha256",
+          "verified",
+          "verificationCancelled",
+          "durationMs"
+        ],
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sessionId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "targetId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "bytesWritten": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sectorCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sectorSize": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "unusedTailBytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sha256": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64
+          },
+          "verified": {
+            "type": "boolean"
+          },
+          "verificationCancelled": {
+            "type": "boolean"
+          },
+          "durationMs": {
+            "type": "integer",
+            "minimum": 0
           }
         }
       }

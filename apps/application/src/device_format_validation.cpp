@@ -14,11 +14,11 @@ Result<void> require_safe(const DeviceWriteSafety &safety) {
 }
 
 Result<void> require_fresh(const Connection &connection) {
-    if (connection.invalidated || connection.mutation_active || !connection.initialization_operation.empty() ||
-        !connection.authorized_target.empty() || !connection.metadata_guards.empty() ||
-        connection.device.transport->has_write_handle())
+    if (connection.invalidated || connection.mutation_active || connection.backup_active ||
+        !connection.initialization_operation.empty() || !connection.authorized_target.empty() ||
+        !connection.metadata_guards.empty() || connection.device.transport->has_write_handle())
         return std::unexpected(
-            Error{"device_busy", "Formatting requires a fresh read-only connection; eject and select again"});
+            Error{"device_busy", "Operation requires a fresh read-only connection; eject and select again"});
     return verify_bound(connection);
 }
 

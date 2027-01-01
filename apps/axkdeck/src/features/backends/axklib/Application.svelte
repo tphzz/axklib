@@ -50,6 +50,7 @@
     import { createConvertWithMossBundle } from '../../convert-with-moss/bundle';
     import ConvertWithMossDialogs from '../../convert-with-moss/ConvertWithMossDialogs.svelte';
     import DeviceDialog from '../../physical-devices/DeviceDialog.svelte';
+    import DeviceImagingDialogs from '../../physical-devices/DeviceImagingDialogs.svelte';
     import WorkspaceGuard from '../../../lib/components/WorkspaceGuard.svelte';
     import { createCapacityConnection } from './capacityConnection';
     import { reportMutationTiming } from '../../../lib/diagnostics';
@@ -87,7 +88,7 @@
     });
     const packagePickerHistory = new PackagePickerHistory();
     const imageSessionWorkflow = new ImageSessionWorkflow(transport, pickerController);
-    const physicalDevices = provideDevices(transport.devices, imageSessionWorkflow);
+    const physicalDevices = provideDevices(transport.devices, imageSessionWorkflow, pickerController);
     const createWorkflow = new CreateWorkflow(transport.devices, imageSessionWorkflow);
     const fileBindings = createFilesystemBindings({
         imageFormat: () => imageSessionWorkflow.imageFormat,
@@ -468,7 +469,7 @@
         !pickerRequest &&
         !imageSessionWorkflow.integrityDialogOpen &&
         !workspaceManagerOpen &&
-        !physicalDevices?.mode;
+        !physicalDevices?.hasOpenDialog;
     const bankMembers = $derived(selectedBank ? catalog.membersForBank(selectedBank.objectId) : []);
     const bankMemberWaveData = $derived(
         catalog.selectedBankMemberId ? catalog.waveDataForSample(catalog.selectedBankMemberId) : [],
@@ -556,7 +557,8 @@
     imageSession={imageSessionWorkflow}
     audition={auditionWorkflow}
     selection={editorSelection}
-    operationBlocked={() => createWorkflow.locked || createWorkflow.imageBusy}
+    operationBlocked={() =>
+        createWorkflow.locked || createWorkflow.imageBusy || Boolean(physicalDevices?.operationBlocked)}
 >
     <WorkspaceShell
         bind:mode={workspaceMode}
@@ -631,6 +633,7 @@
 {#if !experimentalWarningOpen}
     <SessionDialogs workflow={imageSessionWorkflow} repairs={extentLayoutRepairWorkflow} />
     {#if physicalDevices?.mode}<DeviceDialog workflow={physicalDevices} />{/if}
+    <DeviceImagingDialogs workflow={physicalDevices} {pickerRequest} />
     <MutationCapacityDialog workflow={mutationCapacity} />
     <ConvertWithMossDialogs bundle={convertWithMoss} {pickerRequest} />
     <PickerDialogHost

@@ -103,6 +103,10 @@ target_sources(axk_application PRIVATE src/device_provider.cpp src/device_xml.cp
                                        src/device_sfs_view.cpp
                                        src/device_format_operations.cpp src/device_format_inspection.cpp
                                        src/device_format_execution.cpp src/device_format_support.cpp src/device_format_validation.cpp
+                                       src/device_write_safety_rules.cpp
+                                       src/device_image_transfer_support.cpp src/device_backup_execution.cpp
+                                       src/device_write_inspection.cpp src/device_write_execution.cpp
+                                       src/operation_registry_device_imaging.cpp
                                        src/device_patch_alignment.cpp src/device_transactions.cpp src/image_device_mutation.cpp
                                        src/operation_registry_devices.cpp)
 if(AXK_BUILD_DEVICES)
@@ -184,7 +188,7 @@ if(BUILD_TESTING)
   target_sources(axk_application_tests PRIVATE tests/job_admission_test.cpp)
   target_sources(axk_application_tests PRIVATE tests/job_submission_concurrency_test.cpp)
   target_sources(axk_application_tests PRIVATE tests/journal_forward_admission_test.cpp)
-  target_sources(axk_application_tests PRIVATE tests/device_format_test.cpp)
+  target_sources(axk_application_tests PRIVATE tests/device_format_test.cpp tests/device_image_transfer_test.cpp)
   target_sources(axk_application_tests PRIVATE tests/read_diagnostics_test.cpp tests/read_job_scheduling_test.cpp)
   add_executable(axk_external_process_test_helper tests/external_process_test_helper.cpp)
   target_compile_features(axk_external_process_test_helper PRIVATE cxx_std_23)

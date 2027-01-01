@@ -152,7 +152,8 @@ Result<DeviceSessionSummary> DeviceSessionManager::connect(std::string_view cand
             if (!same_candidate && !same_carrier)
                 continue;
             const std::unique_lock io_lock{existing->io, std::try_to_lock};
-            if (!io_lock || existing->mutation_active || !existing->initialization_operation.empty())
+            if (!io_lock || existing->mutation_active || existing->backup_active ||
+                !existing->initialization_operation.empty())
                 continue;
             reclaimed = std::move(existing);
             implementation_->sessions.erase(it);
@@ -256,8 +257,8 @@ Result<void> DeviceSessionManager::authorize_writes(std::string_view id, std::st
     const auto *target = device_detail::find_target(**connection, target_id);
     if (auto checked = require_target(**connection, target); !checked)
         return checked;
-    if (!(*connection)->initialization_operation.empty())
-        return std::unexpected(Error{"device_busy", "A device initialization owns this carrier"});
+    if (!(*connection)->initialization_operation.empty() || (*connection)->backup_active)
+        return std::unexpected(Error{"device_busy", "Another device operation owns this carrier"});
     if (const auto blocked = (*connection)->write_block_reasons.find(target->id);
         blocked != (*connection)->write_block_reasons.end() && !blocked->second.empty()) {
         std::string_view detail = blocked->second;
@@ -307,8 +308,8 @@ Result<OpenedDeviceSource> DeviceSessionManager::open_source(std::string_view id
     const auto *target = device_detail::find_target(**connection, target_id);
     if (auto checked = require_target(**connection, target); !checked)
         return std::unexpected(checked.error());
-    if (!(*connection)->initialization_operation.empty())
-        return std::unexpected(Error{"device_busy", "A device initialization owns this carrier"});
+    if (!(*connection)->initialization_operation.empty() || (*connection)->backup_active)
+        return std::unexpected(Error{"device_busy", "Another device operation owns this carrier"});
     auto prepared = device_detail::prepare_source(*connection, *target, cancellation);
     if (!prepared)
         return std::unexpected(prepared.error());
@@ -364,8 +365,9 @@ Result<std::shared_ptr<MutationTarget>> DeviceSessionManager::begin_mutation(std
         (*connection)->write_block_reasons.contains(target->id))
         return std::unexpected(
             Error{"device_write_authorization_required", "authorize writes for this owned target first"});
-    if ((*connection)->mutation_active || !(*connection)->initialization_operation.empty())
-        return std::unexpected(Error{"device_busy", "a device mutation is already active"});
+    if ((*connection)->mutation_active || (*connection)->backup_active ||
+        !(*connection)->initialization_operation.empty())
+        return std::unexpected(Error{"device_busy", "a device operation is already active"});
     if (operation_id.empty() || operation_id.size() > 128U)
         return std::unexpected(
             Error{"device_operation_identity_required", "a known operation identity is required before writing"});

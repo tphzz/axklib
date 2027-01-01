@@ -8,7 +8,11 @@
     import { classifyDeviceCandidate, type ClassifiedDeviceCandidate } from '../dialogs/devicePresentation';
     let { workflow }: { workflow: DeviceWorkflow } = $props();
     const pending = $derived(
-        workflow.operations.filter((item) => ['PREPARED', 'RECOVERY_REQUIRED'].includes(item.state)),
+        workflow.operations.filter(
+            (item) =>
+                ['PREPARED', 'RECOVERY_REQUIRED'].includes(item.state) ||
+                (item.kind === 'WRITE_IMAGE' && item.state === 'WRITING'),
+        ),
     );
     interface RecoveryDeviceOption {
         value: string;
@@ -215,6 +219,12 @@
                             Allow restoring original journal bytes over torn patched sectors.
                         </label>
                     </div>
+                {/if}
+                {#if workflow.nonRecoverableWriteOperation}
+                    <p class="dialog-warning" role="note">
+                        This interrupted raw image write was not journaled and cannot be recovered or rolled back. Click
+                        <strong>Abandon…</strong> to clear the carrier lock, then rewrite a complete image or format the target.
+                    </p>
                 {/if}
                 {#if workflow.formatRecovery}
                     <p class="dialog-warning">

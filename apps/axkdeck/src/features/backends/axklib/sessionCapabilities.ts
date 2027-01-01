@@ -30,8 +30,11 @@ export function checkRetainedDeviceOperations(
         .checkStatus()
         .then(() => {
             const needsReview =
-                physicalDevices.operations.some((op) => ['PREPARED', 'RECOVERY_REQUIRED'].includes(op.state)) ||
-                physicalDevices.uncertain.length > 0;
+                physicalDevices.operations.some(
+                    (op) =>
+                        ['PREPARED', 'RECOVERY_REQUIRED'].includes(op.state) ||
+                        (op.kind === 'WRITE_IMAGE' && op.state === 'WRITING'),
+                ) || physicalDevices.uncertain.length > 0;
             if (needsReview) {
                 imageSession.setStatus('Retained device operations require review. Open Device operation status.');
             }

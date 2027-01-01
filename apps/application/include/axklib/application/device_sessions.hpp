@@ -18,6 +18,9 @@ namespace axk::app {
 
 class OperationRegistry;
 class DeviceFormatService;
+class DeviceImageTransferService;
+class DeviceSessionManager;
+class Sandbox;
 
 inline constexpr std::uint64_t maximum_sampler_device_bytes = 9'000'000'000ULL;
 
@@ -169,7 +172,18 @@ struct DeviceOperationStatus {
     std::uint64_t target_size{};
     std::string target_identity{};
     std::string kind;
+    bool journaled{true};
+    std::uint64_t bytes_written{};
 };
+
+namespace device_detail {
+struct Connection;
+struct ContentInspection;
+struct WriteSafetyEvaluation;
+WriteSafetyEvaluation evaluate_device_write_safety(const DeviceSessionManager &, const Connection &,
+                                                   const DeviceTargetDescription &, const DeviceWriteSafety &,
+                                                   const ContentInspection &, std::string_view, std::string_view);
+} // namespace device_detail
 
 class DeviceSessionManager {
   public:
@@ -233,10 +247,16 @@ class DeviceSessionManager {
 
   private:
     friend class DeviceFormatService;
+    friend class DeviceImageTransferService;
+    friend device_detail::WriteSafetyEvaluation device_detail::evaluate_device_write_safety(
+        const DeviceSessionManager &, const device_detail::Connection &, const DeviceTargetDescription &,
+        const DeviceWriteSafety &, const device_detail::ContentInspection &, std::string_view, std::string_view);
     struct Implementation;
     std::unique_ptr<Implementation> implementation_;
 };
 
-[[nodiscard]] Result<void> bind_device_operations(OperationRegistry &registry, DeviceSessionManager &devices);
+[[nodiscard]] Result<void> bind_device_operations(OperationRegistry &registry, DeviceSessionManager &devices,
+                                                  const Sandbox *sandbox = nullptr,
+                                                  bool allow_local_host_paths = false);
 
 } // namespace axk::app

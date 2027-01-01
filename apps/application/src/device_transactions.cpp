@@ -114,7 +114,8 @@ Result<std::vector<DeviceOperationStatus>> DeviceSessionManager::operations(
                               record->at("model").get<std::string>(), record->at("serial").get<std::string>(),
                               record->at("targetLabel").get<std::string>(),
                               record->at("targetSize").get<std::uint64_t>(), record->at("identity").get<std::string>(),
-                              record->at("kind").get<std::string>()});
+                              record->at("kind").get<std::string>(), record->value("journaled", true),
+                              record->value("bytesWritten", std::uint64_t{0U})});
         } catch (const Json::exception &error) {
             // Skip malformed historical record in status listing while require_clear_carrier rejects writes.
             if (on_corrupt_record)
@@ -177,11 +178,16 @@ Result<DeviceOperationStatus> DeviceSessionManager::resolve(std::string_view ope
             if (auto saved = save_json(*directory / "operation.json", *record, false); !saved)
                 return std::unexpected(saved.error());
         }
-        return DeviceOperationStatus{
-            record->at("operationId").get<std::string>(), record->at("state").get<std::string>(),
-            record->at("model").get<std::string>(),       record->at("serial").get<std::string>(),
-            record->at("targetLabel").get<std::string>(), record->at("targetSize").get<std::uint64_t>(),
-            record->at("identity").get<std::string>(),    record->at("kind").get<std::string>()};
+        return DeviceOperationStatus{record->at("operationId").get<std::string>(),
+                                     record->at("state").get<std::string>(),
+                                     record->at("model").get<std::string>(),
+                                     record->at("serial").get<std::string>(),
+                                     record->at("targetLabel").get<std::string>(),
+                                     record->at("targetSize").get<std::uint64_t>(),
+                                     record->at("identity").get<std::string>(),
+                                     record->at("kind").get<std::string>(),
+                                     record->value("journaled", true),
+                                     record->value("bytesWritten", std::uint64_t{0U})};
     } catch (const Json::exception &error) {
         return std::unexpected(
             Error{"device_state_unavailable", std::format("device operation record {}/operation.json is malformed: {}",
@@ -243,20 +249,28 @@ Result<DeviceOperationStatus> DeviceSessionManager::abandon(std::string_view ope
             record->at("operationId").get<std::string>() != operation_id)
             return std::unexpected(Error{"device_operation_missing", "device operation is unavailable"});
         const auto state = record->at("state").get<std::string>();
-        if (state != "prepared" && state != "recovery_required")
-            return std::unexpected(Error{"device_operation_terminal",
-                                         "only interrupted prepared or recovery-required operations can be abandoned"});
+        const auto kind = record->at("kind").get<std::string>();
+        const bool abandonable_write_image = kind == "write_image" && state == "writing";
+        if (state != "prepared" && state != "recovery_required" && !abandonable_write_image)
+            return std::unexpected(Error{
+                "device_operation_terminal",
+                "only interrupted prepared, recovery-required, or non-journaled write operations can be abandoned"});
         (*record)["state"] = "abandoned";
         (*record)["fenced"] = true;
         (*record)["updatedAt"] = operation_timestamp_ms();
         if (auto saved = save_json(record_path, *record, false); !saved)
             return std::unexpected(saved.error());
         discard_completed_journal(*directory);
-        return DeviceOperationStatus{
-            record->at("operationId").get<std::string>(), "abandoned",
-            record->at("model").get<std::string>(),       record->at("serial").get<std::string>(),
-            record->at("targetLabel").get<std::string>(), record->at("targetSize").get<std::uint64_t>(),
-            record->at("identity").get<std::string>(),    record->at("kind").get<std::string>()};
+        return DeviceOperationStatus{record->at("operationId").get<std::string>(),
+                                     "abandoned",
+                                     record->at("model").get<std::string>(),
+                                     record->at("serial").get<std::string>(),
+                                     record->at("targetLabel").get<std::string>(),
+                                     record->at("targetSize").get<std::uint64_t>(),
+                                     record->at("identity").get<std::string>(),
+                                     kind,
+                                     record->value("journaled", true),
+                                     record->value("bytesWritten", std::uint64_t{0U})};
     } catch (const Json::exception &parse_error) {
         return std::unexpected(
             Error{"device_state_unavailable", std::format("device operation record {}/operation.json is malformed: {}",
@@ -372,8 +386,9 @@ Result<void> DeviceSessionManager::recover(std::string_view operation_id, std::s
     if (!connection)
         return std::unexpected(connection.error());
     const std::scoped_lock lock{(*connection)->io};
-    if ((*connection)->mutation_active)
-        return std::unexpected(Error{"device_busy", "a device mutation is still active"});
+    if ((*connection)->mutation_active || (*connection)->backup_active ||
+        !(*connection)->initialization_operation.empty())
+        return std::unexpected(Error{"device_busy", "another device operation is still active"});
     const auto *description = find_target(**connection, target_id);
     if (!description || description->read_only)
         return std::unexpected(Error{"device_read_only", "selected target cannot be recovered"});
@@ -400,6 +415,11 @@ Result<void> DeviceSessionManager::recover(std::string_view operation_id, std::s
         record = std::move(*loaded);
         try {
             const auto kind = record.at("kind").get<std::string>();
+            if (kind == "write_image")
+                return std::unexpected(
+                    Error{"device_operation_not_recoverable",
+                          "Raw image writes are not journaled and cannot be rolled back; abandon this record and "
+                          "rewrite or format the device."});
             formatting = kind == "format";
             if ((kind != "edit" && !formatting) ||
                 record.at("claimPolicy") != (formatting ? "require_unmounted" : "ordinary"))

@@ -50,12 +50,14 @@ class ServerApplication {
     app::Result<int> run();
 
   private:
-    static app::OperationRegistry
-    prepare_registry(app::OperationRegistry registry, const app::Sandbox &sandbox, app::UploadStore &uploads,
-                     app::ImageSessionManager &images, app::AlterationJournalStore &journals,
-                     app::DownloadArchiveStore &downloads, const MediaBuildLimits &media_limits,
-                     app::DeviceSessionManager &devices, app::ConvertWithMossStagingStore &convert_with_moss_staging,
-                     app::ConvertWithMossRuntimeProvider convert_with_moss_runtime);
+    static app::OperationRegistry prepare_registry(app::OperationRegistry registry, const app::Sandbox &sandbox,
+                                                   app::UploadStore &uploads, app::ImageSessionManager &images,
+                                                   app::AlterationJournalStore &journals,
+                                                   app::DownloadArchiveStore &downloads,
+                                                   const MediaBuildLimits &media_limits,
+                                                   app::DeviceSessionManager &devices, bool allow_local_device_paths,
+                                                   app::ConvertWithMossStagingStore &convert_with_moss_staging,
+                                                   app::ConvertWithMossRuntimeProvider convert_with_moss_runtime);
 
     struct EventClient {
         EventClient(std::size_t maximum_events, std::uint64_t maximum_bytes)

@@ -97,8 +97,8 @@ Result<DeviceContentInspection> DeviceSessionManager::inspect_target_contents(st
     const auto *target = device_detail::find_target(**connection, target_id);
     if (auto checked = require_inspectable_target(**connection, target); !checked)
         return std::unexpected(checked.error());
-    if (!(*connection)->initialization_operation.empty())
-        return std::unexpected(Error{"device_busy", "A device initialization owns this carrier"});
+    if (!(*connection)->initialization_operation.empty() || (*connection)->backup_active)
+        return std::unexpected(Error{"device_busy", "Another device operation owns this carrier"});
     if (const auto active = cancellation.check(); !active)
         return std::unexpected(Error{"operation_cancelled", active.error().message});
 

@@ -27,6 +27,7 @@ struct Connection {
     std::string initialization_operation;
     bool invalidated{};
     bool mutation_active{};
+    bool backup_active{};
     std::uint64_t revision{1U};
     std::map<std::string, Guards, std::less<>> metadata_guards;
     std::map<std::string, std::uint64_t, std::less<>> logical_sizes;

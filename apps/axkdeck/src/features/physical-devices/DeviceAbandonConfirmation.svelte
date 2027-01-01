@@ -5,6 +5,7 @@
 
     let { workflow }: { workflow: DeviceWorkflow } = $props();
     const operation = $derived(workflow.selectedPendingOperation);
+    const isNonJournaledWrite = $derived(operation?.kind === 'WRITE_IMAGE');
 </script>
 
 {#if workflow.abandonModalOpen && operation}
@@ -41,9 +42,15 @@
                 <div class="abandon-danger-callout" role="note">
                     <Icon name="triangle-alert" size={14} />
                     <span>
-                        Abandoning marks this interrupted operation ABANDONED and permanently discards its recovery
-                        journal without restoring original bytes. Use only if the card was lost, failed, or cannot be
-                        recovered.
+                        {#if isNonJournaledWrite}
+                            Abandoning marks this interrupted non-journaled raw image write ABANDONED and clears the
+                            carrier lock. Previous data cannot be restored automatically; rewrite a complete image or
+                            format the target afterward.
+                        {:else}
+                            Abandoning marks this interrupted operation ABANDONED and permanently discards its recovery
+                            journal without restoring original bytes. Use only if the card was lost, failed, or cannot
+                            be recovered.
+                        {/if}
                     </span>
                 </div>
                 <dl class="abandon-details">
@@ -72,8 +79,13 @@
                         bind:checked={workflow.abandonAcknowledged}
                     />
                     <span>
-                        I understand this permanently deletes the recovery journal and may leave the card unreadable
-                        until reformatted.
+                        {#if isNonJournaledWrite}
+                            I understand this raw image write had no recovery journal and the target remains partially
+                            overwritten until rewritten or reformatted.
+                        {:else}
+                            I understand this permanently deletes the recovery journal and may leave the card unreadable
+                            until reformatted.
+                        {/if}
                     </span>
                 </label>
                 <label class="abandon-typed">
@@ -97,7 +109,11 @@
             </div>
             <footer class="dialog-footer">
                 <span class="dialog-footer-status" role="status">
-                    {workflow.busy ? 'Abandoning interrupted operation...' : 'Cancel keeps the recovery journal'}
+                    {workflow.busy
+                        ? 'Abandoning interrupted operation...'
+                        : isNonJournaledWrite
+                          ? 'Cancel keeps the carrier lock in place'
+                          : 'Cancel keeps the recovery journal'}
                 </span>
                 <div class="dialog-footer-actions">
                     <button

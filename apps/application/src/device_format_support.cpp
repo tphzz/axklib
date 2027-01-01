@@ -61,8 +61,10 @@ void prune_terminal_operations(const std::filesystem::path &root, std::size_t ma
             continue; // Never silently discard an unreadable record.
         try {
             const auto state = record->at("state").get<std::string>();
-            const bool is_terminal = state == "committed" || state == "rolled_back" || state == "abandoned" ||
-                                     (state == "no_write" && record->value("fenced", false));
+            const bool is_terminal =
+                state == "committed" || state == "rolled_back" || state == "abandoned" ||
+                ((state == "no_write" || state == "cancelled_partial" || state == "failed_partial") &&
+                 record->value("fenced", false));
             if (!is_terminal)
                 continue;
             std::int64_t ts = 0;
@@ -142,7 +144,8 @@ Result<void> require_clear_carrier(const std::filesystem::path &directory, std::
             (void)record->at("kind").get<std::string>();
             const auto state = record->at("state").get<std::string>();
             if (state == "committed" || state == "rolled_back" || state == "abandoned" ||
-                (state == "no_write" && record->value("fenced", false)))
+                ((state == "no_write" || state == "cancelled_partial" || state == "failed_partial") &&
+                 record->value("fenced", false)))
                 continue;
             if (at->path().filename().string() == except_directory)
                 continue;

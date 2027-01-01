@@ -2,6 +2,7 @@
 #include "operation_registry_capacity.hpp"
 #include "operation_registry_conversions.hpp"
 #include "operation_registry_convert_with_moss.hpp"
+#include "operation_registry_device_imaging.hpp"
 #include "operation_registry_devices.hpp"
 #include "operation_registry_filesystem.hpp"
 #include "operation_registry_floppy.hpp"
@@ -677,6 +678,7 @@ axk::app::OperationRegistry axk::app::make_operation_registry() {
     declare_all(filesystem_descriptors());
     declare_all(floppy_import_descriptors());
     declare_all(device_descriptors());
+    declare_all(device_imaging_descriptors());
     declare_all(convert_with_moss_descriptors());
     if (!registry.bind_typed<EmptyRequest, VersionResponse>("system.version", system_version))
         std::terminate();

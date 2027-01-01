@@ -11,7 +11,7 @@ namespace {
 TEST(OperationRegistry, DeclaresEveryMaintainedCliParityOperationExactlyOnce) {
     const auto registry = axk::app::make_operation_registry();
     const auto entries = registry.entries();
-    EXPECT_EQ(entries.size(), 97U);
+    EXPECT_EQ(entries.size(), 102U);
 
     std::set<std::string> ids;
     std::set<std::string> cli_commands;
@@ -58,6 +58,25 @@ TEST(OperationRegistry, DeviceFormatReviewIsReadOnlyAndOnlyFormattingRequiresIde
                   formatting ? axk::app::OperationClass::write : axk::app::OperationClass::read);
         EXPECT_EQ(operation->descriptor.requires_idempotency, formatting);
         EXPECT_FALSE(operation->descriptor.cli_parity);
+    }
+}
+
+TEST(OperationRegistry, DeviceImagingOperationsMatchReadWriteAndNonCliContract) {
+    const auto registry = axk::app::make_operation_registry();
+    const auto entries = registry.entries();
+    for (const auto id : {"devices.backup.inspect", "devices.backup.start", "devices.write_image.inspect",
+                          "devices.write_image.plan", "devices.write_image.start"}) {
+        const auto operation =
+            std::ranges::find_if(entries, [&](const auto &entry) { return entry.descriptor.id == id; });
+        ASSERT_NE(operation, entries.end()) << id;
+        const bool is_write = operation->descriptor.id == "devices.backup.start" ||
+                              operation->descriptor.id == "devices.write_image.start";
+        EXPECT_EQ(operation->descriptor.mode, axk::app::ExecutionMode::job);
+        EXPECT_EQ(operation->descriptor.operation_class,
+                  is_write ? axk::app::OperationClass::write : axk::app::OperationClass::read);
+        EXPECT_EQ(operation->descriptor.requires_idempotency, is_write);
+        EXPECT_FALSE(operation->descriptor.cli_parity);
+        EXPECT_TRUE(operation->descriptor.cli_command.empty());
     }
 }
 

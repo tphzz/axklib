@@ -11,6 +11,7 @@ mod directory_tar_tests;
 mod editor_exit;
 mod file_publication;
 mod local_convert_with_moss;
+mod local_device_imaging;
 mod local_directory_exports;
 mod local_packages;
 mod local_workspaces;
@@ -46,6 +47,11 @@ use local_convert_with_moss::{
     open_convert_with_moss_website, select_local_convert_with_moss_executable,
     select_local_convert_with_moss_import_files, select_local_convert_with_moss_import_folder,
     select_local_convert_with_moss_staging_directory, start_local_convert_with_moss_import,
+};
+use local_device_imaging::{
+    DeviceImageCandidateStore, inspect_local_device_write, reveal_local_device_backup_file,
+    select_local_device_backup_destination, select_local_device_write_source,
+    start_local_device_backup,
 };
 use local_directory_exports::{
     DirectorySaveCandidateStore, cancel_retained_directory_export, save_retained_directory_export,
@@ -486,6 +492,7 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .manage(Mutex::new(WorkspaceCandidateStore::default()))
         .manage(Mutex::new(ConvertWithMossCandidateStore::default()))
+        .manage(Mutex::new(DeviceImageCandidateStore::default()))
         .manage(Mutex::new(PackageSaveCandidateStore::default()))
         .manage(Mutex::new(DirectorySaveCandidateStore::default()))
         .manage(native_drag::state())
@@ -578,6 +585,11 @@ pub fn run() {
             select_local_convert_with_moss_import_folder,
             start_local_convert_with_moss_import,
             open_convert_with_moss_website,
+            select_local_device_backup_destination,
+            select_local_device_write_source,
+            start_local_device_backup,
+            inspect_local_device_write,
+            reveal_local_device_backup_file,
             select_local_package,
             select_local_packages,
             select_local_package_destination,
