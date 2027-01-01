@@ -352,8 +352,6 @@
                     <ConvertWithMossStagedHeader
                         origin={stagedConvertWithMossOrigin}
                         itemCount={items.length}
-                        {selectedCount}
-                        hasPlan={Boolean(plan)}
                         {busy}
                         {ongranularity}
                     />

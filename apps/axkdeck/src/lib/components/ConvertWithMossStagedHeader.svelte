@@ -3,19 +3,16 @@
         ConvertWithMossReviewGranularity,
         StagedConvertWithMossOrigin,
     } from '../../features/import/packageBatchTypes';
-    import { largeStagedLibraryAutoSelectLimit } from '../../features/import/packageBatchSources';
     import Icon from './Icon.svelte';
 
     interface Props {
         origin: StagedConvertWithMossOrigin;
         itemCount: number;
-        selectedCount: number;
-        hasPlan: boolean;
         busy: boolean;
         ongranularity?: (granularity: ConvertWithMossReviewGranularity) => void;
     }
 
-    let { origin, itemCount, selectedCount, hasPlan, busy, ongranularity }: Props = $props();
+    let { origin, itemCount, busy, ongranularity }: Props = $props();
 
     const imageCount = $derived.by(() => {
         const indices = new Set<number>();
@@ -28,12 +25,6 @@
     const itemsArePrograms = $derived(origin.items.some((entry) => entry.rootKind === 'PROG'));
     const showGranularityToggle = $derived(
         Boolean(ongranularity) && volumesCount > 0 && programsCount > 0 && (programsCount > 1 || volumesCount > 1),
-    );
-    const showLargeUnselectedNotice = $derived(
-        origin.granularity === 'programs' &&
-            itemCount > largeStagedLibraryAutoSelectLimit &&
-            selectedCount === 0 &&
-            !hasPlan,
     );
     const subtitle = $derived.by(() => {
         const itemUnit = itemsArePrograms
@@ -97,27 +88,6 @@
     {/if}
 </section>
 
-{#if showLargeUnselectedNotice}
-    <section class="batch-cwm-guidance" aria-label="Large library selection guidance">
-        <div class="batch-cwm-guidance-copy">
-            <strong
-                >{itemCount}
-                {itemsArePrograms ? 'programs' : 'items'} staged from {origin.sourceFormatLabel} — choose what to import</strong
-            >
-            <small>
-                Large libraries start unselected so you can search and pick specific {itemsArePrograms
-                    ? 'programs (up to 128 per A-Series volume)'
-                    : 'items'}, or switch to Volumes to import entire converted volumes.
-            </small>
-        </div>
-        {#if volumesCount > 0 && ongranularity}
-            <button class="secondary-button" type="button" disabled={busy} onclick={() => ongranularity('volumes')}>
-                Switch to Volumes ({volumesCount})
-            </button>
-        {/if}
-    </section>
-{/if}
-
 <style>
     .batch-cwm-origin {
         display: flex;
@@ -157,8 +127,7 @@
         color: var(--color-success);
     }
 
-    .batch-cwm-origin small,
-    .batch-cwm-guidance small {
+    .batch-cwm-origin small {
         color: var(--color-text-muted);
         font-size: var(--dialog-metadata-font-size);
     }
@@ -203,39 +172,10 @@
         color: var(--color-warning);
     }
 
-    .batch-cwm-guidance {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px 12px;
-        padding: 8px 10px;
-        border: 1px solid color-mix(in srgb, var(--color-accent) 48%, transparent);
-        border-radius: 5px;
-        background: color-mix(in srgb, var(--color-accent) 10%, var(--color-bg-deep));
-    }
-
-    .batch-cwm-guidance-copy {
-        display: grid;
-        gap: 2px;
-        min-width: 0;
-        flex: 1 1 320px;
-    }
-
-    .batch-cwm-guidance-copy strong {
-        color: var(--color-text-strong);
-        font-size: var(--dialog-control-font-size);
-        font-weight: 600;
-    }
-
     @media (forced-colors: active) {
         .batch-cwm-origin-main :global(svg),
         .batch-cwm-warnings :global(svg) {
             color: CanvasText;
-        }
-        .batch-cwm-guidance {
-            border: 2px solid Highlight;
-            background: Canvas;
         }
     }
 </style>

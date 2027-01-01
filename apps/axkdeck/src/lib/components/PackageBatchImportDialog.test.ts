@@ -1070,7 +1070,7 @@ describe('PackageBatchImportDialog', () => {
         expect(screen.getByLabelText('ConvertWithMoss warnings').textContent).toContain(
             'Sample loop rounded to nearest frame',
         );
-        expect(screen.getByLabelText('Large library selection guidance')).toBeTruthy();
+        expect(screen.queryByLabelText('Large library selection guidance')).toBeNull();
         expect(screen.getByText('Showing 1 of 35 programs')).toBeTruthy();
         expect(screen.getByText('1 Program · 1 Bank · 6 Samples · 6 Waves')).toBeTruthy();
 
@@ -1087,7 +1087,7 @@ describe('PackageBatchImportDialog', () => {
         await fireEvent.click(screen.getByRole('button', { name: 'Select visible (1)' }));
         expect(onsetitemsselected).toHaveBeenCalledWith(['cwm-0'], true);
 
-        await fireEvent.click(screen.getByRole('button', { name: 'Switch to Volumes (1)' }));
+        await fireEvent.click(screen.getByRole('button', { name: 'Volumes (1)' }));
         expect(ongranularity).toHaveBeenCalledWith('volumes');
     });
 
