@@ -107,13 +107,11 @@ export class DeviceWriteImageWorkflow {
     }
 
     get locked(): boolean {
-        return ['submitting', 'writing', 'verifying', 'cancelling', 'unconfirmed', 'checking', 'opening'].includes(
-            this.phase,
-        );
+        return ['submitting', 'writing', 'verifying', 'cancelling', 'unconfirmed', 'checking'].includes(this.phase);
     }
 
     get canDismiss(): boolean {
-        return !['inspecting', 'planning'].includes(this.phase) && !this.locked && !this.selection.busy;
+        return !['inspecting', 'planning', 'opening'].includes(this.phase) && !this.locked && !this.selection.busy;
     }
 
     get canInspect(): boolean {
@@ -497,7 +495,7 @@ export class DeviceWriteImageWorkflow {
     }
 
     async openWrittenDevice(access: 'read-only' | 'read-write'): Promise<void> {
-        if (!this.plan || !this.result) return;
+        if (this.phase !== 'complete' || !this.plan || !this.result) return;
         this.phase = 'opening';
         this.error = '';
         this.status = 'Reconnecting to written device…';
@@ -518,9 +516,14 @@ export class DeviceWriteImageWorkflow {
                     ? async (candidate: { format?: string }) => {
                           if (candidate.format !== 'sfs')
                               throw new Error('The written target is not recognized as Yamaha SFS.');
+                          this.images.openProgressCancellable = false;
+                          this.images.openProgressLabel = 'Authorizing write access';
                           this.status = 'Authorizing Read & Write access…';
                           await this.service.authorize(conn.sessionId, tgt.id, (progress) => {
-                              if (progress.label) this.status = progress.label;
+                              if (progress.label) {
+                                  this.status = progress.label;
+                                  this.images.openProgressLabel = progress.label;
+                              }
                           });
                       }
                     : undefined;

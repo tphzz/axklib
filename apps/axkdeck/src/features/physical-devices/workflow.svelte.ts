@@ -70,7 +70,7 @@ export class DeviceWorkflow {
         return Boolean(this.mode || this.backup.visible || this.writeImage.visible);
     }
     get operationBlocked(): boolean {
-        return this.busy || this.backup.busy || this.writeImage.busy;
+        return this.busy || this.backup.locked || this.writeImage.locked;
     }
     get target() {
         return this.connection?.targets.find((target) => target.id === this.targetId);

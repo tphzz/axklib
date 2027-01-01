@@ -1,6 +1,7 @@
 import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import DeviceWriteDialog from './DeviceWriteDialog.svelte';
+import { DeviceWorkflow } from './workflow.svelte';
 import { DeviceWriteImageWorkflow } from './writeImageWorkflow.svelte';
 import { deviceIdentity } from '../../test/deviceFixture';
 import type { DeviceService, DeviceSession } from '../../lib/httpDevices';
@@ -307,5 +308,53 @@ describe('DeviceWriteDialog', () => {
         await fireEvent.click(view.getByRole('button', { name: /Check status/ }));
         await waitFor(() => expect(view.getByText('Image written to physical device')).toBeTruthy());
         expect(imaging.status).toHaveBeenCalledWith(77);
+    });
+
+    it('does not self-block EditorBoundary when opening a freshly written device, while still blocking active and unconfirmed writes', async () => {
+        const { service, images } = createFixture();
+        const physicalDevices = new DeviceWorkflow(service, images);
+        const workflow = physicalDevices.writeImage;
+        const mutableImages = images as unknown as {
+            location: unknown;
+            status: string;
+            open: ReturnType<typeof vi.fn>;
+        };
+        mutableImages.open = vi.fn(async (locations: Array<{ kind: string; reference: unknown }>, _pref, prepare) => {
+            if (physicalDevices.operationBlocked) {
+                mutableImages.status = 'Resolve the active or uncertain device operation before continuing';
+                return;
+            }
+            if (prepare) await prepare({ format: 'sfs' });
+            mutableImages.location = locations[0];
+        });
+
+        await workflow.open(sourceFile);
+        await workflow.selectCandidate('cf-w');
+        const view = render(DeviceWriteDialog, { workflow });
+
+        await fireEvent.click(view.getByRole('button', { name: 'Proceed to review' }));
+        const confirmDialog = await view.findByRole('dialog', { name: 'Confirm write to physical media' });
+        const scoped = within(confirmDialog);
+        for (const box of scoped.getAllByRole('checkbox')) await fireEvent.click(box);
+        await fireEvent.input(scoped.getByRole('textbox', { name: 'Physical device write confirmation' }), {
+            target: { value: 'WRITE /dev/synthetic' },
+        });
+        await fireEvent.click(scoped.getByRole('button', { name: 'Write image to device' }));
+        await waitFor(() => expect(view.getByText('Image written to physical device')).toBeTruthy());
+
+        // Active/uncertain phases still block leaving, while complete/opening do not.
+        workflow.phase = 'unconfirmed';
+        expect(physicalDevices.operationBlocked).toBe(true);
+        workflow.phase = 'complete';
+        expect(physicalDevices.operationBlocked).toBe(false);
+        physicalDevices.backup.phase = 'running';
+        expect(physicalDevices.operationBlocked).toBe(true);
+        physicalDevices.backup.phase = 'setup';
+        expect(physicalDevices.operationBlocked).toBe(false);
+
+        await fireEvent.click(view.getByRole('button', { name: 'Open Read & Write' }));
+        await waitFor(() => expect(workflow.visible).toBe(false));
+        expect(mutableImages.open).toHaveBeenCalledOnce();
+        expect(service.authorize).toHaveBeenCalledWith('sess-w', 'disk', expect.any(Function));
     });
 });

@@ -57,6 +57,10 @@ export class DeviceBackupWorkflow {
         return this.service.imaging;
     }
 
+    get locked(): boolean {
+        return ['running', 'cancelling'].includes(this.phase);
+    }
+
     get busy() {
         return (
             this.selection.busy ||
