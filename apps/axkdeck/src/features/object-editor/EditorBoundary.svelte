@@ -15,23 +15,33 @@
     import type { InspectorSelection } from '../../lib/types';
     import { MappingController, provideMappingEditor } from '../program-mapping/controller.svelte';
     import MappingBridge from '../program-mapping/MappingBridge.svelte';
+    import DeviceDraftRetention from '../physical-devices/DeviceDraftRetention.svelte';
     import { mappingRoles } from '../program-mapping/protocol';
     import { MappingAudition } from '../program-mapping/audition';
+    import { LowerZoneController } from '../lower-zone/controller.svelte';
+    import { provideLowerZone } from '../lower-zone/context';
+    import LowerZoneHostSync from '../lower-zone/LowerZoneHostSync.svelte';
+    import type { LowerZoneHostAdapter } from '../lower-zone/protocol';
     let {
         transport,
         imageSession,
         audition,
         children,
         selection = null,
+        operationBlocked = () => false,
+        lowerZoneAdapter,
     }: {
         transport: ImageTransport;
         imageSession: ImageSessionWorkflow;
         audition: AuditionWorkflow;
         children: Snippet;
         selection?: InspectorSelection;
+        operationBlocked?: () => boolean;
+        lowerZoneAdapter?: LowerZoneHostAdapter;
     } = $props();
     const editors = new ObjectEditorWorkflow({
         transport: untrack(() => transport),
+        readStarted: (sessionId, objectId) => audition.selectionReads.metadataCompletion(sessionId, objectId),
         refresh: () =>
             audition.refreshEditorWorkspace(() =>
                 imageSession.refresh(imageSession.currentSourcePreference(), 'editor'),
@@ -67,8 +77,21 @@
     );
     const mappings = mappingRoles.map((role) => new MappingController(editors, role, mappingAudio));
     mappings.forEach(provideMappingEditor);
+    const lowerZone = new LowerZoneController({
+        transport: untrack(() => transport),
+        editors,
+        audition: untrack(() => audition),
+        mappings,
+        mappingAudio,
+        sessionId: () => imageSession.sessionId,
+        onStatus: (text) => imageSession.setStatus(text),
+    });
+    provideLowerZone(lowerZone);
     provideEditorAudio({
         mapping: mappingAudio,
+        get selectionReads() {
+            return audition.selectionReads;
+        },
         get transport() {
             return transport;
         },
@@ -83,6 +106,10 @@
     let desktop = $state.raw<Awaited<ReturnType<typeof installDesktopEditorGuard>>>();
     let previousSession: number | null = null;
     async function confirmLeave(): Promise<boolean> {
+        if (operationBlocked()) {
+            imageSession.setStatus('Resolve the active or uncertain device operation before continuing');
+            return false;
+        }
         if (editors.locked) {
             imageSession.setStatus('Resolve the pending editor save before continuing');
             return false;
@@ -141,7 +168,7 @@
         editors.confirmStructuralChange = confirmLeave;
         let disposed = false;
         const beforeUnload = (event: BeforeUnloadEvent) => {
-            if (editors.dirtyCount || editors.locked) {
+            if (editors.dirtyCount || editors.locked || operationBlocked()) {
                 event.preventDefault();
                 event.returnValue = '';
             }
@@ -172,7 +199,7 @@
         };
     });
     $effect(() => {
-        desktop?.setBlocked(editors.dirtyCount > 0 || editors.locked);
+        desktop?.setBlocked(editors.dirtyCount > 0 || editors.locked || operationBlocked());
     });
 </script>
 
@@ -182,7 +209,15 @@
         sessionId={imageSession.sessionId}
         {selection}
     />{/each}
+<LowerZoneHostSync
+    controller={lowerZone}
+    {editors}
+    {audition}
+    sessionId={imageSession.sessionId}
+    adapter={lowerZoneAdapter}
+/>
 {@render children()}
+{#if transport.devices}<DeviceDraftRetention {editors} images={imageSession} />{/if}
 {#if editors.duplication.visible}<SampleDuplicateDialog workflow={editors.duplication} />{/if}
 {#if editors.conversionDocument}<ObjectFormatDialog workflow={editors} document={editors.conversionDocument} />{/if}
 {#if confirmation}

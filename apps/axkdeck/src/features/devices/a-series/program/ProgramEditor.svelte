@@ -1,10 +1,11 @@
 <script lang="ts">
+    import SwitchControl from '../../../../lib/components/SwitchControl.svelte';
     import { setContext, untrack } from 'svelte';
     import type { ObjectEditorDocument } from '../../../object-editor/workflow.svelte';
     import type { EditorNavigation } from '../../../object-editor/navigation.svelte';
     import type { InspectorSelection, ProgramSampleSelectRow } from '../../../../lib/types';
-    import EditorHeader from '../../../../lib/components/EditorHeader.svelte';
-    import EditorTabs from '../../../../lib/components/EditorTabs.svelte';
+    import TabBar from '../../../../lib/components/TabBar.svelte';
+    import TabStrip from '../../../../lib/components/TabStrip.svelte';
     import ProgramAssignments from './ProgramAssignments.svelte';
     import EditorChoice from '../../../object-editor/EditorChoice.svelte';
     import GraphPanel from '../../../object-editor/GraphPanel.svelte';
@@ -18,6 +19,7 @@
     import ProgramEnvelope from './ProgramEnvelope.svelte';
     import ProgramMapping from './ProgramMapping.svelte';
     import ProgramRanges from './ProgramRanges.svelte';
+    import { editorAudio } from '../../../object-editor/audioContext';
     let {
         document: suppliedDocument,
         navigation,
@@ -40,6 +42,7 @@
         multiPartContext?: { partLabel: string; programNumber: number } | null;
     } = $props();
     const document = untrack(() => suppliedDocument);
+    const audio = editorAudio();
     const snapshot = $derived(
         document.detail?.editing?.profile === 'a-series/program' ? document.detail.editing : null,
     );
@@ -87,17 +90,19 @@
 </script>
 
 {#if pages.length}
-    <EditorHeader secondary>
-        <EditorTabs
-            secondary
+    <TabBar>
+        <TabStrip
+            semantics="navigation"
             tabs={pages}
             active={page?.id ?? ''}
-            onselect={(id) => (navigation.page = id)}
+            onselect={(id) => {
+                navigation.page = id;
+            }}
             label="Program subpages"
         />
         {#snippet tools()}<span class="editor-meta">{tab.label} · {pages.indexOf(page!) + 1} / {pages.length}</span
             >{/snippet}
-    </EditorHeader>
+    </TabBar>
 {/if}
 <div
     role="tabpanel"
@@ -151,14 +156,12 @@
                             <span>{String(channel).padStart(2, '0')}</span>
                             {#each ['controller_reset', 'note_toggle'] as group}
                                 {@const key = `${group}.${port}.${channel}`}
-                                <button
-                                    class="editor-switch"
-                                    role="switch"
-                                    aria-label={field(key)?.label}
-                                    aria-checked={values[key] === true}
+                                <SwitchControl
+                                    label={field(key)?.label ?? key}
+                                    checked={values[key] === true}
                                     disabled={disabled || values[key] === undefined}
-                                    onclick={() => document.draft.set(key, values[key] !== true)}><span></span></button
-                                >
+                                    onchange={(next) => document.draft.set(key, next)}
+                                />
                             {/each}
                         {/each}
                     </div>
@@ -234,12 +237,24 @@
         {/if}
     {/if}
 </div>
-<footer role="status" title={document.validation || document.status || multiNote || snapshot?.reason || 'Ready'}>
-    {document.validation ||
-        document.status ||
-        multiNote ||
-        snapshot?.reason ||
-        (document.draft.dirty ? 'Unsaved changes' : 'Ready')}
+<footer class="program-footer">
+    {#if audio}
+        <label class="program-autoplay">
+            <input class="compact-checkbox" type="checkbox" bind:checked={audio.audition.autoplay} />
+            <span>Autoplay</span>
+        </label>
+    {/if}
+    <span
+        class="program-status"
+        role="status"
+        title={document.validation || document.status || multiNote || snapshot?.reason || 'Ready'}
+    >
+        {document.validation ||
+            document.status ||
+            multiNote ||
+            snapshot?.reason ||
+            (document.draft.dirty ? 'Unsaved changes' : 'Ready')}
+    </span>
 </footer>
 
 <style>
@@ -305,14 +320,30 @@
         font-size: 10px;
         color: var(--color-text-muted);
     }
-    footer {
+    .program-footer {
+        display: flex;
+        align-items: center;
+        gap: 10px;
         flex: none;
         height: 26px;
-        line-height: 25px;
         border-top: 1px solid var(--color-border);
         padding: 0 8px;
         font-size: 10px;
         color: var(--color-text-muted);
+        min-width: 0;
+    }
+    .program-autoplay {
+        display: inline-flex;
+        flex: none;
+        align-items: center;
+        gap: 5px;
+        color: var(--color-text-muted);
+        cursor: pointer;
+        font-size: 9px;
+    }
+    .program-status {
+        min-width: 0;
+        flex: 1;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;

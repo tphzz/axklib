@@ -1,13 +1,8 @@
+import { WaveformPreviewQueue } from '../../lib/audio/waveformPreviewQueue';
 import { AuditionController, type AuditionState } from '../../lib/audio/auditionController';
 import { inspectorSelectionStopsPlayback } from '../../lib/audio/playbackSelection';
-import { matchesSearch, playbackRowVisible } from '../../lib/auditionVisibility';
-import {
-    auditionableSampleBankIds,
-    auditionableSampleIds,
-    isStandaloneSample,
-    stereoSampleIds,
-} from '../../lib/sampleRelationships';
-import type { ImageTransport, SamplerRelationship } from '../../lib/transport';
+import { isStandaloneSample, orderedSamplesForProgram } from '../../lib/sampleRelationships';
+import type { AudioIdentity, ImageTransport } from '../../lib/transport';
 import type {
     Program,
     ProgramSampleSelectRow,
@@ -15,10 +10,20 @@ import type {
     WaveDataItem,
     WorkspaceView,
 } from '../../lib/types';
-import { userFacingMessage } from '../../lib/userFacingMessage';
 import type { CatalogWorkflow } from '../catalog/workflow.svelte';
 import type { CachedAudition } from '../../lib/audio/auditionTypes';
 import type { PackageExportSelectionState } from '../../lib/objectSelection';
+import {
+    beginSampleRead,
+    clearSampleRead,
+    readContext,
+    readTrace,
+    type WaveformReadDraw,
+} from '../../lib/readDiagnostics';
+import { SelectionReadScheduler } from '../../lib/audio/selectionReadScheduler';
+import { auditionabilityIndex, type AuditionabilityIndex } from './auditionability';
+import { AuditionPreviewLoader } from './previewLoader';
+import { isCurrentPlaybackRowVisible } from './visibility';
 
 export interface LaneQueries {
     primary: string;
@@ -26,9 +31,10 @@ export interface LaneQueries {
     tertiary: string;
 }
 
-type PreviewTarget = { kind: 'wave-data'; objectId: string; itemId: string } | { kind: 'sample'; objectId: string };
-
-type CompanionRetry = { kind: 'audition'; objectId: string } | { kind: 'sample-bank'; bankId: string };
+type CompanionRetry =
+    | { kind: 'audition'; objectId: string }
+    | { kind: 'sample-bank'; bankId: string }
+    | { kind: 'program'; programId: string };
 
 interface AuditionWorkflowDependencies {
     transport: ImageTransport;
@@ -43,21 +49,12 @@ interface AuditionWorkflowDependencies {
     setSelection: (selection: PackageExportSelectionState) => void;
 }
 
-interface AuditionabilityIndex {
-    relationships: readonly SamplerRelationship[];
-    waveData: readonly WaveDataItem[];
-    sampleBanks: readonly SampleStructureItem[];
-    samples: readonly SampleStructureItem[];
-    objectIds: Set<string>;
-    sampleIds: Set<string>;
-    sampleBankIds: Set<string>;
-    stereoIds: Set<string>;
-}
-
 export class AuditionWorkflow {
+    readonly selectionReads: SelectionReadScheduler;
     state = $state<AuditionState>({ objectId: null, status: 'idle', playheadFrame: 0 });
     autoplay = $state(false);
     showOnlyStandaloneSamples = $state(true);
+    playingProgramId = $state('');
     playingSampleBankId = $state('');
     sampleBankPreviewMemberId = $state('');
     laneQueries = $state<Record<WorkspaceView, LaneQueries>>({
@@ -71,16 +68,16 @@ export class AuditionWorkflow {
     private readonly controller: AuditionController;
     private pendingObjectId = '';
     private sampleBankPlaybackGeneration = 0;
-    private readonly previewQueue: { target: PreviewTarget; generation: number; bins: number }[] = [];
-    private readonly previewPending = new Set<string>();
-    private readonly previewFailed = new Set<string>();
-    private previewInflight = 0;
-    private previewGeneration = 0;
+    private readonly previews: WaveformPreviewQueue;
+    private readonly previewLoader: AuditionPreviewLoader;
     private auditionabilityCache?: AuditionabilityIndex;
 
     constructor(private readonly dependencies: AuditionWorkflowDependencies) {
+        this.previews = new WaveformPreviewQueue(dependencies.transport);
         this.controller = new AuditionController(dependencies.transport, (state) => {
             this.state = state;
+            this.previews.playbackPending(state.status === 'preparing');
+            this.selectionReads?.playbackPending(state.status === 'preparing');
             if (
                 state.status === 'playing' &&
                 state.objectId &&
@@ -105,6 +102,20 @@ export class AuditionWorkflow {
                 this.pendingObjectId = '';
             }
         });
+        this.selectionReads = new SelectionReadScheduler(
+            (sessionId, objectId) => {
+                void this.controller.prefetch(sessionId, objectId);
+            },
+            () => this.controller.cancelPrefetch(),
+        );
+        this.previewLoader = new AuditionPreviewLoader(
+            this.previews,
+            this.selectionReads,
+            dependencies.transport,
+            dependencies.catalog,
+            dependencies.sessionId,
+            dependencies.setStatus,
+        );
     }
 
     get auditionableSampleObjectIds(): Set<string> {
@@ -119,37 +130,16 @@ export class AuditionWorkflow {
         return this.auditionabilityIndex().sampleBankIds;
     }
 
+    get auditionableProgramObjectIds(): Set<string> {
+        return this.auditionabilityIndex().programIds;
+    }
+
     get stereoSampleObjectIds(): Set<string> {
         return this.auditionabilityIndex().stereoIds;
     }
 
     private auditionabilityIndex(): AuditionabilityIndex {
-        const catalog = this.dependencies.catalog;
-        const cached = this.auditionabilityCache;
-        if (
-            cached?.relationships === catalog.relationships &&
-            cached.waveData === catalog.waveData &&
-            cached.sampleBanks === catalog.sampleBanks &&
-            cached.samples === catalog.samples
-        ) {
-            return cached;
-        }
-        const sampleIds = auditionableSampleIds(catalog.relationships, catalog.waveData);
-        const result = {
-            relationships: catalog.relationships,
-            waveData: catalog.waveData,
-            sampleBanks: catalog.sampleBanks,
-            samples: catalog.samples,
-            sampleIds,
-            sampleBankIds: auditionableSampleBankIds(
-                catalog.relationships,
-                catalog.sampleBanks,
-                catalog.samples,
-                sampleIds,
-            ),
-            stereoIds: stereoSampleIds(catalog.relationships, catalog.waveData),
-            objectIds: new Set([...sampleIds, ...catalog.waveData.map((item) => item.objectKey)]),
-        };
+        const result = auditionabilityIndex(this.dependencies.catalog, this.auditionabilityCache);
         this.auditionabilityCache = result;
         return result;
     }
@@ -162,6 +152,10 @@ export class AuditionWorkflow {
         if (!this.state.objectId) return '';
         const catalog = this.dependencies.catalog;
         const sample = catalog.samples.find((item) => item.objectId === this.state.objectId);
+        if (this.playingProgramId) {
+            const program = catalog.programs.find((item) => item.objectId === this.playingProgramId);
+            return [program?.name, sample?.name].filter(Boolean).join(' / ');
+        }
         if (this.playingSampleBankId) {
             const bank = catalog.sampleBanks.find((item) => item.objectId === this.playingSampleBankId);
             return [bank?.name, sample?.name].filter(Boolean).join(' / ');
@@ -169,10 +163,19 @@ export class AuditionWorkflow {
         return sample?.name ?? catalog.waveData.find((item) => item.objectKey === this.state.objectId)?.name ?? '';
     }
 
-    selectProgram(program: Program): void {
-        this.dependencies.catalog.selectedProgramId = program.objectId;
+    async selectProgram(program: Program, playAfterSelection = this.autoplay): Promise<void> {
+        const catalog = this.dependencies.catalog;
+        catalog.selectedProgramId = program.objectId;
         this.setEditorObject(program.objectId);
-        void this.inspectObject(program.objectId);
+        await this.inspectObject(program.objectId);
+        if (
+            playAfterSelection &&
+            this.dependencies.workspaceView() === 'programs' &&
+            catalog.selectedProgramId === program.objectId &&
+            this.auditionableProgramObjectIds.has(program.objectId)
+        ) {
+            await this.playProgram(program);
+        }
     }
 
     async selectBank(item: SampleStructureItem, playAfterSelection = this.autoplay): Promise<void> {
@@ -225,8 +228,21 @@ export class AuditionWorkflow {
         }
     }
 
-    selectAssignment(row: ProgramSampleSelectRow): void {
-        if (row.navigable && row.targetObjectId) void this.inspectObject(row.targetObjectId);
+    async selectAssignment(row: ProgramSampleSelectRow, playAfterSelection = this.autoplay): Promise<void> {
+        if (!row.navigable || !row.targetObjectId) return;
+        const targetId = row.targetObjectId;
+        await this.inspectObject(targetId);
+        if (
+            !playAfterSelection ||
+            this.dependencies.workspaceView() !== 'programs' ||
+            this.dependencies.catalog.inspectorObjectId !== targetId
+        )
+            return;
+        if (row.targetType === 'SBAC' && this.auditionableSampleBankObjectIds.has(targetId)) {
+            await this.playSampleBankById(targetId);
+        } else if (row.targetType === 'SBNK' && this.auditionableSampleObjectIds.has(targetId)) {
+            this.playObject(targetId);
+        }
     }
 
     async selectWaveData(item: WaveDataItem, playAfterSelection = this.autoplay): Promise<void> {
@@ -236,7 +252,7 @@ export class AuditionWorkflow {
         else if (view === 'samples') catalog.selectedSampleWaveDataId = item.objectKey;
         else if (view === 'wave-data') catalog.selectedWaveDataId = item.objectKey;
         this.setEditorObject(item.objectKey);
-        this.requestWaveformPreview(item);
+        this.requestWaveformPreview(item, 1024, 'SELECTED');
         await this.inspectObject(item.objectKey);
         const selectionStillActive =
             (view === 'sample-banks' && catalog.selectedBankWaveDataId === item.objectKey) ||
@@ -246,61 +262,17 @@ export class AuditionWorkflow {
     }
 
     resetPreviewQueue(): void {
-        this.previewGeneration += 1;
-        this.previewQueue.length = 0;
-        this.previewPending.clear();
-        this.previewFailed.clear();
-        this.dependencies.catalog.samplePreviewStates = {};
+        clearSampleRead();
+        this.selectionReads.clear();
+        this.previewLoader.reset();
     }
 
-    requestWaveformPreview(item: WaveDataItem, bins = 1024): void {
-        const sessionId = this.dependencies.sessionId();
-        const requestKey = `${item.objectKey}/${bins}`;
-        if (
-            sessionId === null ||
-            (item.previewState === 'ready' && item.waveform.length >= Math.min(bins, item.object.storedFrameCount)) ||
-            this.previewPending.has(requestKey) ||
-            this.previewFailed.has(item.objectKey)
-        ) {
-            return;
-        }
-        this.previewPending.add(requestKey);
-        const catalog = this.dependencies.catalog;
-        catalog.waveData = catalog.waveData.map((candidate) =>
-            candidate.id === item.id && candidate.previewState !== 'ready'
-                ? { ...candidate, previewState: 'loading' }
-                : candidate,
-        );
-        this.previewQueue.push({
-            target: { kind: 'wave-data', objectId: item.objectKey, itemId: item.id },
-            generation: this.previewGeneration,
-            bins,
-        });
-        this.drainPreviewQueue();
+    requestWaveformPreview(item: WaveDataItem, bins = 1024, intent: 'SELECTED' | 'REFINEMENT' = 'REFINEMENT'): void {
+        this.previewLoader.requestWaveData(item, bins, intent);
     }
 
     requestSampleWaveformPreview(item: SampleStructureItem): void {
-        const catalog = this.dependencies.catalog;
-        const state = catalog.samplePreviewStates[item.objectId];
-        if (
-            this.dependencies.sessionId() === null ||
-            state?.previewState === 'ready' ||
-            this.previewPending.has(item.objectId) ||
-            this.previewFailed.has(item.objectId)
-        ) {
-            return;
-        }
-        this.previewPending.add(item.objectId);
-        catalog.samplePreviewStates = {
-            ...catalog.samplePreviewStates,
-            [item.objectId]: { preview: null, previewState: 'loading' },
-        };
-        this.previewQueue.push({
-            target: { kind: 'sample', objectId: item.objectId },
-            generation: this.previewGeneration,
-            bins: 1024,
-        });
-        this.drainPreviewQueue();
+        this.previewLoader.requestSample(item);
     }
 
     async playWaveData(item: WaveDataItem): Promise<void> {
@@ -325,11 +297,18 @@ export class AuditionWorkflow {
         const catalog = this.dependencies.catalog;
         if (catalog.selectedBankId !== item.objectId) await this.selectBank(item, false);
         if (this.dependencies.sessionId() === null) return;
-        const members = catalog.membersForBank(item.objectId);
+        await this.playSampleBankById(item.objectId);
+    }
+
+    async playSampleBankById(bankId: string): Promise<void> {
+        const sessionId = this.dependencies.sessionId();
+        if (sessionId === null) return;
+        const catalog = this.dependencies.catalog;
+        const members = catalog.membersForBank(bankId);
         const sampleIds = this.auditionableSampleObjectIds;
         const unavailableMember = members.find((member) => !sampleIds.has(member.objectId));
         if (unavailableMember) {
-            this.sampleBankPreviewMemberId = unavailableMember.objectId;
+            if (catalog.selectedBankId === bankId) this.sampleBankPreviewMemberId = unavailableMember.objectId;
             this.dependencies.setStatus(
                 `Sample Bank audition requires playable Wave Data for ${unavailableMember.name}`,
             );
@@ -337,31 +316,86 @@ export class AuditionWorkflow {
         }
         const memberIds = members.map((member) => member.objectId);
         if (memberIds.length === 0) {
-            this.sampleBankPreviewMemberId = '';
+            if (catalog.selectedBankId === bankId) this.sampleBankPreviewMemberId = '';
             this.dependencies.setStatus('This Sample Bank has no playable Samples');
             return;
         }
         const generation = ++this.sampleBankPlaybackGeneration;
-        this.playingSampleBankId = item.objectId;
-        this.sampleBankPreviewMemberId = memberIds[0] ?? '';
+        this.playingProgramId = '';
+        this.playingSampleBankId = bankId;
+        if (catalog.selectedBankId === bankId) this.sampleBankPreviewMemberId = memberIds[0] ?? '';
         this.controller.playSequence(
             sessionId,
             memberIds,
             (result) => {
                 if (generation !== this.sampleBankPlaybackGeneration) return;
                 this.playingSampleBankId = '';
-                this.resetSampleBankPreview(item.objectId);
+                this.resetSampleBankPreview(bankId);
                 if (result.status === 'failed') {
                     this.dependencies.setStatus(result.error);
                     if (result.errorCode === 'companion_disks_required') {
-                        this.dependencies.requestCompanionDisks({ kind: 'sample-bank', bankId: item.objectId });
+                        this.dependencies.requestCompanionDisks({ kind: 'sample-bank', bankId });
                     }
                 } else if (result.status === 'completed' && result.playedCount === 0) {
                     this.dependencies.setStatus('This Sample Bank has no playable Samples');
                 }
             },
-            item.objectId,
+            bankId,
         );
+    }
+
+    async playProgram(program: Program): Promise<void> {
+        const sessionId = this.dependencies.sessionId();
+        if (sessionId === null) return;
+        const catalog = this.dependencies.catalog;
+        if (catalog.selectedProgramId !== program.objectId) await this.selectProgram(program, false);
+        if (this.dependencies.sessionId() === null) return;
+        const sampleIds = this.auditionableSampleObjectIds;
+        const playableIds = orderedSamplesForProgram(
+            program.objectId,
+            catalog.relationships,
+            catalog.sampleBanks,
+            catalog.samples,
+        )
+            .filter((sample) => sampleIds.has(sample.objectId))
+            .map((sample) => sample.objectId);
+        if (playableIds.length === 0) {
+            this.dependencies.setStatus('This Program has no playable Samples');
+            return;
+        }
+        const generation = ++this.sampleBankPlaybackGeneration;
+        this.playingSampleBankId = '';
+        this.playingProgramId = program.objectId;
+        this.controller.playSequence(
+            sessionId,
+            playableIds,
+            (result) => {
+                if (generation !== this.sampleBankPlaybackGeneration) return;
+                this.playingProgramId = '';
+                if (result.status === 'failed') {
+                    this.dependencies.setStatus(result.error);
+                    if (result.errorCode === 'companion_disks_required') {
+                        this.dependencies.requestCompanionDisks({ kind: 'program', programId: program.objectId });
+                    }
+                } else if (result.status === 'completed' && result.playedCount === 0) {
+                    this.dependencies.setStatus('This Program has no playable Samples');
+                }
+            },
+            program.objectId,
+            'Program',
+        );
+    }
+
+    async playAssignmentTarget(targetObjectId: string, kind: 'SBNK' | 'SBAC'): Promise<void> {
+        if (kind === 'SBAC') {
+            if (!this.auditionableSampleBankObjectIds.has(targetObjectId)) {
+                this.dependencies.setStatus('This Sample Bank has no playable Samples');
+                return;
+            }
+            await this.playSampleBankById(targetObjectId);
+            return;
+        }
+        this.playObject(targetObjectId);
     }
 
     async playContainedWaveData(item: WaveDataItem): Promise<void> {
@@ -384,8 +418,20 @@ export class AuditionWorkflow {
     prefetchObject(objectId: string): void {
         const sessionId = this.dependencies.sessionId();
         if (sessionId !== null && this.auditionableObjectIds.has(objectId)) {
-            void this.controller.prefetch(sessionId, objectId);
+            this.selectionReads.prefetch(sessionId, objectId);
         }
+    }
+
+    waveformDrawn(objectId: string, draw: WaveformReadDraw, identity?: AudioIdentity): void {
+        const sessionId = this.dependencies.sessionId();
+        if (sessionId === null) return;
+        this.selectionReads.drawn(
+            sessionId,
+            objectId,
+            identity ?? this.dependencies.transport.audioIdentity(sessionId),
+            draw,
+        );
+        readTrace('waveform-draw', { ...draw }, readContext(sessionId, objectId))?.finish('drawn');
     }
 
     seekWaveData(item: WaveDataItem, ratio: number): void {
@@ -452,7 +498,7 @@ export class AuditionWorkflow {
         if (sample && !isStandaloneSample(sample)) this.showOnlyStandaloneSamples = false;
         this.dependencies.setWorkspaceView(view);
 
-        if (program) this.selectProgram(program);
+        if (program) await this.selectProgram(program, false);
         else if (sequence) {
             catalog.selectedSequenceId = sequence.objectId;
             catalog.editorObjectIds.sequences = sequence.objectId;
@@ -531,8 +577,11 @@ export class AuditionWorkflow {
         this.cancelSampleBankPlayback();
         return this.controller.playVoices(sessionId, objectId, token, prepare);
     }
-    releaseVoices(token: string): void {
-        this.controller.releaseVoices(token);
+    releaseVoices(token?: string, immediate = false): void {
+        this.controller.releaseVoices(token, immediate);
+    }
+    unlock(): void {
+        this.controller.unlock();
     }
     seekPrepared(frame: number): void {
         this.controller.seek(frame);
@@ -543,16 +592,40 @@ export class AuditionWorkflow {
     }
 
     dispose(): Promise<void> {
+        this.selectionReads.clear();
+        this.previews.reset();
         return this.controller.dispose();
     }
 
     private setEditorObject(objectId: string): void {
+        const sessionId = this.dependencies.sessionId();
+        if (sessionId !== null) {
+            this.previews.focus(sessionId, objectId);
+            const identity = this.dependencies.transport.audioIdentity(sessionId);
+            const cached =
+                this.dependencies.catalog.samplePreviewStates[objectId]?.previewState === 'ready' ||
+                this.dependencies.catalog.waveData.some(
+                    (item) => item.objectKey === objectId && item.previewState === 'ready',
+                );
+            this.selectionReads.select(
+                sessionId,
+                objectId,
+                identity,
+                this.auditionableObjectIds.has(objectId) && !cached,
+            );
+        } else this.selectionReads.clear();
+        beginSampleRead(this.dependencies.transport, this.dependencies.sessionId(), objectId, {
+            autoplay: this.autoplay,
+            previewCache: this.dependencies.catalog.samplePreviewStates[objectId]?.previewState ?? 'absent',
+        });
         this.dependencies.catalog.editorObjectIds[this.dependencies.workspaceView()] = objectId;
     }
 
     private inspectObject(objectId: string): Promise<void> {
         const stopPlayback =
-            Boolean(this.playingSampleBankId) || inspectorSelectionStopsPlayback(this.state.objectId, objectId);
+            Boolean(this.playingProgramId) ||
+            Boolean(this.playingSampleBankId) ||
+            inspectorSelectionStopsPlayback(this.state.objectId, objectId);
         this.dependencies.catalog.inspectorObjectId = objectId;
         this.dependencies.setInspectorOpen(true);
         return stopPlayback ? this.stop() : Promise.resolve();
@@ -561,117 +634,21 @@ export class AuditionWorkflow {
     private cancelSampleBankPlayback(): void {
         const bankId = this.playingSampleBankId || this.dependencies.catalog.selectedBankId;
         this.sampleBankPlaybackGeneration += 1;
+        this.playingProgramId = '';
         this.playingSampleBankId = '';
         this.resetSampleBankPreview(bankId);
     }
 
     private currentPlaybackRowVisible(): boolean {
-        const catalog = this.dependencies.catalog;
         const view = this.dependencies.workspaceView();
-        const queries = this.laneQueries[view];
-        const bankMembers = catalog.selectedBankId ? catalog.membersForBank(catalog.selectedBankId) : [];
-        const memberWaveData = catalog.selectedBankMemberId
-            ? catalog.waveDataForSample(catalog.selectedBankMemberId)
-            : [];
-        const sampleWaveData = catalog.selectedSampleId ? catalog.waveDataForSample(catalog.selectedSampleId) : [];
-        const visibleSampleBankIds =
-            view === 'sample-banks'
-                ? catalog.sampleBanks
-                      .filter((item) => matchesSearch(item.name, queries.primary))
-                      .map((item) => item.objectId)
-                : [];
-        const visibleSampleIds =
-            view === 'sample-banks'
-                ? bankMembers.filter((item) => matchesSearch(item.name, queries.secondary)).map((item) => item.objectId)
-                : view === 'samples'
-                  ? catalog.samples
-                        .filter(
-                            (item) =>
-                                (!this.showOnlyStandaloneSamples || isStandaloneSample(item)) &&
-                                matchesSearch(item.name, queries.primary),
-                        )
-                        .map((item) => item.objectId)
-                  : [];
-        const visibleWaveDataIds =
-            view === 'sample-banks'
-                ? memberWaveData
-                      .filter((item) => matchesSearch(item.name, queries.tertiary))
-                      .map((item) => item.objectKey)
-                : view === 'samples'
-                  ? sampleWaveData
-                        .filter((item) => matchesSearch(item.name, queries.secondary))
-                        .map((item) => item.objectKey)
-                  : view === 'wave-data'
-                    ? catalog.waveData
-                          .filter((item) => matchesSearch(item.name, queries.primary))
-                          .map((item) => item.objectKey)
-                    : [];
-        return playbackRowVisible({
+        return isCurrentPlaybackRowVisible({
+            catalog: this.dependencies.catalog,
             view,
+            queries: this.laneQueries[view],
+            showOnlyStandaloneSamples: this.showOnlyStandaloneSamples,
+            playingProgramId: this.playingProgramId,
             playingSampleBankId: this.playingSampleBankId,
             playingObjectId: this.state.objectId,
-            visibleSampleBankIds,
-            visibleSampleIds,
-            visibleWaveDataIds,
         });
-    }
-
-    private drainPreviewQueue(): void {
-        while (this.previewInflight < 2 && this.previewQueue.length > 0) {
-            const sessionId = this.dependencies.sessionId();
-            if (sessionId === null) return;
-            const queued = this.previewQueue.shift();
-            if (!queued) return;
-            const { target, generation, bins } = queued;
-            this.previewInflight += 1;
-            void this.dependencies.transport
-                .preview(sessionId, target.objectId, bins)
-                .then((preview) => {
-                    if (this.dependencies.sessionId() !== sessionId || this.previewGeneration !== generation) return;
-                    const catalog = this.dependencies.catalog;
-                    if (target.kind === 'wave-data') {
-                        const lane = preview.lanes[0];
-                        if (!lane || lane.sourceObjectId !== target.objectId) {
-                            throw new Error('Wave Data preview did not return its physical waveform lane');
-                        }
-                        catalog.waveData = catalog.waveData.map((candidate) =>
-                            candidate.id === target.itemId && candidate.waveform.length <= lane.bins.length
-                                ? { ...candidate, waveform: lane.bins, previewState: 'ready' }
-                                : candidate,
-                        );
-                    } else {
-                        catalog.samplePreviewStates = {
-                            ...catalog.samplePreviewStates,
-                            [target.objectId]: { preview, previewState: 'ready' },
-                        };
-                    }
-                })
-                .catch((error) => {
-                    if (this.dependencies.sessionId() !== sessionId || this.previewGeneration !== generation) return;
-                    this.previewFailed.add(target.objectId);
-                    const catalog = this.dependencies.catalog;
-                    if (target.kind === 'wave-data') {
-                        catalog.waveData = catalog.waveData.map((candidate) =>
-                            candidate.id === target.itemId && candidate.previewState !== 'ready'
-                                ? { ...candidate, previewState: 'failed' }
-                                : candidate,
-                        );
-                    } else {
-                        catalog.samplePreviewStates = {
-                            ...catalog.samplePreviewStates,
-                            [target.objectId]: { preview: null, previewState: 'failed' },
-                        };
-                    }
-                    this.dependencies.setStatus(userFacingMessage(error));
-                })
-                .finally(() => {
-                    if (this.previewGeneration === generation)
-                        this.previewPending.delete(
-                            target.kind === 'wave-data' ? `${target.objectId}/${bins}` : target.objectId,
-                        );
-                    this.previewInflight -= 1;
-                    this.drainPreviewQueue();
-                });
-        }
     }
 }

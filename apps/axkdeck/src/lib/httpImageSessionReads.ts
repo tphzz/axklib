@@ -1,3 +1,4 @@
+import { documentTarget } from './httpNativeDocuments';
 import { HttpImageSessions } from './httpImageSessions';
 import type { FilesystemEdit, FilesystemPage, FilesystemQuery, FilesystemImportEntry } from './filesystem';
 import type {
@@ -15,6 +16,7 @@ import type {
     OpenedImage,
     ImageValidationIssue,
     ImageOpenOptions,
+    CloseImageOptions,
     RelationshipPage,
     RelationshipPageFilter,
     SystemProgramContexts,
@@ -75,8 +77,39 @@ export class HttpImageSessionReads {
     }
     protected constructor(protected readonly imageSessions: HttpImageSessions) {}
 
-    openImage(location: ImageLocation, options?: ImageOpenOptions): Promise<OpenedImage> {
-        return this.imageSessions.open(location, options);
+    openImage(sources: ImageLocation[], options?: ImageOpenOptions): Promise<OpenedImage> {
+        return this.imageSessions.open(sources, options);
+    }
+
+    selectDocument(sessionId: number, documentId: string | null | undefined, sourceMemberId?: string) {
+        return this.imageSessions.selectDocument(sessionId, documentId, sourceMemberId);
+    }
+    resolveDocuments(sessionId: number, selectedFormats: string[]) {
+        return this.imageSessions.resolveDocuments(sessionId, selectedFormats);
+    }
+    nativeContent(sessionId: number) {
+        return this.imageSessions.native.content(sessionId);
+    }
+    nativeObjects(sessionId: number) {
+        return this.imageSessions.native.objects(sessionId);
+    }
+    nativeRelationships(sessionId: number) {
+        return this.imageSessions.native.relationships(sessionId);
+    }
+    nativeObjectDetail(sessionId: number, objectId: string) {
+        return this.imageSessions.native.detail(sessionId, objectId);
+    }
+    audioIdentity(sessionId: number) {
+        const session = this.imageSessions.get(sessionId);
+        return { ...documentTarget(session), revision: session.revision };
+    }
+    preview(
+        sessionId: number,
+        objectId: string,
+        bins: number,
+        options: import('./audioReadOptions').PreviewReadOptions,
+    ) {
+        return this.imageSessions.native.preview(sessionId, objectId, bins, options);
     }
 
     keepImageAlive(sessionId: number): Promise<void> {
@@ -139,7 +172,7 @@ export class HttpImageSessionReads {
         return this.imageSessions.startProgramAssignmentCleanup(sessionId, contentScopeId, assignments);
     }
 
-    closeImage(sessionId: number): Promise<void> {
-        return this.imageSessions.close(sessionId);
+    closeImage(sessionId: number, options?: CloseImageOptions): Promise<void> {
+        return this.imageSessions.close(sessionId, options);
     }
 }

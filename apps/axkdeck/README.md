@@ -6,6 +6,31 @@ HTTP/WebSocket API. The Tauri shell owns sidecar lifecycle and protected remote
 server settings but contains no duplicate axklib domain implementation.
 Production builds contain no scripting runtime or demo-data fallback.
 
+## Physical Devices
+
+The local desktop sidecar can open USB sampler disks and SCSI2SD targets through
+the optional native devices module. Remote server profiles do not expose this
+feature. **Open** has **Image**, **Device**, **SCSI2SDv6**, and **SCSI2SD XML** tabs.
+Device opens an individual USB disk or exposed SCSI2SD target. SCSI2SDv6 reads
+the selected card's final two sectors read-only and lists its configured targets;
+missing or invalid configurations are rejected. SCSI2SD XML validates an exported
+configuration natively before selecting the whole card and a target. Supported
+devices default to **Read & write**; select **Read only** for
+browsing. Write access requires exclusive-use acknowledgement in **Open**, with
+the sampler and other SCSI hosts disconnected, and OS permission when needed.
+Normal Save, Import, Delete and Rename actions then commit individual transactions.
+To change access mode, eject and reopen the device.
+
+Linux device access uses UDisks2/polkit when permission is required; keep the
+system D-Bus, UDisks2 service and desktop polkit authentication agent available.
+macOS uses `authopen`; Windows uses UAC. The app itself is not elevated.
+
+After an uncertain write, retain application state and use **Device operation
+status** instead of repeating the action. Recovery requires explicit selection;
+startup never writes to a device. Unsaved parameter drafts can be explicitly
+restored against an unchanged base payload. See
+[Native Devices](../../devices/README.md) for limits and recovery details.
+
 ## Stack
 
 - Svelte 5 with runes and TypeScript
@@ -16,14 +41,52 @@ Production builds contain no scripting runtime or demo-data fallback.
 - C++23 axklib application service and Crow-based `axklib-server`
 - HTTP/WebSocket transport for local sidecar and remote Raspberry Pi profiles
 
+## Shared Controls
+
+Single-choice dropdowns use `src/lib/components/SelectControl.svelte`, including
+workspace sources, physical devices, dialogs, log level and editor choices.
+Native `<select>` popups are not used in production: their
+[option painting](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/option#styling_with_css)
+is platform-dependent, even with `color-scheme: dark`. The source-level
+`selectConsistency.test.ts` regression enforces this boundary. Editable
+autocomplete and Sources multi-select keep their distinct interaction contracts.
+
+`src/app.css` owns the shared palette and typography. Ordinary values use
+`--control-text` (`--color-text`, `#c0c8cf`) at `--control-font-size` (11px),
+including dialog fields. Popups use `--color-popup` (`#101516`); highlighted rows
+use `--color-selection` (`#294958`) with the same normal text color. A checkmark
+identifies the committed choice independently of the highlighted row. Editable
+autocomplete and diagnostic menus consume these palette tokens too. Accent
+badges, muted labels, disabled choices and validation colors remain semantic
+exceptions, not alternative control themes. Header and toolbar sizes are explicit
+shared variants; caller wrappers own layout and spacing.
+
+Dropdowns retain focus on their labelled combobox trigger. Up/Down, Home/End and
+type-ahead highlight enabled options; click, Enter or Space confirms. Escape,
+Tab, outside interaction, disabling and removal of the active option dismiss
+without changing the controlled value. Owners retain responsibility for async
+switch rejection and busy state; the control never selects implicitly during an
+options refresh. Typed values are preserved, including zero and empty strings.
+Rows with duplicate submitted values need unique keys; enabled matching rows
+take precedence over unavailable duplicates. Popup ownership and scaling are
+shared through `src/lib/selectPopup.ts`, inside the nearest modal when present.
+
+Rename dialogs use `data-dialog-initial-focus="end"` through `src/lib/modal.ts`:
+initial focus places a collapsed caret after the existing name. Duplication and
+other forms that intentionally select their defaults retain their own policy.
+
 ## Prerequisites
 
 - Node.js 22.12 or newer
 - Corepack (`corepack enable`)
-- Rust stable
+- Rust 1.94.x
 - CMake 3.22.1 or newer and Ninja
 - The [Tauri platform prerequisites](https://v2.tauri.app/start/prerequisites/)
 - A configured axklib release build in the monorepo root
+
+Install Rust with `rustup toolchain install 1.94`. Run desktop/Tauri commands
+with `RUSTUP_TOOLCHAIN=1.94` (PowerShell: `$env:RUSTUP_TOOLCHAIN = '1.94'`);
+this leaves Rust's global default unchanged.
 
 ### Native dependencies
 
@@ -49,8 +112,14 @@ cmake --build --preset release --target axklib_server
 Axkdeck is a Cargo/Tauri project and intentionally is not part of the CMake
 project. Run `corepack pnpm desktop:build` from `apps/axkdeck`. Its Rust build
 script stages the existing native release server and never configures or builds
-the C++ project. Set `AXKLIB_SERVER_BINARY` only when using a nonstandard native
-build directory.
+the C++ project. For a nonstandard native build, set `AXKLIB_SERVER_BINARY` to
+the server and `AXKLIB_BUILD_DIRECTORY` to its matching build directory. Metadata
+stored elsewhere can be selected with `AXKLIB_VERSION_METADATA_FILE` and
+`AXKLIB_PACKAGE_BASENAME_FILE`.
+
+Native release presets enable `AXK_BUILD_DEVICES`. On Windows, building
+`axklib_server` also builds `axklib_helper`; desktop packaging requires both
+executables from the same native build.
 
 The same Git tag versions axklib and axkdeck. `desktop:dev` and
 `desktop:build` read `version_metadata.json` and `package_basename.txt` from the
@@ -83,6 +152,8 @@ sudo apt install \
   file \
   libxdo-dev \
   libssl-dev \
+  libdbus-1-dev \
+  udisks2 \
   libayatana-appindicator3-dev \
   librsvg2-dev
 ```
@@ -95,11 +166,11 @@ After installing the system packages, verify the complete toolchain from
 `apps/axkdeck`:
 
 ```bash
-rustc --version
+rustc +1.94 --version
 node --version
 corepack enable
 corepack pnpm install --frozen-lockfile
-corepack pnpm tauri info
+RUSTUP_TOOLCHAIN=1.94 corepack pnpm tauri info
 ```
 
 All entries in the `Environment` section of `tauri info` should show as
@@ -124,14 +195,17 @@ for the upstream symptoms and renderer tradeoffs.
 
 #### Logging
 
-`AXKDECK_LOG_LEVEL` controls desktop logging at runtime. Supported values are
-`trace`, `debug`, `info`, `warn`, `error`, and `off`; the default is `info`.
-Detailed audio playback telemetry is generated only at `debug` or `trace`,
-including preparation, transfer, decoding, cache, and scheduling timings. For
-example:
+`AXKDECK_LOG_LEVEL` controls desktop console output, not Logs-window capture. Supported values are
+`trace`, `debug`, `info`, `warn`, `error`, and `off`; the default is `warn`.
+Choose **Level: Debug** or **Trace** in Logs to collect detailed diagnostics without restarting.
+Detailed audio playback telemetry is generated at `debug` or `trace`,
+including preparation, transfer, decoding, cache, and scheduling timings.
+These levels also record image-mutation phases and frontend refresh timings.
+Device edits include read, binding-check, write, flush, journal-publication and
+recovery-state timings; safety checks remain enabled. For example:
 
 ```bash
-AXKDECK_LOG_LEVEL=debug corepack pnpm desktop:dev
+RUSTUP_TOOLCHAIN=1.94 AXKDECK_LOG_LEVEL=debug corepack pnpm desktop:dev
 ```
 
 ### macOS
@@ -149,11 +223,11 @@ desktop toolchain:
 
 ```bash
 xcode-select -p
-rustc --version
+rustc +1.94 --version
 node --version
 corepack enable
 corepack pnpm install --frozen-lockfile
-corepack pnpm tauri info
+RUSTUP_TOOLCHAIN=1.94 corepack pnpm tauri info
 ```
 
 See the official
@@ -166,7 +240,7 @@ unstripped. This avoids a
 that macOS 27 can expose as `E0463: can't find crate` for a macro such as
 `zerofrom_derive`, even after debug tests pass. The override is in `Cargo.toml`
 and covers both architecture slices and the universal build. Keep it while using
-Rust 1.85; the shipped application remains optimized and stripped. A failed
+Rust 1.94; the shipped application remains optimized and stripped. A failed
 workflow must be started on a ref containing this fix; rerunning an older run
 uses its original commit.
 
@@ -187,8 +261,8 @@ WebView2:
 Open a new PowerShell terminal and verify the toolchain:
 
 ```powershell
-rustup default stable-msvc
-rustc --version
+$env:RUSTUP_TOOLCHAIN = '1.94'
+rustc +1.94 --version
 node --version
 corepack enable
 corepack pnpm install --frozen-lockfile
@@ -233,11 +307,20 @@ The Vite frontend is available at `http://localhost:5173`.
 To launch the desktop shell with the existing native release server:
 
 ```bash
-corepack pnpm desktop:dev
+RUSTUP_TOOLCHAIN=1.94 corepack pnpm desktop:dev
 ```
 
-Use `corepack pnpm desktop:dev:fresh` to incrementally build the native server
-target before launching the desktop shell.
+Use `RUSTUP_TOOLCHAIN=1.94 corepack pnpm desktop:dev:fresh` to incrementally
+build the native server target before launching the desktop shell.
+
+### Editors
+
+Programs, Samples and Sample Banks have lower-zone editors with compact key
+ranges and a separate full **Mapping Editor**. For Sample Banks, **Bank Mapping**
+edits bank overrides; **Member Mapping** edits the assigned Samples and saves
+changed members atomically. Bank root editing is disabled. Existing Original Key
+enable bits (selector 6) are preserved during supported bank edits but still
+block format conversion. See [Sample Bank Conversion](../../docs/axklib/sample-formats.md#sample-bank-conversion).
 
 ### Interface scale
 
@@ -265,13 +348,18 @@ status instead of silently disappearing. Remote axkdeck connections use a
 directory-only browser for the remote host; after selection, ordinary image
 and output access remains confined to the configured workspaces.
 
-The image browser opens supported image and standalone object files normally.
-It also recognizes flat leaf directories containing externally extracted
-Yamaha objects and labels them **Sampler object folder**. Select that row to
-open it directly. The resulting `AXK_OBJECT_DIRECTORY` session is read-only and
-supports browsing, preview, audition, and package export. Parent collection
-directories remain navigation folders unless they are themselves recognized as
-one bounded multi-disk object set.
+Open collects an explicit source set of up to 32 files and directories. Add
+selected files or the current folder, remove unwanted members, then open the
+set. Files spans all admitted members. The native-document selector chooses
+Device view without interpreting the first source as the whole workspace.
+A-series documents retain their editors and existing write guards. TX16W
+documents expose read-only native objects, details and relationships, including
+incomplete sets. A physical device opens alone, not as part of a mixed file set.
+
+Recognized A-series object directories remain read-only and support browsing,
+preview, audition and package export. Parent directories can contain one bounded
+level of related disk folders. Their source kind is the generic `DIRECTORY`;
+sampler interpretation belongs to the discovered document.
 
 Opening one sampler object folder does not scan nearby folders. If playback or
 package export needs Wave Data continued on another sampler disk, axkdeck asks
@@ -280,11 +368,10 @@ the same disk set, or explicitly use the nearby-folder search. The association
 lasts only for the open image session; axkdeck does not copy, merge, or modify
 the source folders.
 
-### Create an empty HD or floppy image
+### Create an image or format a device
 
-Open the disk-image browser, enter the writable workspace directory that should
-own the new file, and select **Create image**. In **Create HD/Floppy image**,
-choose **HD** or **Floppy**. HD creation offers only server-published capacity
+Select **Create**. The dialog initially shows **Image**; choose its writable
+destination with **Browse**, then choose **HD** or **Floppy**. HD creation offers only server-published capacity
 and partition combinations. Floppy creation asks only for a filename and always
 writes the fixed 1.44 MB Yamaha A-series FAT12 full-format profile. The
 background job publishes the image in that exact directory and opens the
@@ -294,6 +381,38 @@ The floppy option is a blank formatted disk with the Yamaha catalog and marker
 files, not a populated authored-volume image. Empty ISO9660 creation is not
 offered; use the ISO authoring or conversion workflows when object content is
 available.
+
+The other tabs select a physical **Device**, an on-card **SCSI2SDv6** target or
+a target described by **SCSI2SD XML**. Selection and inspection are read-only.
+The review shows native storage and USB reader identities separately, capacity,
+target bounds, detected partitions/signatures and any mounted host volumes.
+Partition choices use the selected target's real capacity, with an 8 GiB SFS
+limit and an explicit unused suffix. Unknown signatures do not mean empty media.
+
+Unmount host volumes manually in the operating system and inspect again.
+Create never dismounts them or provides a mounted-volume override. **Review**
+leads to a separate destructive confirmation: verify the physical device/card,
+acknowledge exclusive use and permanent data loss, and type the exact displayed
+device text before **Erase And Format**. All old data on that target is lost;
+untouched bytes do not preserve its old filesystem. This is not secure erasure.
+
+If submission or completion is uncertain, use **Check status**, not another
+format. Retain recovery journals. **Device operation status** requires a fresh
+read-only connection and a separate typed confirmation for format recovery.
+After confirmed formatting, a failed reopen offers **Open**, never another write.
+
+Windows x64 formatting targets blank, unallocated/RAW, and existing Yamaha SFS
+cards only without dismounting OS filesystems; disks with Windows volumes,
+active carrier MBR partitions, or OS filesystem signatures must be cleared
+first. Across all platforms, disks with GPT partition tables are blocked until
+both primary and backup GPT headers are cleared. Linux refuses inaccessible
+mount metadata or storage-layer consumers and requires a direct read-only
+exclusive kernel claim; UDisks-only access may therefore leave formatting
+unavailable. Multi-slot USB card readers are supported per disk with a warning
+when another card is active on the same reader. Incomplete inspections,
+unsupported target layouts and the existing ARM64 write restrictions remain
+blocked. See the [device initialization contract](../../docs/device-formatting.md)
+for the native policies, journal boundaries and outstanding hardware acceptance.
 
 ### Import A-series floppy images and folders
 
@@ -305,19 +424,21 @@ or the active partition when nothing is selected.
 
 Choose one ordinary floppy or the companion images of one disk set, up to
 32 members. Content inspection distinguishes A-series, SU700 and TX16W disks;
-unrelated disks cannot be combined. Add any missing companions before continuing.
+unrelated disks cannot be combined.
 Select the objects to import; required dependencies remain included and locked.
 SYSTEM/SYSTEM2 and auxiliary files are shown as excluded, not imported.
 
 The storage picker also accepts unpacked A-series disks: navigate into a disk
 folder and choose **Select current folder**, or select the parent folder of one
 companion set. Parent-folder recognition uses Yamaha catalogs and disk numbers,
-not folder names. Missing disks keep import disabled; use **Add disks...** to
-provide companions. Multiple unrelated sets, duplicate disk numbers, and mixed
-image-file/folder selections are rejected. Folder sources must be in a configured
-server storage location; client uploads still accept image files only. When using
-the bundled desktop server, the storage picker opens directly without a
-local/remote choice. Source folders remain unchanged.
+not folder names. Use **Add disks...** to provide missing companions. When source
+issues remain, **Import available objects despite source issues** allows import
+of complete objects with complete dependencies after acknowledgement; unreadable
+or unresolved objects remain excluded. Multiple unrelated sets, duplicate disk
+numbers, and mixed image-file/folder selections are rejected. Folder sources must
+be in a configured server storage location; client uploads still accept image
+files only. When using the bundled desktop server, the storage picker opens
+directly without a local/remote choice. Source folders remain unchanged.
 
 Choose **Existing** or **New** for the destination volume, then **Review**.
 Resolve naming or Program slot conflicts using the same controls as package
@@ -335,7 +456,7 @@ location. The desktop application can also choose a local package, upload it
 in bounded chunks, and remove that temporary upload when the dialog closes.
 Axkdeck verifies the package, shows its Program, Sample Bank, Sample, and Wave
 Data graph, and presents the exact insertion, reuse, allocation, warning, and
-naming-conflict plan before enabling **Import package**. Conflict renames are
+naming-conflict plan before enabling **Import**. Conflict renames are
 replanned before application.
 
 Right-click a writable SFS partition and choose **Import packages…** to select
@@ -389,13 +510,14 @@ deleted. Discovery is capped at 1,024 candidates per pass.
 
 ### Settings
 
-Axkdeck stores its per-user settings under one vendor-scoped configuration
-directory:
+Axkdeck stores its per-user settings under its bundle-scoped configuration
+directory (`app.axkdeck.desktop`), matching its application state, cache, and
+log directory naming:
 
-- `%APPDATA%\tphzz\axkdeck` on Windows;
-- `$XDG_CONFIG_HOME/tphzz/axkdeck` on Linux, or
-  `~/.config/tphzz/axkdeck` when `XDG_CONFIG_HOME` is unset; and
-- `~/Library/Application Support/tphzz/axkdeck` on macOS.
+- `%APPDATA%\app.axkdeck.desktop` on Windows;
+- `$XDG_CONFIG_HOME/app.axkdeck.desktop` on Linux, or
+  `~/.config/app.axkdeck.desktop` when `XDG_CONFIG_HOME` is unset; and
+- `~/Library/Application Support/app.axkdeck.desktop` on macOS.
 
 `settings.json` is the single versioned axkdeck settings document. It groups UI
 appearance settings, including interface scale, separately from last-used
@@ -423,9 +545,10 @@ that path explicitly when it starts the sidecar.
 An independently launched `axklib-server` does not share the sidecar registry.
 It uses its own `tphzz/axklib-server/workspaces.json` configuration path unless
 `--workspace-store` or `workspaceStore` explicitly selects another file. The
-earlier unreleased filenames and locations are not read or migrated. Logs,
-WebView profile/cache data, protected credentials, and sidecar operational
-state remain in their platform-specific application locations.
+earlier unreleased filenames and locations are not read or migrated. Logs, WebView profile/cache data, protected credentials, and sidecar operational
+state (`server-state/`) live under their platform-specific `app.axkdeck.desktop`
+application locations (sharing `~/Library/Application Support/app.axkdeck.desktop`
+on macOS).
 
 The Preferences button beside interface scale opens the A-Series settings.
 **Preferred A-Series generation** accepts `A3000` (a3k, the initial default)
@@ -447,13 +570,28 @@ families retain their existing format rules.
 Open **Logs...** at the right of the status bar to view retained Application and
 Local server logs in a separate, resizable window. The same entry is available
 on the startup screen if the server cannot connect. Opening Logs again focuses
-the existing window; closing it preserves its view until axkdeck exits.
+the existing window; closing it preserves sources, search and retained history until axkdeck exits.
 
-Use Source, Minimum level and Search together to narrow the view. The level
-selector is a display filter, not a change to capture verbosity: Debug records
-are only available if they were originally logged. Unclassified records remain
-visible by default and can be excluded. Server stderr alone is not an error
-severity. Search is literal and case-insensitive; times are displayed in UTC.
+**Level** controls both capture and display, independently from console environment variables.
+It defaults to **Info** and is cumulative:
+
+| Level | Included levels |
+| --- | --- |
+| Error | Error |
+| Warning | Error, Warning |
+| Info | Error, Warning, Info |
+| Debug | Error, Warning, Info, Debug |
+| Trace | Error, Warning, Info, Debug, Trace |
+
+Debug adds phase timings and device I/O counters; Trace adds bounded per-operation activity.
+Lowering Level hides retained detail without deleting it. Closing Logs resets Level to Info;
+minimizing or changing focus does not. Non-Info local-server settings use a renewable
+30-second lease. Remote-server capture is not supported.
+
+**Sources** is the leftmost toolbar control and selects exact subsystems, initially all.
+Every record must declare a valid level. Malformed output is reported as an explicit
+logging-contract Error with up to 4 KiB of escaped original text, not an inferred severity.
+Search is literal and case-insensitive; times are UTC.
 
 **Clear view** hides everything read so far, including from **Save view...**,
 without deleting or truncating log files. Reproduce the problem, then copy a
@@ -487,7 +625,8 @@ stored separately as `axkdeck.log` and `axklib-server.log`. Each log rotates at
 - `${XDG_DATA_HOME:-~/.local/share}/app.axkdeck.desktop/logs` on Linux; and
 - `~/Library/Logs/app.axkdeck.desktop` on macOS.
 
-Development runs also mirror `axklib-server` stdout and stderr to the terminal.
+Console output follows `AXKDECK_LOG_LEVEL`; standalone servers use
+`AXKLIB_SERVER_LOG_LEVEL`. Neither setting restricts Logs-window capture.
 Workspace setup failures remain visible in the Workspaces dialog and include
 the server request ID when one is available.
 
@@ -499,8 +638,8 @@ lookup, local-server startup, WebView navigation, frontend initialization, mount
 and first-painted-frame timings. Outcomes are categorical and the event never
 contains filesystem paths, server URLs, credentials, user names, host names, or
 raw errors. Set `AXKDECK_LOG_LEVEL=debug` to additionally record each fixed
-`desktop_startup_milestone` as it occurs. Explicit `warn`, `error`, and `off`
-settings continue to suppress the informational summary.
+`desktop_startup_milestone` to the console as it occurs. Explicit `warn`, `error`, and
+`off` settings suppress the console summary, not retained Info capture.
 
 The built-in timeline begins when Rust enters axkdeck. Use Windows Performance
 Recorder (WPR) when the delay may precede that point or involve process startup,
@@ -552,10 +691,12 @@ corepack pnpm version:test
 corepack pnpm test
 corepack pnpm check
 corepack pnpm build
-cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
-cargo test --manifest-path src-tauri/Cargo.toml
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-corepack pnpm desktop:build
+cargo +1.94 fmt --manifest-path src-tauri/Cargo.toml -- --check
+cargo +1.94 check --locked --manifest-path src-tauri/Cargo.toml
+cargo +1.94 test --locked --manifest-path src-tauri/Cargo.toml
+cargo +1.94 clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo +1.94 clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets --release -- -D warnings
+RUSTUP_TOOLCHAIN=1.94 corepack pnpm desktop:build
 ```
 
 TypeScript and Svelte source is formatted with the project-local

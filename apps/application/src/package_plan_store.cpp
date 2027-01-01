@@ -123,6 +123,35 @@ void axk::app::package_plan_internal::Claim::release() {
     active_ = false;
 }
 
+axk::app::Result<axk::app::package_plan_internal::StagedConvertWithMossPackageRef>
+axk::app::package_plan_internal::parse_staged_convert_with_moss_ref(const nlohmann::json &value) {
+    try {
+        if (!value.is_object() || value.size() != 2U || !value.contains("stagedImportId") ||
+            !value.contains("stagedItemIds")) {
+            return std::unexpected(plan_error("invalid_request",
+                                              "stagedConvertWithMossPackage must contain stagedImportId and "
+                                              "stagedItemIds"));
+        }
+        const auto staged_import_id = value.at("stagedImportId").get<std::string>();
+        const auto &raw_ids = value.at("stagedItemIds");
+        if (staged_import_id.empty() || !raw_ids.is_array() || raw_ids.empty() || raw_ids.size() > 1024U) {
+            return std::unexpected(
+                plan_error("invalid_request", "stagedItemIds must contain 1 to 1024 non-empty staged item IDs"));
+        }
+        std::vector<std::string> ids;
+        ids.reserve(raw_ids.size());
+        for (const auto &entry : raw_ids) {
+            auto id = entry.get<std::string>();
+            if (id.empty())
+                return std::unexpected(plan_error("invalid_request", "stagedItemIds must not contain empty IDs"));
+            ids.push_back(std::move(id));
+        }
+        return StagedConvertWithMossPackageRef{staged_import_id, std::move(ids)};
+    } catch (const nlohmann::json::exception &) {
+        return std::unexpected(plan_error("invalid_request", "stagedConvertWithMossPackage is malformed"));
+    }
+}
+
 axk::app::Result<axk::app::package_plan_internal::Admission>
 axk::app::package_plan_internal::admit(const std::shared_ptr<Store> &store, std::uint64_t source_bytes) {
     std::lock_guard lock{store->mutex};
@@ -157,9 +186,8 @@ axk::app::package_plan_internal::retain_sources(std::span<const PackageInput> in
             if (!opened)
                 return std::unexpected(opened.error());
             size = opened->reader->size();
-        } else {
-            const auto &upload = std::get<UploadRef>(input.reference);
-            auto snapshot = uploads.inspect(upload, owner_id);
+        } else if (const auto *upload = std::get_if<UploadRef>(&input.reference)) {
+            auto snapshot = uploads.inspect(*upload, owner_id);
             if (!snapshot)
                 return std::unexpected(snapshot.error());
             auto extension = std::filesystem::path{snapshot->filename}.extension().string();
@@ -171,11 +199,14 @@ axk::app::package_plan_internal::retain_sources(std::span<const PackageInput> in
                 return std::unexpected(
                     plan_error("upload_kind_mismatch", "upload is not a ready portable package or A3K archive"));
             }
-            auto lease = uploads.lease(upload, owner_id);
+            auto lease = uploads.lease(*upload, owner_id);
             if (!lease)
                 return std::unexpected(lease.error());
             size = snapshot->received_size;
             retained.upload_leases.push_back(std::move(*lease));
+        } else {
+            return std::unexpected(plan_error(
+                "invalid_request", "staged ConvertWithMoss packages are supported only for open image sessions"));
         }
         if (size > std::numeric_limits<std::uint64_t>::max() - retained.source_bytes)
             return std::unexpected(plan_error("package_plan_capacity", "package import source byte count overflows"));

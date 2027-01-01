@@ -3,14 +3,30 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { serverFileLocation } from '../storageLocations';
-import type { ImageSessionPackageImportPlan, PackageInspection } from '../transport';
-import type { BatchPackageItem } from '../../features/import/packageBatchTypes';
+import type { ImageSessionPackageImportPlan } from '../transport';
+import type { BatchPackageItem, BatchPackageSummary } from '../../features/import/packageBatchTypes';
 import PackageBatchImportDialog from './PackageBatchImportDialog.svelte';
 import { capacityConflict } from '../../test/importCapacityFixture';
 import { ImportCompletion } from '../../features/import/importCompletion.svelte';
 import { JobController } from '../../features/jobs/actions';
 
 const dialogSource = readFileSync(resolve(process.cwd(), 'src/lib/components/PackageBatchImportDialog.svelte'), 'utf8');
+const errorCalloutSource = readFileSync(
+    resolve(process.cwd(), 'src/lib/components/PackageBatchErrorCallout.svelte'),
+    'utf8',
+);
+const conflictsCardSource = readFileSync(
+    resolve(process.cwd(), 'src/lib/components/PackageBatchConflictsCard.svelte'),
+    'utf8',
+);
+const capacitySummarySource = readFileSync(
+    resolve(process.cwd(), 'src/lib/components/ImportCapacitySummary.svelte'),
+    'utf8',
+);
+const capacityIssuesSource = readFileSync(
+    resolve(process.cwd(), 'src/lib/components/ImportCapacityIssues.svelte'),
+    'utf8',
+);
 const tableSource = readFileSync(resolve(process.cwd(), 'src/lib/components/PackageBatchItemsTable.svelte'), 'utf8');
 const destinationSource = readFileSync(
     resolve(process.cwd(), 'src/lib/components/PackageBatchDestinationChooser.svelte'),
@@ -24,21 +40,19 @@ function styleRule(styles: string, selector: string): string {
     return start < 0 || end < 0 ? '' : styles.slice(start, end + 1);
 }
 
-function inspection(packageId: string, volumeName: string): PackageInspection {
+function summary(packageId: string, volumeName: string): BatchPackageSummary {
     return {
-        schemaVersion: '1.0',
         packageId,
         packageKind: 'VOLUME',
-        requiredExtension: '.axkvol',
-        sourceMediaKind: 'SFS',
-        valid: true,
-        payloadsVerified: true,
+        rootKind: 'VOLUME',
+        rootDisplayName: volumeName,
+        objectCount: 0,
+        objectCounts: null,
         totalPayloadBytes: 4096,
-        roots: [{ kind: 'VOLUME', displayName: volumeName, nodeIds: [] }],
-        objects: [],
-        relationships: [],
-        relationshipCount: 0,
-        issues: [],
+        sourceVolumeName: volumeName,
+        sourceImageIndex: null,
+        stagedItemId: null,
+        valid: true,
     };
 }
 
@@ -47,7 +61,7 @@ const items: BatchPackageItem[] = ['one', 'two'].map((stem, packageIndex) => ({
     selected: true,
     source: serverFileLocation({ rootId: 'workspace', relativePath: `${stem}.axkvol` }, `${stem}.axkvol`),
     sourceName: `${stem}.axkvol`,
-    inspection: inspection(`package-${packageIndex}`, 'Drums'),
+    summary: summary(`package-${packageIndex}`, 'Drums'),
     upload: null,
     localPath: null,
 }));
@@ -56,6 +70,8 @@ const plan: ImageSessionPackageImportPlan = {
     capacity: { target: 'A3000', reports: [], allowed: true },
     schemaVersion: '1.0',
     imageId: 'image-1',
+    documentId: 'document-a-series-source-1',
+    sourceMemberId: 'source-1',
     revision: 1,
     planToken: 'plan-1',
     expiresInSeconds: 600,
@@ -194,7 +210,7 @@ function planWithRenameConflicts(): ImageSessionPackageImportPlan {
         message: `Directory already contains entry Sample ${packageIndex + 1}`,
         packageIndex,
         rootIndex: 0,
-        packageId: item.inspection.packageId,
+        packageId: item.summary.packageId,
         nodeId: `sample-${packageIndex + 1}`,
         partitionIndex: 0,
         groupName: '',
@@ -210,7 +226,7 @@ function planWithRenameConflicts(): ImageSessionPackageImportPlan {
         groupName: '',
         nodeId: `sample-${packageIndex + 1}`,
         objectType: 'SBNK',
-        packageId: item.inspection.packageId,
+        packageId: item.summary.packageId,
         packageIndex,
         partitionIndex: 0,
         rawGroup: '',
@@ -334,8 +350,9 @@ describe('PackageBatchImportDialog', () => {
         });
 
         expect(screen.getByRole('status').textContent).toContain('Select at least one package');
-        expect(screen.getByRole('button', { name: 'Review' }).hasAttribute('disabled')).toBe(true);
-        expect(screen.getByRole('button', { name: 'Import' }).hasAttribute('disabled')).toBe(true);
+        expect(screen.getByRole('button', { name: 'Review to proceed' }).hasAttribute('disabled')).toBe(true);
+        expect(screen.queryByRole('button', { name: 'Review' })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Import' })).toBeNull();
     });
 
     it('requires edited destinations to be checked before import', () => {
@@ -347,8 +364,11 @@ describe('PackageBatchImportDialog', () => {
             },
         });
 
-        expect(screen.getByRole('button', { name: 'Review' })).toBeTruthy();
-        expect(screen.getByRole('button', { name: 'Import' }).hasAttribute('disabled')).toBe(true);
+        const reviewButton = screen.getByRole('button', { name: 'Review to proceed' });
+        expect(reviewButton.classList.contains('primary-button')).toBe(true);
+        expect(reviewButton.hasAttribute('disabled')).toBe(false);
+        expect(screen.queryByRole('button', { name: 'Review' })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Import' })).toBeNull();
     });
 
     it('prompts for the first explicit conflict check before any plan exists', () => {
@@ -362,7 +382,8 @@ describe('PackageBatchImportDialog', () => {
 
         expect(screen.getByRole('status').textContent).toContain('Review changes before importing');
         expect(callbacks.onreplan).not.toHaveBeenCalled();
-        expect(screen.getByRole('button', { name: 'Import' }).hasAttribute('disabled')).toBe(true);
+        expect(screen.getByRole('button', { name: 'Review to proceed' }).hasAttribute('disabled')).toBe(false);
+        expect(screen.queryByRole('button', { name: 'Import' })).toBeNull();
     });
 
     it('keeps every rename conflict editable while draft names await one explicit check', async () => {
@@ -381,13 +402,13 @@ describe('PackageBatchImportDialog', () => {
         expect(secondRename.value).toBe('Sample 2');
         expect(screen.getByText('SFS record capacity')).toBeTruthy();
         expect(screen.getByRole('status').textContent).toContain('Review import issues');
-        expect(screen.getByRole('button', { name: 'Import' }).hasAttribute('disabled')).toBe(true);
+        expect(screen.queryByRole('button', { name: 'Import' })).toBeNull();
 
         await fireEvent.input(secondRename, { target: { value: 'Snare fixed' } });
         expect(callbacks.onrename).toHaveBeenCalledWith('item-1', 'sample-2', 'Snare fixed');
         expect(callbacks.onreplan).not.toHaveBeenCalled();
 
-        await fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+        await fireEvent.click(screen.getByRole('button', { name: 'Review to proceed' }));
         expect(callbacks.onreplan).toHaveBeenCalledOnce();
     });
 
@@ -406,18 +427,53 @@ describe('PackageBatchImportDialog', () => {
         expect(screen.getByText('Pending check')).toBeTruthy();
     });
 
-    it('keeps conflict checking and readiness in the fixed footer', () => {
-        render(PackageBatchImportDialog, { props: props() });
+    it('keeps progressive primary action and readiness in the fixed footer', async () => {
+        const currentProps = props();
+        const rendered = render(PackageBatchImportDialog, { props: currentProps });
 
-        const checkConflicts = screen.getByRole('button', { name: 'Review' });
-        const footer = checkConflicts.closest('footer');
+        const importButton = screen.getByRole('button', { name: 'Import' });
+        const footer = importButton.closest('footer');
         expect(footer?.classList.contains('dialog-footer')).toBe(true);
         expect(
             Array.from(footer?.querySelectorAll('button') ?? []).map((button) => button.textContent?.trim()),
-        ).toEqual(['Cancel', 'Review', 'Import']);
+        ).toEqual(['Cancel', 'Import']);
+        expect(importButton.hasAttribute('disabled')).toBe(false);
         expect(footer?.querySelector('.dialog-footer-actions')).toBeTruthy();
         expect(footer?.querySelector('[role="status"]')?.textContent).toContain('Ready to import');
         expect(screen.queryByText('Ready to import', { selector: '.batch-package-content *' })).toBeNull();
+
+        currentProps.completion.capacity.target = 'A4000_A5000';
+        await waitFor(() =>
+            expect(
+                Array.from(footer?.querySelectorAll('button') ?? []).map((button) => button.textContent?.trim()),
+            ).toEqual(['Cancel', 'Review to proceed']),
+        );
+        expect(screen.getByRole('button', { name: 'Review to proceed' }).hasAttribute('disabled')).toBe(false);
+        expect(footer?.querySelector('[role="status"]')?.textContent).toContain('Review changes before importing');
+
+        currentProps.completion.capacity.target = 'A3000';
+        await rendered.rerender({
+            ...currentProps,
+            plan: { ...plan, capacity: { target: 'A3000', reports: [], allowed: false } },
+        });
+        expect(
+            Array.from(footer?.querySelectorAll('button') ?? []).map((button) => button.textContent?.trim()),
+        ).toEqual(['Cancel', 'Import']);
+        expect(screen.getByRole('button', { name: 'Import' }).hasAttribute('disabled')).toBe(true);
+        const blockedStatus = footer?.querySelector('[role="status"]');
+        expect(blockedStatus?.textContent).toContain('Does not fit a3k sampler load target');
+        expect(blockedStatus?.classList.contains('error-status')).toBe(true);
+        expect(blockedStatus?.querySelector('[data-icon="triangle-alert"]')).toBeTruthy();
+        const blockedAlert = screen.getByRole('alert', { name: 'Sampler load capacity' });
+        expect(blockedAlert.classList.contains('capacity-summary-blocked')).toBe(true);
+        expect(blockedAlert.querySelector('[data-icon="triangle-alert"]')).toBeTruthy();
+
+        await rendered.rerender({ ...currentProps, status: 'applying' });
+        expect(
+            Array.from(footer?.querySelectorAll('button') ?? []).map((button) => button.textContent?.trim()),
+        ).toEqual(['Cancel', 'Import']);
+        expect(screen.getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(true);
+        expect(screen.getByRole('button', { name: 'Import' }).hasAttribute('disabled')).toBe(true);
     });
 
     it('disables conflict checking and reports progress while planning', () => {
@@ -425,8 +481,9 @@ describe('PackageBatchImportDialog', () => {
             props: { ...props(), status: 'planning' },
         });
 
-        const checking = screen.getByRole('button', { name: 'Review' });
+        const checking = screen.getByRole('button', { name: 'Review to proceed' });
         expect(checking.hasAttribute('disabled')).toBe(true);
+        expect(screen.queryByRole('button', { name: 'Import' })).toBeNull();
         expect(screen.getByRole('status').textContent).toContain('Reviewing import');
     });
 
@@ -444,7 +501,7 @@ describe('PackageBatchImportDialog', () => {
         expect(rows).toBeTruthy();
         rows!.scrollTop = 480;
 
-        await fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+        await fireEvent.click(screen.getByRole('button', { name: 'Review to proceed' }));
         expect(rows!.scrollTop).toBe(480);
         completeCheck?.();
 
@@ -461,7 +518,7 @@ describe('PackageBatchImportDialog', () => {
         expect(rows).toBeTruthy();
         rows!.scrollTop = 480;
 
-        await fireEvent.click(screen.getByRole('button', { name: 'Review' }));
+        await fireEvent.click(screen.getByRole('button', { name: 'Review to proceed' }));
 
         await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Conflict planning failed'));
         expect(rows!.scrollTop).toBe(480);
@@ -495,27 +552,399 @@ describe('PackageBatchImportDialog', () => {
         expect(dialogSource).toMatch(/\.batch-package-content\s*\{[^}]*overflow:\s*hidden/s);
     });
 
-    it('keeps detailed planning errors in a separately scrolling results panel', () => {
+    it('pins review errors above the separately scrolling results region with stage-accurate copy', () => {
         render(PackageBatchImportDialog, {
-            props: { ...props(), error: 'Alteration journal storage is full' },
+            props: {
+                ...props(),
+                error: 'Package closure requires one known PROG_ASSIGNMENT_TO_SBNK relationship',
+                errorStage: 'review' as const,
+            },
         });
 
         const alert = screen.getByRole('alert');
+        expect(alert.classList.contains('batch-error-card')).toBe(true);
+        expect(alert.textContent).toContain('Import review failed');
+        expect(alert.textContent).toContain('Package closure requires one known PROG_ASSIGNMENT_TO_SBNK relationship');
+        expect(alert.textContent).toContain('No changes were written to the open image.');
+        expect(alert.querySelector('.batch-error-message')?.getAttribute('tabindex')).toBe('0');
+        expect(alert.querySelector('[data-icon="triangle-alert"]')).toBeTruthy();
+
         const results = alert.closest('.batch-results');
         expect(results).toBeTruthy();
         expect(results?.getAttribute('aria-label')).toBe('Import results');
-        expect(screen.getByRole('status').textContent).toContain('Import failed');
-        expect(styleRule(dialogSource, '.batch-results')).toContain('overflow-y: auto');
+        expect(alert.closest('.batch-results-scroll')).toBeNull();
+
+        const statusEl = screen.getByRole('status');
+        expect(statusEl.textContent).toContain('Review failed — see error details above');
+        expect(statusEl.classList.contains('error-status')).toBe(true);
+        expect(statusEl.querySelector('[data-icon="triangle-alert"]')).toBeTruthy();
+
+        expect(styleRule(dialogSource, '.batch-results')).toContain('overflow: hidden');
+        expect(styleRule(dialogSource, '.batch-results-scroll')).toContain('overflow-y: auto');
+        expect(styleRule(dialogSource, '.batch-results-scroll')).toContain('max-height: min(180px, 26vh)');
+        expect(styleRule(errorCalloutSource, '.batch-error-message')).toContain('max-height: 96px');
+        expect(styleRule(errorCalloutSource, '.batch-error-message')).toContain('overflow-y: auto');
+        expect(styleRule(errorCalloutSource, '.batch-copy-button')).toContain('min-width: 96px');
+        expect(errorCalloutSource).toContain('@media (forced-colors: active)');
+        expect(errorCalloutSource).toContain('border: 2px solid Highlight');
+        expect(conflictsCardSource).toContain('@media (forced-colors: active)');
+        expect(conflictsCardSource).toContain('border: 1px solid ButtonBorder');
     });
 
-    it('does not report readiness while an apply error is visible', () => {
+    it('does not report readiness and shows rollback assurance on confirmed apply failure', () => {
         render(PackageBatchImportDialog, {
-            props: { ...props(), error: 'Alteration journal storage is full' },
+            props: {
+                ...props(),
+                error: 'Alteration journal storage is full',
+                errorStage: 'apply' as const,
+            },
         });
 
         expect(screen.queryByText('Ready to import')).toBeNull();
-        expect(screen.getByRole('alert').textContent).toContain('Alteration journal storage is full');
-        expect(screen.getByRole('button', { name: 'Import' }).hasAttribute('disabled')).toBe(true);
+        const alert = screen.getByRole('alert');
+        expect(alert.textContent).toContain('Import failed');
+        expect(alert.textContent).toContain('Alteration journal storage is full');
+        expect(alert.textContent).toContain('Original image was left unchanged.');
+        expect(screen.getByRole('status').textContent).toContain('Import failed — no changes were written');
+        expect(screen.queryByRole('button', { name: 'Import' })).toBeNull();
+        expect(screen.getByRole('button', { name: 'Review to proceed' }).hasAttribute('disabled')).toBe(false);
+    });
+
+    it('pins the error card above scrollable conflicts and supports Copy details with clipboard fallback', async () => {
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+        Object.defineProperty(navigator, 'clipboard', {
+            value: { writeText },
+            configurable: true,
+        });
+        try {
+            const rendered = render(PackageBatchImportDialog, {
+                props: {
+                    ...props(),
+                    plan: planWithRenameConflicts(),
+                    error: 'Package closure failed',
+                    errorStage: 'review' as const,
+                },
+            });
+
+            const results = screen.getByLabelText('Import results');
+            const errorCard = results.querySelector('.batch-error-card');
+            const scrollRegion = results.querySelector('.batch-results-scroll');
+            expect(errorCard).toBeTruthy();
+            expect(scrollRegion).toBeTruthy();
+            expect(scrollRegion?.getAttribute('tabindex')).toBe('0');
+            expect(scrollRegion?.getAttribute('aria-label')).toBe('Import details');
+            expect(errorCard?.parentElement).toBe(results);
+            expect(scrollRegion?.contains(errorCard!)).toBe(false);
+            expect(errorCard?.querySelector('[aria-live="polite"]')).toBeNull();
+
+            const copyButton = screen.getByRole('button', { name: 'Copy details' });
+            expect(copyButton.textContent).toContain('Copy details');
+            await fireEvent.click(copyButton);
+            await waitFor(() => expect(writeText).toHaveBeenCalledWith('Import review failed\nPackage closure failed'));
+            expect(copyButton.textContent).toContain('Copied');
+            const liveRegion = results.querySelector(':scope > span[aria-live="polite"]');
+            expect(liveRegion?.textContent).toContain('Error details copied to clipboard');
+
+            // Changing the error message resets copied state cleanly.
+            await rendered.rerender({
+                ...props(),
+                plan: planWithRenameConflicts(),
+                error: 'Different failure',
+                errorStage: 'review' as const,
+            });
+            expect(screen.getByRole('button', { name: 'Copy details' }).textContent).toContain('Copy details');
+
+            // Rejected clipboard write announces failure without entering Copied state.
+            writeText.mockRejectedValueOnce(new Error('Clipboard denied'));
+            await fireEvent.click(screen.getByRole('button', { name: 'Copy details' }));
+            await waitFor(() => expect(liveRegion?.textContent).toContain('Could not copy error details'));
+            expect(screen.getByRole('button', { name: 'Copy details' }).textContent).not.toContain('Copied');
+
+            // Stale async clipboard resolution after prop change must not mark the new error as Copied.
+            let resolveStaleCopy: (() => void) | undefined;
+            writeText.mockImplementationOnce(
+                () =>
+                    new Promise<void>((resolveCopy) => {
+                        resolveStaleCopy = resolveCopy;
+                    }),
+            );
+            await fireEvent.click(screen.getByRole('button', { name: 'Copy details' }));
+            await rendered.rerender({
+                ...props(),
+                plan: planWithRenameConflicts(),
+                error: 'Newer error after click',
+                errorStage: 'review' as const,
+            });
+            resolveStaleCopy?.();
+            await Promise.resolve();
+            expect(screen.getByRole('button', { name: 'Copy details' }).textContent).toContain('Copy details');
+            expect(liveRegion?.textContent).toBe('');
+
+            rendered.unmount();
+
+            Object.defineProperty(navigator, 'clipboard', {
+                value: undefined,
+                configurable: true,
+            });
+            render(PackageBatchImportDialog, {
+                props: {
+                    ...props(),
+                    error: 'Package closure failed',
+                    errorStage: 'review' as const,
+                },
+            });
+            expect(screen.queryByRole('button', { name: 'Copy details' })).toBeNull();
+        } finally {
+            if (originalClipboard) {
+                Object.defineProperty(navigator, 'clipboard', originalClipboard);
+            } else {
+                Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+            }
+        }
+    });
+
+    it('renders choosing-stage upload and inspection errors alongside the source chooser', () => {
+        render(PackageBatchImportDialog, {
+            props: {
+                ...props(),
+                items: [],
+                plan: null,
+                status: 'choosing' as const,
+                error: 'Select at most 256 packages at once',
+                errorStage: 'choosing' as const,
+            },
+        });
+
+        expect(screen.getByText('Choose packages')).toBeTruthy();
+        const alert = screen.getByRole('alert');
+        expect(alert.classList.contains('batch-error-card')).toBe(true);
+        expect(alert.textContent).toContain('Could not load packages');
+        expect(alert.textContent).toContain('Select at most 256 packages at once');
+        expect(screen.getByRole('status').textContent).toContain('Could not load packages — see error details above');
+        expect(screen.getByRole('status').querySelector('[data-icon="triangle-alert"]')).toBeTruthy();
+    });
+
+    it('enforces DS-10 amber recovery callouts instead of rollback claims across unconfirmed, checking, refreshing, refresh-failed, and idle transitions', async () => {
+        const currentProps = props();
+        const checkableCompletion = new ImportCompletion({ waitForJob: vi.fn() }, {
+            run: vi.fn(async (start: () => Promise<unknown>) => {
+                await start();
+                throw new Error('Connection closed');
+            }),
+        } as never);
+        await checkableCompletion.run(
+            async () => ({ jobId: 42, kind: 'import', status: 'running' }) as never,
+            async () => undefined,
+        );
+        expect(checkableCompletion.phase).toBe('unconfirmed');
+        expect(checkableCompletion.canCheck).toBe(true);
+
+        const rendered = render(PackageBatchImportDialog, {
+            props: {
+                ...currentProps,
+                completion: checkableCompletion,
+                status: 'applying' as const,
+                error: checkableCompletion.message,
+                errorStage: 'apply' as const,
+            },
+        });
+
+        const alert = screen.getByRole('alert');
+        expect(alert.classList.contains('batch-error-card')).toBe(true);
+        expect(alert.classList.contains('is-warning')).toBe(true);
+        expect(alert.textContent).toContain('Import outcome unconfirmed');
+        expect(alert.textContent).toContain('Choose Check status below.');
+        expect(alert.textContent).not.toContain('Original image was left unchanged');
+        expect(screen.getByRole('status').classList.contains('warning-status')).toBe(true);
+        expect(screen.getByRole('status').textContent).toContain('Import outcome unconfirmed: Connection closed');
+        expect(screen.getByRole('button', { name: 'Cancel' }).hasAttribute('disabled')).toBe(true);
+        expect(screen.getByRole('button', { name: 'Check status' }).hasAttribute('disabled')).toBe(false);
+        expect(screen.queryByRole('button', { name: 'Review to proceed' })).toBeNull();
+
+        // Intermediate checking phase stays amber and disables Check status.
+        checkableCompletion.phase = 'checking';
+        checkableCompletion.message = 'Checking import status';
+        await rendered.rerender({
+            ...currentProps,
+            completion: checkableCompletion,
+            status: 'applying' as const,
+            error: 'Import outcome unconfirmed: Connection closed',
+            errorStage: 'apply' as const,
+        });
+        expect(screen.getByRole('alert').classList.contains('is-warning')).toBe(true);
+        expect(screen.getByRole('alert').textContent).toContain('Checking import status');
+        expect(screen.getByRole('button', { name: 'Check status' }).hasAttribute('disabled')).toBe(true);
+
+        // Unconfirmed without a job reference disables Check status and uses fallback hint.
+        currentProps.completion.phase = 'unconfirmed';
+        currentProps.completion.message = 'Import outcome unconfirmed: Lost transport';
+        await rendered.rerender({
+            ...currentProps,
+            status: 'applying' as const,
+            error: currentProps.completion.message,
+            errorStage: 'apply' as const,
+        });
+        expect(screen.getByRole('alert').textContent).toContain('until you verify whether the image was updated');
+        expect(screen.getByRole('button', { name: 'Check status' }).hasAttribute('disabled')).toBe(true);
+
+        // Post-write refreshing and refresh-failed phases stay amber and never claim unchanged.
+        currentProps.completion.phase = 'refreshing';
+        currentProps.completion.message = 'Import saved; refreshing workspace';
+        await rendered.rerender({
+            ...currentProps,
+            status: 'applying' as const,
+            error: currentProps.completion.message,
+            errorStage: 'apply' as const,
+        });
+        expect(screen.getByRole('alert').classList.contains('is-warning')).toBe(true);
+        expect(screen.getByRole('alert').textContent).toContain('Import saved — refreshing workspace');
+        expect(screen.getByRole('button', { name: 'Refresh' }).hasAttribute('disabled')).toBe(true);
+
+        currentProps.completion.phase = 'refresh-failed';
+        currentProps.completion.message = 'Import saved; refresh failed: Timed out';
+        await rendered.rerender({
+            ...currentProps,
+            status: 'applying' as const,
+            error: currentProps.completion.message,
+            errorStage: 'apply' as const,
+        });
+
+        const refreshAlert = screen.getByRole('alert');
+        expect(refreshAlert.classList.contains('is-warning')).toBe(true);
+        expect(refreshAlert.textContent).toContain('Import saved — refresh failed');
+        expect(refreshAlert.textContent).toContain('Your changes were written to the image.');
+        expect(refreshAlert.textContent).not.toContain('Original image was left unchanged');
+        expect(screen.getByRole('status').classList.contains('warning-status')).toBe(true);
+        const refreshFooter = screen.getByRole('button', { name: 'Refresh' }).closest('footer');
+        expect(
+            Array.from(refreshFooter?.querySelectorAll('button') ?? []).map((button) => button.textContent?.trim()),
+        ).toEqual(['Close', 'Refresh']);
+
+        // Settling back to idle confirmed failure switches cleanly to crimson Import failed with rollback assurance.
+        currentProps.completion.phase = 'idle';
+        currentProps.completion.message = '';
+        await rendered.rerender({
+            ...currentProps,
+            status: 'ready' as const,
+            error: 'Alteration journal storage is full',
+            errorStage: 'apply' as const,
+        });
+        const settledAlert = screen.getByRole('alert');
+        expect(settledAlert.classList.contains('is-warning')).toBe(false);
+        expect(settledAlert.textContent).toContain('Import failed');
+        expect(settledAlert.textContent).toContain('Original image was left unchanged.');
+        expect(screen.getByRole('status').textContent).toContain('Import failed — no changes were written');
+    });
+
+    it('renders blocking plan issues in a crimson card with optional source labels and Copy issues', async () => {
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+        Object.defineProperty(navigator, 'clipboard', {
+            value: { writeText },
+            configurable: true,
+        });
+        try {
+            const blocked = structuredClone(plan);
+            blocked.valid = false;
+            blocked.conflicts = [
+                {
+                    code: 'PROGRAM_LIMIT_EXCEEDED',
+                    message: 'Destination volume already has 128 programs',
+                    packageIndex: 0,
+                    rootIndex: 0,
+                    packageId: 'package-0',
+                    nodeId: 'prog-1',
+                    partitionIndex: 0,
+                    groupName: '',
+                    volumeName: 'L-CD701 Rhythm 6',
+                    rawGroup: '',
+                    rawVolume: '',
+                },
+                {
+                    code: 'PARTITION_READ_ONLY',
+                    message: 'Target partition metadata is read-only',
+                    packageIndex: null,
+                    rootIndex: null,
+                    packageId: '',
+                    nodeId: '',
+                    partitionIndex: 0,
+                    groupName: '',
+                    volumeName: '',
+                    rawGroup: '',
+                    rawVolume: '',
+                },
+            ];
+
+            const rendered = render(PackageBatchImportDialog, { props: { ...props(), plan: blocked } });
+
+            const card = screen.getByRole('alert');
+            expect(card.classList.contains('batch-conflicts')).toBe(true);
+            expect(card.querySelector('[data-icon="triangle-alert"]')).toBeTruthy();
+            expect(card.textContent).toContain('2 issues prevent import');
+            expect(card.querySelector('[aria-live="polite"]')).toBeNull();
+
+            const rows = Array.from(card.querySelectorAll('.batch-conflict-row'));
+            expect(rows).toHaveLength(2);
+            expect(rows[0]?.querySelector('.batch-conflict-source')?.textContent).toBe('L-CD701 Rhythm 6');
+            expect(rows[0]?.textContent).toContain('Destination volume already has 128 programs');
+            expect(rows[1]?.querySelector('.batch-conflict-source')).toBeNull();
+            expect(rows[1]?.textContent).toContain('Target partition metadata is read-only');
+
+            const statusEl = screen.getByRole('status');
+            expect(statusEl.textContent).toContain('2 issues prevent import');
+            expect(statusEl.classList.contains('error-status')).toBe(true);
+            expect(statusEl.querySelector('[data-icon="triangle-alert"]')).toBeTruthy();
+            expect(screen.getByRole('button', { name: 'Import' }).hasAttribute('disabled')).toBe(true);
+
+            const copyButton = screen.getByRole('button', { name: 'Copy issues' });
+            await fireEvent.click(copyButton);
+            await waitFor(() =>
+                expect(writeText).toHaveBeenCalledWith(
+                    '2 issues prevent import\n[L-CD701 Rhythm 6] Destination volume already has 128 programs\nTarget partition metadata is read-only',
+                ),
+            );
+            expect(copyButton.textContent).toContain('Copied');
+
+            // Singular grammar ("1 issue prevents import") and fallback source label from conflictItems[packageIndex].
+            const singleBlocked = structuredClone(plan);
+            singleBlocked.valid = false;
+            singleBlocked.conflicts = [
+                {
+                    code: 'PROGRAM_LIMIT_EXCEEDED',
+                    message: 'Only one blocker remains',
+                    packageIndex: 0,
+                    rootIndex: 0,
+                    packageId: 'package-0',
+                    nodeId: 'prog-1',
+                    partitionIndex: 0,
+                    groupName: '',
+                    volumeName: '',
+                    rawGroup: '',
+                    rawVolume: '',
+                },
+            ];
+            await rendered.rerender({ ...props(), plan: singleBlocked });
+            const singleCard = screen.getByRole('alert');
+            expect(singleCard.textContent).toContain('1 issue prevents import');
+            expect(singleCard.querySelector('.batch-conflict-source')?.textContent).toBe('Drums');
+            expect(screen.getByRole('status').textContent).toContain('1 issue prevents import');
+            expect(screen.getByRole('button', { name: 'Copy issues' }).textContent).toContain('Copy issues');
+
+            writeText.mockRejectedValueOnce(new Error('Clipboard unavailable'));
+            await fireEvent.click(screen.getByRole('button', { name: 'Copy issues' }));
+            await waitFor(() =>
+                expect(
+                    screen.getByLabelText('Import details').querySelector('span[aria-live="polite"]')?.textContent,
+                ).toContain('Could not copy import issues'),
+            );
+        } finally {
+            if (originalClipboard) {
+                Object.defineProperty(navigator, 'clipboard', originalClipboard);
+            } else {
+                Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+            }
+        }
     });
 
     it('summarizes record exhaustion without repeating every blocked object', () => {
@@ -558,5 +987,350 @@ describe('PackageBatchImportDialog', () => {
         expect(screen.queryByText(constrainedPlan.conflicts[0].message)).toBeNull();
         expect(screen.getByTitle('Requires 5010 records on an empty partition; maximum 5009')).toBeTruthy();
         expect(screen.getByRole('button', { name: 'Import' }).hasAttribute('disabled')).toBe(true);
+        const statusEl = screen.getByRole('status');
+        expect(statusEl.classList.contains('error-status')).toBe(true);
+        expect(statusEl.querySelector('[data-icon="triangle-alert"]')).toBeTruthy();
+        expect(tableSource).toContain('border-color: var(--color-danger-border)');
+    });
+
+    it('highlights sampler load capacity rejections in a crimson callout and danger footer status', async () => {
+        const capacityBlocked = structuredClone(plan);
+        capacityBlocked.capacity = {
+            target: 'A3000',
+            allowed: false,
+            reports: [
+                {
+                    baseline: 'FRESH_POWER_ON_WIPE_VOLUME_LOAD',
+                    objectCounts: [],
+                    partitionIndex: 0,
+                    volumeDirectoryId: 1,
+                    volumeName: 'foo4',
+                    profiles: [
+                        {
+                            target: 'A3000',
+                            status: 'DOES_NOT_FIT',
+                            baselineBytes: 0,
+                            baselineSlots: 0,
+                            peakBytes: null,
+                            minimumResidentBytes: 0,
+                            minimumResidentSlots: null,
+                            residentBytes: null,
+                            parameterByteLimit: 524288,
+                            peakSlots: null,
+                            sharedObjectSlotLimit: 128,
+                            reasons: [
+                                {
+                                    code: 'SHARED_SLOTS_EXHAUSTED',
+                                    message: 'A clean load cannot allocate SBNK/GUF109 2 (object metadata).',
+                                },
+                            ],
+                        },
+                    ],
+                },
+            ],
+        };
+
+        const currentProps = props();
+        const rendered = render(PackageBatchImportDialog, { props: { ...currentProps, plan: capacityBlocked } });
+
+        const alert = screen.getByRole('alert', { name: 'Sampler load capacity' });
+        expect(alert.classList.contains('capacity-summary-blocked')).toBe(true);
+        expect(alert.querySelector('[data-icon="triangle-alert"]')).toBeTruthy();
+        expect(alert.textContent).toContain('Does not fit a3k sampler load target');
+        expect(alert.textContent).toContain(
+            'foo4: Does not fit · at least 0 B / 512 KiB · shared slots unavailable. A clean load cannot allocate SBNK/GUF109 2 (object metadata).',
+        );
+        expect(alert.textContent).toContain('Switch Sampler load target to a4k/a5k above');
+        expect(alert.querySelector('.capacity-alert-detail')?.getAttribute('tabindex')).toBe('0');
+
+        const statusEl = screen.getByRole('status');
+        expect(statusEl.textContent).toContain('Does not fit a3k sampler load target');
+        expect(statusEl.classList.contains('error-status')).toBe(true);
+        expect(statusEl.querySelector('[data-icon="triangle-alert"]')).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Import' }).hasAttribute('disabled')).toBe(true);
+
+        // Switching to a4k/a5k clears the stale a3k danger alert and shows a4k/a5k guidance if rejected too.
+        currentProps.completion.capacity.target = 'A4000_A5000';
+        const a4kBlocked = structuredClone(capacityBlocked);
+        a4kBlocked.capacity = {
+            target: 'A4000_A5000',
+            allowed: false,
+            reports: [
+                {
+                    baseline: 'FRESH_POWER_ON_WIPE_VOLUME_LOAD',
+                    objectCounts: [],
+                    partitionIndex: 0,
+                    volumeDirectoryId: 1,
+                    volumeName: 'foo4',
+                    profiles: [
+                        {
+                            target: 'A4000_A5000',
+                            status: 'DOES_NOT_FIT',
+                            baselineBytes: 0,
+                            baselineSlots: 0,
+                            peakBytes: 1200000,
+                            minimumResidentBytes: 1200000,
+                            minimumResidentSlots: 512,
+                            residentBytes: 1200000,
+                            parameterByteLimit: 1048576,
+                            peakSlots: 512,
+                            sharedObjectSlotLimit: 512,
+                            reasons: [
+                                {
+                                    code: 'PARAMETER_MEMORY_EXCEEDED',
+                                    message: 'Parameter memory exceeds 1 MiB.',
+                                },
+                            ],
+                        },
+                    ],
+                },
+            ],
+        };
+        await rendered.rerender({ ...currentProps, plan: a4kBlocked });
+        const a4kAlert = screen.getByRole('alert', { name: 'Sampler load capacity' });
+        expect(a4kAlert.textContent).toContain('Does not fit a4k/a5k sampler load target');
+        expect(a4kAlert.textContent).toContain('Reduce selected items or split across volumes, then review again.');
+        expect(screen.getByRole('status').textContent).toContain('Does not fit a4k/a5k sampler load target');
+
+        expect(capacitySummarySource).toContain('border-left: 3px solid var(--color-danger-border)');
+        expect(capacitySummarySource).toContain('@media (forced-colors: active)');
+        expect(capacitySummarySource).toContain('border: 2px solid Highlight');
+    });
+
+    it('renders partition space issues in a crimson danger card and sets danger footer status', () => {
+        const spaceBlocked = structuredClone(plan);
+        spaceBlocked.valid = false;
+        spaceBlocked.conflicts = [capacityConflict(0, 'wave-0'), capacityConflict(0, 'wave-1')];
+
+        render(PackageBatchImportDialog, { props: { ...props(), plan: spaceBlocked } });
+
+        const spaceAlert = screen.getByRole('alert', { name: 'Partition space issues' });
+        expect(spaceAlert.classList.contains('capacity-issues-card')).toBe(true);
+        expect(spaceAlert.querySelector('[data-icon="triangle-alert"]')).toBeTruthy();
+        expect(spaceAlert.textContent).toContain('Not enough space on Partition 1');
+
+        const statusEl = screen.getByRole('status');
+        expect(statusEl.textContent).toContain('Not enough space on destination partition');
+        expect(statusEl.classList.contains('error-status')).toBe(true);
+        expect(statusEl.querySelector('[data-icon="triangle-alert"]')).toBeTruthy();
+
+        expect(capacityIssuesSource).toContain('border-left: 3px solid var(--color-danger-border)');
+        expect(capacityIssuesSource).toContain('@media (forced-colors: active)');
+        expect(capacityIssuesSource).toContain('border: 2px solid Highlight');
+    });
+
+    it('renders the staged ConvertWithMoss origin banner, granularity toggle, filter bar, and large-library guidance', async () => {
+        const ongranularity = vi.fn();
+        const onfilterquery = vi.fn();
+        const onsetitemsselected = vi.fn();
+        const stagedVolumes = [
+            {
+                stagedItemId: 'vol-1',
+                sourceImageIndex: 0,
+                sourceFilename: 'Akai.hds',
+                packageKind: 'VOLUME' as const,
+                rootKind: 'VOLUME' as const,
+                displayName: 'Akai',
+                sourceVolumeName: 'Akai',
+                parentVolumeItemId: null,
+                objectCount: 180,
+                objectCounts: { programs: 35, sampleBanks: 35, samples: 55, waveData: 55, sequences: 0 },
+                totalPayloadBytes: 120000,
+                valid: true,
+                issues: [],
+            },
+        ];
+        const stagedPrograms = Array.from({ length: 35 }, (_, idx) => ({
+            stagedItemId: `prog-${idx + 1}`,
+            sourceImageIndex: 0,
+            sourceFilename: 'Library.hds',
+            packageKind: 'PROGRAM' as const,
+            rootKind: 'PROG' as const,
+            displayName: idx === 0 ? '001 STR Ensemble' : `${String(idx + 2).padStart(3, '0')} Brass ${idx}`,
+            sourceVolumeName: 'Library',
+            parentVolumeItemId: 'vol-1',
+            objectCount: 14,
+            objectCounts: { programs: 1, sampleBanks: 1, samples: 6, waveData: 6, sequences: 0 },
+            totalPayloadBytes: 4096,
+            valid: true,
+            issues: [],
+        }));
+        const programRows: BatchPackageItem[] = stagedPrograms.map((entry, idx) => ({
+            id: `cwm-${idx}`,
+            selected: false,
+            source: serverFileLocation({ rootId: 'ws', relativePath: `${entry.displayName}.hds` }, entry.displayName),
+            sourceName: entry.displayName,
+            summary: {
+                packageId: entry.stagedItemId,
+                packageKind: 'PROGRAM',
+                rootKind: 'PROG',
+                rootDisplayName: entry.displayName,
+                objectCount: entry.objectCount,
+                objectCounts: entry.objectCounts,
+                totalPayloadBytes: entry.totalPayloadBytes,
+                sourceVolumeName: entry.sourceVolumeName,
+                sourceImageIndex: 0,
+                stagedItemId: entry.stagedItemId,
+                valid: true,
+            },
+            upload: null,
+            localPath: null,
+        }));
+
+        const oncancel = vi.fn();
+        render(PackageBatchImportDialog, {
+            props: {
+                ...props(),
+                oncancel,
+                items: programRows,
+                plan: null,
+                destinationStrategy: 'shared',
+                destinationMode: 'existing',
+                destinationVolumeName: 'Strings',
+                separateVolumesAvailable: false,
+                hasUnvalidatedChanges: true,
+                filterQuery: 'STR',
+                stagedConvertWithMossOrigin: {
+                    stagedImportId: 'staged-1',
+                    sourceFormatLabel: 'Akai S1000 / S3000',
+                    libraryName: 'Orchestral-Library',
+                    volumes: stagedVolumes,
+                    items: stagedPrograms,
+                    granularity: 'programs',
+                    warnings: ['Sample loop rounded to nearest frame'],
+                },
+                ongranularity,
+                onfilterquery,
+                onsetitemsselected,
+            },
+        });
+
+        const banner = screen.getByLabelText('ConvertWithMoss source');
+        const normalized = banner.textContent?.replace(/\s+/g, ' ').trim() ?? '';
+        expect(normalized).toContain('Converted from Akai S1000 / S3000 via ConvertWithMoss');
+        expect(normalized).toContain('Orchestral-Library');
+        expect(normalized).toContain('35 programs across 1 volume in 1 deduplicated .hds');
+        expect(normalized).toContain('Staging released automatically on close');
+        expect(screen.getByLabelText('ConvertWithMoss warnings').textContent).toContain(
+            'Sample loop rounded to nearest frame',
+        );
+        expect(screen.queryByLabelText('Large library selection guidance')).toBeNull();
+        expect(screen.getByText('Showing 1 of 35 programs')).toBeTruthy();
+        expect(screen.getByText('1 Program · 1 Bank · 6 Samples · 6 Waves')).toBeTruthy();
+
+        // Escape inside a non-empty filter input clears the filter without closing the dialog.
+        const filterInput = screen.getByRole('textbox', { name: 'Filter programs' });
+        await fireEvent.keyDown(filterInput, { key: 'Escape' });
+        expect(onfilterquery).toHaveBeenCalledWith('');
+        expect(oncancel).not.toHaveBeenCalled();
+
+        // Clicking Clear filter clears and restores focus to the filter input.
+        await fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }));
+        expect(document.activeElement).toBe(filterInput);
+
+        await fireEvent.click(screen.getByRole('button', { name: 'Select visible (1)' }));
+        expect(onsetitemsselected).toHaveBeenCalledWith(['cwm-0'], true);
+
+        await fireEvent.click(screen.getByRole('button', { name: 'Volumes (1)' }));
+        expect(ongranularity).toHaveBeenCalledWith('volumes');
+    });
+
+    it('virtualizes large staged program lists (2,000 rows) into a bounded DOM window that updates on scroll', async () => {
+        const stagedPrograms = Array.from({ length: 2000 }, (_, idx) => ({
+            stagedItemId: `prog-${idx + 1}`,
+            sourceImageIndex: Math.floor(idx / 500),
+            sourceFilename: `Akai ${Math.floor(idx / 500) + 1}.hds`,
+            packageKind: 'PROGRAM' as const,
+            rootKind: 'PROG' as const,
+            displayName: `${String(idx + 1).padStart(4, '0')} Patch ${idx + 1}`,
+            sourceVolumeName: `Vol ${Math.floor(idx / 125) + 1}`,
+            parentVolumeItemId: `vol-${Math.floor(idx / 125) + 1}`,
+            objectCount: 4,
+            objectCounts: { programs: 1, sampleBanks: 1, samples: 1, waveData: 1, sequences: 0 },
+            totalPayloadBytes: 4096,
+            valid: true,
+            issues: [],
+        }));
+        const programRows: BatchPackageItem[] = stagedPrograms.map((entry, idx) => ({
+            id: `cwm-big-${idx}`,
+            selected: false,
+            source: serverFileLocation({ rootId: 'ws', relativePath: `${entry.displayName}.hds` }, entry.displayName),
+            sourceName: entry.displayName,
+            summary: {
+                packageId: entry.stagedItemId,
+                packageKind: 'PROGRAM',
+                rootKind: 'PROG',
+                rootDisplayName: entry.displayName,
+                objectCount: entry.objectCount,
+                objectCounts: entry.objectCounts,
+                totalPayloadBytes: entry.totalPayloadBytes,
+                sourceVolumeName: entry.sourceVolumeName,
+                sourceImageIndex: entry.sourceImageIndex,
+                stagedItemId: entry.stagedItemId,
+                valid: true,
+            },
+            upload: null,
+            localPath: null,
+        }));
+
+        const baseProps = {
+            ...props(),
+            items: programRows,
+            plan: null,
+            destinationStrategy: 'shared' as const,
+            destinationMode: 'existing' as const,
+            destinationVolumeName: 'Existing',
+            separateVolumesAvailable: false,
+            hasUnvalidatedChanges: true,
+            filterQuery: '',
+            stagedConvertWithMossOrigin: {
+                stagedImportId: 'staged-2000',
+                sourceFormatLabel: 'Akai S1000 / S3000',
+                libraryName: 'Akai-CDROM-1XL',
+                volumes: [],
+                items: stagedPrograms,
+                granularity: 'programs' as const,
+                warnings: [],
+            },
+            onfilterquery: vi.fn(),
+        };
+
+        const rendered = render(PackageBatchImportDialog, { props: baseProps });
+
+        const table = screen.getByRole('table', { name: 'Programs to import' });
+        expect(table.getAttribute('aria-rowcount')).toBe('2001');
+        expect(screen.getByText('Showing 2000 of 2000 programs')).toBeTruthy();
+
+        const rowsContainer = table.querySelector<HTMLElement>('.batch-table-rows')!;
+        Object.defineProperty(rowsContainer, 'clientHeight', { value: 360, configurable: true });
+        const initialRows = rowsContainer.querySelectorAll('.batch-table-row');
+        expect(initialRows.length).toBeGreaterThan(0);
+        expect(initialRows.length).toBeLessThan(60);
+        expect(screen.getByText('0001 Patch 1')).toBeTruthy();
+        expect(screen.queryByText('1500 Patch 1500')).toBeNull();
+
+        // Scrolling down renders rows near the middle while keeping DOM row count bounded.
+        rowsContainer.scrollTop = 30000;
+        await fireEvent.scroll(rowsContainer);
+        await waitFor(() => {
+            expect(screen.queryByText('0001 Patch 1')).toBeNull();
+            expect(rowsContainer.querySelectorAll('.batch-table-row').length).toBeLessThan(60);
+        });
+
+        // Scrolling all the way past the nominal estimated scrollHeight (e.g. due to 1px borders or wrapped rows)
+        // must stay pinned at the bottom showing the final row and NEVER snap back to scrollTop = 0.
+        rowsContainer.scrollTop = 60250;
+        await fireEvent.scroll(rowsContainer);
+        await waitFor(() => {
+            expect(screen.getByText('2000 Patch 2000')).toBeTruthy();
+        });
+        expect(rowsContainer.scrollTop).toBe(60250);
+
+        // Filtering a scrolled 2,000-row list down to <=60 matches resets scrollTop cleanly to 0.
+        await rendered.rerender({ ...baseProps, filterQuery: '0001 Patch 1' });
+        await waitFor(() => {
+            expect(screen.getByText('0001 Patch 1')).toBeTruthy();
+            expect(rowsContainer.scrollTop).toBe(0);
+        });
     });
 });

@@ -23,6 +23,16 @@ Error error(std::string message, ErrorCode code) {
 }
 
 Result<void> validate(const Container &container, PartitionIndex index) {
+    if (container.partitions().empty())
+        return std::unexpected{error("filesystem container has no readable partitions")};
+    for (const auto &diagnostic : container.diagnostics()) {
+        if (diagnostic.code != ErrorCode::container_backup_mismatch)
+            return std::unexpected{diagnostic};
+    }
+    const auto active_entries = static_cast<std::size_t>(std::ranges::count_if(
+        container.superblock().partition_entries, [](const auto &entry) { return entry.active(); }));
+    if (active_entries != container.partitions().size())
+        return std::unexpected{error("filesystem container has unreadable active partitions; raw editing is disabled")};
     const auto found = std::ranges::find(container.partitions(), index, &Partition::index);
     if (found == container.partitions().end())
         return std::unexpected{error("filesystem partition does not exist")};

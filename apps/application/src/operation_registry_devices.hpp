@@ -1,0 +1,11 @@
+#pragma once
+
+#include <array>
+
+#include "axklib/application/device_sessions.hpp"
+#include "axklib/application/filesystem.hpp"
+#include "axklib/application/operation_registry.hpp"
+
+namespace axk::app {
+const std::array<OperationDescriptor, 14U> &device_descriptors();
+} // namespace axk::app

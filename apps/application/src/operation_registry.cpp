@@ -1,5 +1,9 @@
 #include "axklib/application/operation_registry.hpp"
 #include "operation_registry_capacity.hpp"
+#include "operation_registry_conversions.hpp"
+#include "operation_registry_convert_with_moss.hpp"
+#include "operation_registry_device_imaging.hpp"
+#include "operation_registry_devices.hpp"
 #include "operation_registry_filesystem.hpp"
 #include "operation_registry_floppy.hpp"
 
@@ -128,17 +132,6 @@ const std::array descriptors{
                         {},
                         "MidiInspectionRequest",
                         "MidiInspection",
-                        OperationClass::read,
-                        false,
-                        false},
-    OperationDescriptor{"images.tx16w.inspect",
-                        {},
-                        HttpMethod::post,
-                        "/api/v1/image-session-tx16w-import-inspections",
-                        ExecutionMode::request,
-                        {},
-                        "ImageSessionTx16wImportInspectionRequest",
-                        "ImageSessionTx16wImportInspection",
                         OperationClass::read,
                         false,
                         false},
@@ -547,6 +540,18 @@ const std::array descriptors{
                         {},
                         "AlterationManifestTemplateRequest",
                         "ManifestTemplateResult"},
+    OperationDescriptor{"images.preview",
+                        {},
+                        HttpMethod::post,
+                        "/api/v1/image-waveform-previews",
+                        ExecutionMode::job,
+                        {},
+                        "ImagePreviewRequest",
+                        "ImageWaveformPreview",
+                        OperationClass::read,
+                        false,
+                        false,
+                        true},
     OperationDescriptor{"auditions.prepare",
                         {},
                         HttpMethod::post,
@@ -557,7 +562,8 @@ const std::array descriptors{
                         "AuditionBundle",
                         OperationClass::read,
                         false,
-                        false},
+                        false,
+                        true},
 };
 
 axk::app::Error registry_error(std::string code, std::string message) { return {std::move(code), std::move(message)}; }
@@ -659,26 +665,21 @@ bool axk::app::OperationRegistry::is_implemented(std::string_view operation_id) 
 
 axk::app::OperationRegistry axk::app::make_operation_registry() {
     OperationRegistry registry;
-    for (const auto &descriptor : descriptors) {
-        if (!registry.declare(descriptor))
-            std::terminate();
-    }
-    for (const auto &descriptor : program_assignment_cleanup_descriptors()) {
-        if (!registry.declare(descriptor))
-            std::terminate();
-    }
-    for (const auto &descriptor : capacity_descriptors()) {
-        if (!registry.declare(descriptor))
-            std::terminate();
-    }
-    for (const auto &descriptor : filesystem_descriptors()) {
-        if (!registry.declare(descriptor))
-            std::terminate();
-    }
-    for (const auto &descriptor : floppy_import_descriptors()) {
-        if (!registry.declare(descriptor))
-            std::terminate();
-    }
+    const auto declare_all = [&](const auto &list) {
+        for (const auto &descriptor : list) {
+            if (!registry.declare(descriptor))
+                std::terminate();
+        }
+    };
+    declare_all(descriptors);
+    declare_all(conversion_descriptors());
+    declare_all(program_assignment_cleanup_descriptors());
+    declare_all(capacity_descriptors());
+    declare_all(filesystem_descriptors());
+    declare_all(floppy_import_descriptors());
+    declare_all(device_descriptors());
+    declare_all(device_imaging_descriptors());
+    declare_all(convert_with_moss_descriptors());
     if (!registry.bind_typed<EmptyRequest, VersionResponse>("system.version", system_version))
         std::terminate();
     return registry;

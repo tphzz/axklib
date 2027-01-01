@@ -1,3 +1,4 @@
+import { assertNativeDocumentCurrent, documentTarget } from './httpNativeDocuments';
 import type { components } from './generated/axklibApiV1';
 import type { CapacityPolicy } from './importCapacity';
 import type { FloppyPlanRequest, FloppyInputLocation } from './floppyImport';
@@ -5,7 +6,7 @@ import type { AxklibHttpApiClient } from './httpApiClient';
 import type { HttpImageSessions } from './httpImageSessions';
 import type { HttpJobController } from './httpJobController';
 import { randomIdempotencyKey, serverFile, serverInput } from './httpTransportWire';
-import type { FileLocation, InputFileLocation } from './storageLocations';
+import type { FileLocation, InputFileLocation, PackageImportSourceLocation } from './storageLocations';
 import type {
     ImageSessionAudioExportDestination,
     ImageSessionAudioExportInspection,
@@ -14,6 +15,7 @@ import type {
     ImageSessionPackageExportDestination,
     ImageSessionVolumePackageExportDestination,
     ImageSessionVolumePackageExportInspection,
+    ImageSessionVolumePackageExportTarget,
     ImageSessionVolumeFloppyExportDestination,
     ImageSessionVolumeFloppyExportInspection,
     ImageSessionPackageImportPlan,
@@ -32,6 +34,8 @@ import type {
 } from './transport';
 
 export class HttpPackageOperations {
+    private readonly planImageIds = new Map<string, string>();
+
     async startFloppyInspection(sources: FloppyInputLocation[]): Promise<JobState> {
         const job = await this.client.invoke<never>('images.floppy_import.inspect', {
             sources: sources.map((source) =>
@@ -49,17 +53,20 @@ export class HttpPackageOperations {
         const session = this.imageSessions.get(sessionId);
         const result = await this.client.invoke<ImageSessionPackageImportPlan>('images.floppy_import.plan', {
             ...request,
-            imageId: session.remoteId,
+            ...documentTarget(session),
             expectedRevision: session.revision,
         });
         if (this.jobs.isJob(result)) throw new Error('Floppy planning unexpectedly returned a job');
+        if (result.planToken) this.planImageIds.set(result.planToken, session.remoteId);
         return result;
     }
     async startFloppyImport(planToken: string): Promise<JobState> {
+        const trackedImageId = this.planImageIds.get(planToken);
+        this.planImageIds.delete(planToken);
         const job = await this.client.invoke<never>(
             'images.floppy_import',
             { planToken },
-            { idempotencyKey: randomIdempotencyKey() },
+            { idempotencyKey: randomIdempotencyKey(), trackedImageId },
         );
         if (!this.jobs.isJob(job)) throw new Error('Floppy import did not return a job');
         return this.jobs.map(job);
@@ -112,7 +119,7 @@ export class HttpPackageOperations {
 
     async planImageImport(
         sessionId: number,
-        sources: InputFileLocation[],
+        sources: PackageImportSourceLocation[],
         destination: ImageSessionPackageImportDestination,
         renames: PackageRename[] = [],
         programSlotAssignments: PackageProgramSlotAssignment[] = [],
@@ -121,10 +128,15 @@ export class HttpPackageOperations {
         policy?: CapacityPolicy,
     ): Promise<ImageSessionPackageImportPlan> {
         const session = this.imageSessions.get(sessionId);
+        if (replacePlanToken) this.planImageIds.delete(replacePlanToken);
         const result = await this.client.invoke<ImageSessionPackageImportPlan>('images.package_import.plan', {
-            imageId: session.remoteId,
+            ...documentTarget(session),
             expectedRevision: session.revision,
-            packages: sources.map((source) => serverInput(source)),
+            packages: sources.map((source) =>
+                source.kind === 'staged-convert-with-moss'
+                    ? { stagedConvertWithMossPackage: source.reference }
+                    : serverInput(source),
+            ),
             destination,
             renames,
             programSlotAssignments,
@@ -133,19 +145,23 @@ export class HttpPackageOperations {
             ...(replacePlanToken ? { replacePlanToken } : {}),
         });
         if (this.jobs.isJob(result)) throw new Error('image package import planning unexpectedly returned a job');
+        if (result.planToken) this.planImageIds.set(result.planToken, session.remoteId);
         return result;
     }
 
     async releaseImageImportPlan(planToken: string): Promise<void> {
+        this.planImageIds.delete(planToken);
         const result = await this.client.invoke<{ released: true }>('images.package_import.release', { planToken });
         if (this.jobs.isJob(result)) throw new Error('image package plan release unexpectedly returned a job');
     }
 
     async startImageImport(planToken: string): Promise<JobState> {
+        const trackedImageId = this.planImageIds.get(planToken);
+        this.planImageIds.delete(planToken);
         const job = await this.client.invoke<never>(
             'images.package_import',
             { planToken },
-            { idempotencyKey: randomIdempotencyKey() },
+            { idempotencyKey: randomIdempotencyKey(), trackedImageId },
         );
         if (!this.jobs.isJob(job)) throw new Error('images.package_import did not return a job');
         return this.jobs.map(job);
@@ -160,7 +176,7 @@ export class HttpPackageOperations {
         const job = await this.client.invoke<never>(
             'images.package_export',
             {
-                imageId: session.remoteId,
+                ...documentTarget(session),
                 expectedRevision: session.revision,
                 roots,
                 destination,
@@ -175,11 +191,12 @@ export class HttpPackageOperations {
         sessionId: number,
         scopeId: string,
     ): Promise<ImageSessionVolumePackageExportInspection> {
-        const session = this.imageSessions.get(sessionId);
+        const session = { ...this.imageSessions.get(sessionId) };
         const result = await this.client.invoke<ImageSessionVolumePackageExportInspection>(
             'images.volume_package_export.inspect',
-            { imageId: session.remoteId, expectedRevision: session.revision, scopeId },
+            { ...documentTarget(session), expectedRevision: session.revision, scopeId },
         );
+        assertNativeDocumentCurrent(this.imageSessions.get(sessionId), session);
         if (this.jobs.isJob(result)) {
             throw new Error('images.volume_package_export.inspect unexpectedly returned a job');
         }
@@ -188,13 +205,20 @@ export class HttpPackageOperations {
 
     async startVolumePackageExport(
         sessionId: number,
-        scopeId: string,
+        target: ImageSessionVolumePackageExportTarget,
         destination: ImageSessionVolumePackageExportDestination,
     ): Promise<JobState> {
         const session = this.imageSessions.get(sessionId);
+        if (
+            session.remoteId !== target.imageId ||
+            session.documentId !== target.documentId ||
+            session.revision !== target.expectedRevision
+        ) {
+            throw new Error('The export source changed. Retry to inspect it again.');
+        }
         const job = await this.client.invoke<never>(
             'images.volume_package_export',
-            { imageId: session.remoteId, expectedRevision: session.revision, scopeId, destination },
+            { ...target, destination },
             { idempotencyKey: randomIdempotencyKey() },
         );
         if (!this.jobs.isJob(job)) throw new Error('images.volume_package_export did not return a job');
@@ -208,7 +232,7 @@ export class HttpPackageOperations {
         const session = this.imageSessions.get(sessionId);
         const result = await this.client.invoke<ImageSessionVolumeFloppyExportInspection>(
             'images.volume_floppy_export.inspect',
-            { imageId: session.remoteId, expectedRevision: session.revision, scopeId },
+            { ...documentTarget(session), expectedRevision: session.revision, scopeId },
         );
         if (this.jobs.isJob(result)) {
             throw new Error('images.volume_floppy_export.inspect unexpectedly returned a job');
@@ -224,7 +248,7 @@ export class HttpPackageOperations {
         const session = this.imageSessions.get(sessionId);
         const job = await this.client.invoke<never>(
             'images.volume_floppy_export',
-            { imageId: session.remoteId, expectedRevision: session.revision, scopeId, destination },
+            { ...documentTarget(session), expectedRevision: session.revision, scopeId, destination },
             { idempotencyKey: randomIdempotencyKey() },
         );
         if (!this.jobs.isJob(job)) throw new Error('images.volume_floppy_export did not return a job');
@@ -238,7 +262,7 @@ export class HttpPackageOperations {
     ): Promise<ImageSessionAudioExportInspection> {
         const session = this.imageSessions.get(sessionId);
         const result = await this.client.invoke<ImageSessionAudioExportInspection>('images.audio_export.inspect', {
-            imageId: session.remoteId,
+            ...documentTarget(session),
             expectedRevision: session.revision,
             roots,
             selectionMode,
@@ -258,7 +282,7 @@ export class HttpPackageOperations {
         const job = await this.client.invoke<never>(
             'images.audio_export',
             {
-                imageId: session.remoteId,
+                ...documentTarget(session),
                 expectedRevision: session.revision,
                 roots,
                 selectionMode,
@@ -280,7 +304,7 @@ export class HttpPackageOperations {
         const job = await this.client.invoke<never>(
             'images.sequence_export',
             {
-                imageId: session.remoteId,
+                ...documentTarget(session),
                 expectedRevision: session.revision,
                 objectIds,
                 destination,
@@ -299,7 +323,7 @@ export class HttpPackageOperations {
         const result = await this.client.invoke<ImageSessionMediaConversionInspection>(
             'images.media_conversion.inspect',
             {
-                imageId: session.remoteId,
+                ...documentTarget(session),
                 expectedRevision: session.revision,
                 ...selection,
             },
@@ -317,7 +341,7 @@ export class HttpPackageOperations {
         const job = await this.client.invoke<never>(
             'images.media_conversion',
             {
-                imageId: session.remoteId,
+                ...documentTarget(session),
                 expectedRevision: session.revision,
                 ...selection,
                 destination,

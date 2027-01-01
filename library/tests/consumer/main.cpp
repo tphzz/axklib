@@ -2,9 +2,24 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
 
 #include "axklib/sdk.hpp"
+#include "axklib/sdk/devices.hpp"
 #include "axklib/sdk/version.hpp"
+
+namespace {
+bool device_host_exports(axk::operation_context &context) {
+    // An uninitialized host rejects every operation before accessing hardware.
+    // Exercise all out-of-line members to prove their shared SDK exports link.
+    axk::device_host host;
+    axk::device_host moved{std::move(host)};
+    host = std::move(moved);
+    return !host.list() && !host.connect({}, "raw") && !host.status({}) && !host.open_image({}, {}, context) &&
+           !host.authorize_writes({}, {}, false) && !host.apply({}, {}, {}, "{}", context) && !host.operations() &&
+           !host.recover({}, {}, {}, false) && !host.close({});
+}
+} // namespace
 
 int main() {
     axk::result<int> value{42};
@@ -14,6 +29,8 @@ int main() {
         return 1;
 
     axk::operation_context context;
+    if (!device_host_exports(context))
+        return 18;
     auto image = axk::image::open(AXK_TEST_FIXTURE, context);
     if (!image)
         return 2;
@@ -28,6 +45,24 @@ int main() {
     std::error_code error;
     std::filesystem::remove_all(root, error);
     std::filesystem::create_directories(root, error);
+    {
+        const auto inspected = axk::inspect_scsi2sd_xml(
+            "<SCSI2SD><SCSITarget id='0'><enabled>true</enabled><sdSectorStart>2048</sdSectorStart>"
+            "<scsiSectors>100</scsiSectors><bytesPerSector>512</bytesPerSector></SCSITarget></SCSI2SD>");
+        if (axk::device_host::available() ? (!inspected || inspected->size() != 1U || !inspected->at(0).eligible)
+                                          : static_cast<bool>(inspected))
+            return 17;
+        auto host = axk::device_host::create((root / "devices").string());
+        if (axk::device_host::available()) {
+            if (!host)
+                return 14;
+            auto operations = host->operations();
+            if (!operations || !operations->empty())
+                return 15;
+        } else if (host) {
+            return 16;
+        }
+    }
     const auto manifest = root / "build.json";
     const auto output = root / "output.hds";
     const auto imported = root / "imported.hds";

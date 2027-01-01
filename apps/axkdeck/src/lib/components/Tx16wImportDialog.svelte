@@ -1,317 +1,382 @@
 <script lang="ts">
-    import { untrack } from 'svelte';
-    import type { Tx16wImportRequest, Tx16wVolumeOption } from '../../features/import/tx16wWorkflow.svelte';
-    import { browserUploadSource } from '../clientUploadSource';
-    import type { Tx16wImportMode } from '../transport';
+    import { tick } from 'svelte';
+    import type { Tx16wImportRequest } from '../../features/import/tx16wWorkflow.svelte';
+    import { placementError, suggestedVolume, type PlacementOptions } from '../../features/import/tx16wPlacement';
+    import type { ClientUploadSource } from '../clientUploadSource';
+    import type { Tx16wImportMode, VolumeImportDestination } from '../transport';
+    import { requiredConversionIssues, type ConversionFidelity } from '../conversions';
     import { modal } from '../modal';
     import Icon from './Icon.svelte';
     import ImportDestinationChooser from './ImportDestinationChooser.svelte';
     import ImportCapacityControl from './ImportCapacityControl.svelte';
+    import ConversionReport from './ConversionReport.svelte';
+    import ConversionSourceList from './ConversionSourceList.svelte';
+    import ConversionImageDestination from './ConversionImageDestination.svelte';
+    import ImportSourceHeader from './ImportSourceHeader.svelte';
+    import DiskSourcePicker from './DiskSourcePicker.svelte';
+    import DiskImportSettings from './DiskImportSettings.svelte';
+    import ImportCapacityDetails from './ImportCapacityDetails.svelte';
+    import ImportReviewLayout from './ImportReviewLayout.svelte';
     import type { ImportCompletion } from '../../features/import/importCompletion.svelte';
-
-    interface Props {
-        request: Tx16wImportRequest;
-        volumeOptions: Tx16wVolumeOption[];
-        ontarget: (target: Tx16wVolumeOption['target'] | null) => void;
-        completion: ImportCompletion;
-        onrecover: () => void;
-        onmode: (mode: Tx16wImportMode) => void;
-        onadd: (files: ReturnType<typeof browserUploadSource>[]) => void;
-        onremove: (memberId: number) => void;
-        onconfirm: () => void;
-        oncancel: () => void;
-    }
 
     let {
         request,
-        volumeOptions,
+        destinations,
         completion,
         onrecover,
         ontarget,
+        onbrowse,
         onmode,
+        onfidelity,
+        onsources,
+        onprepare,
         onadd,
         onremove,
         onconfirm,
         oncancel,
-    }: Props = $props();
-    let partitionIndex = $state<number | null>(untrack(() => request.target?.partitionIndex ?? null));
-    let targetSelected = $state(true);
-    const busy = $derived(completion.locked || ['uploading', 'inspecting', 'importing'].includes(request.status));
-    const inspection = $derived(request.inspection);
-    const targetSelectionValid = $derived(
-        volumeOptions.some(
-            (option) =>
-                targetSelected &&
-                option.target.partitionIndex === request.target?.partitionIndex &&
-                option.target.volumeName === request.target?.volumeName,
-        ),
+    }: {
+        request: Tx16wImportRequest;
+        destinations: PlacementOptions;
+        completion: ImportCompletion;
+        onrecover: () => void;
+        ontarget: (target: VolumeImportDestination | null, typing?: boolean) => void;
+        onbrowse?: () => void;
+        onmode: (mode: Tx16wImportMode) => void;
+        onfidelity: (fidelity: ConversionFidelity) => void;
+        onsources?: (ids: string[] | undefined) => void;
+        onprepare: () => void;
+        onadd: (files: ClientUploadSource[]) => void;
+        onremove: (id: number) => void | Promise<void>;
+        onconfirm: () => void;
+        oncancel: () => void;
+    } = $props();
+    const partitionIndex = $derived(request.target?.partitionIndex ?? null);
+    const creating = $derived(request.target?.kind === 'CREATE_VOLUME');
+    const error = $derived(placementError(request.target, destinations));
+    let editedName = $state<{ destination?: string; value: string }>();
+    const newName = $derived(
+        editedName && editedName.destination === request.destinationName
+            ? editedName.value
+            : suggestedVolume(request.members[0]?.sourceName ?? request.sourceName ?? ''),
     );
-    const canConfirm = $derived(request.status === 'ready' && inspection?.valid === true && targetSelectionValid);
-    const blockedCount = $derived(inspection?.notices.filter((notice) => notice.disposition === 'BLOCKED').length ?? 0);
-
-    const partitionOptions = $derived(
-        Array.from(
-            new Map(
-                volumeOptions.map((option) => [
-                    option.target.partitionIndex,
-                    { partitionIndex: option.target.partitionIndex, name: option.partitionName },
-                ]),
-            ).values(),
-        ),
+    let active = $state<'contents' | 'review'>('contents');
+    let shell: HTMLDivElement;
+    $effect(() => {
+        void completion.warnings.join('\n');
+        if (
+            ['warnings', 'refresh-failed', 'unconfirmed'].includes(completion.phase) ||
+            request.error ||
+            request.discovery.error
+        ) {
+            active = 'review';
+            void tick().then(() => {
+                const scroller = shell?.querySelector('.import-pane[data-pane="review"] .import-pane-scroll');
+                if (scroller) scroller.scrollTop = 0;
+            });
+        }
+    });
+    const busy = $derived(
+        completion.locked ||
+            ['opening-target', 'uploading', 'discovering', 'inspecting', 'importing'].includes(request.status),
     );
-    const destinations = $derived(
-        volumeOptions.map((option) => ({ ...option.target, name: option.partitionName, label: option.label })),
+    const report = $derived(request.plan?.report);
+    const sourceObjects = $derived(request.sourceObjects ?? report?.sourceObjects ?? []);
+    const typhoon = $derived(request.sourceFormat === 'nuedge.typhoon');
+    const sourceLabel = $derived(typhoon ? 'TX16W Typhoon disk set' : 'TX16W disk set');
+    const title = $derived(
+        request.documentSource ? 'Convert' : typhoon ? 'Import Typhoon disk set' : 'Import TX16W disk set',
     );
-    function selectTarget(partition: number | null, name: string): void {
-        partitionIndex = partition;
-        const option = volumeOptions.find(
-            (candidate) => candidate.target.partitionIndex === partition && candidate.target.volumeName === name,
+    const canConfirm = $derived(
+        !error &&
+            (!!request.documentSource || request.members.length > 0) &&
+            !busy &&
+            !request.error &&
+            !request.discovery.error &&
+            request.status === 'ready' &&
+            !!report?.executable &&
+            !!request.plan &&
+            requiredConversionIssues(request.plan).every((id) => request.acknowledgedIssueIds.includes(id)),
+    );
+    const partitionVolumes = $derived(destinations.volumes.filter((v) => v.partitionIndex === partitionIndex));
+    const existingNames = new Map<number, string>();
+    let rememberedImage: string | undefined;
+    const canDismiss = $derived(
+        completion.canDismiss &&
+            (request.status !== 'importing' || ['warnings', 'refresh-failed'].includes(completion.phase)),
+    );
+    function existingVolume(index: number) {
+        if (rememberedImage !== request.destinationName) {
+            rememberedImage = request.destinationName;
+            existingNames.clear();
+        }
+        const current = request.target;
+        if (current?.kind === 'EXISTING_VOLUME' && current.volumeName)
+            existingNames.set(current.partitionIndex, current.volumeName);
+        const volumes = destinations.volumes.filter((v) => v.partitionIndex === index);
+        return volumes.find((v) => v.volumeName === existingNames.get(index)) ?? volumes[0];
+    }
+    function choosePartition(index: number) {
+        const existing = existingVolume(index);
+        ontarget(
+            creating || !existing
+                ? { kind: 'CREATE_VOLUME', partitionIndex: index, volumeName: newName }
+                : { kind: 'EXISTING_VOLUME', partitionIndex: index, volumeName: existing.volumeName },
         );
-        targetSelected = !!option;
-        ontarget(option?.target ?? null);
     }
-
-    function dispositionLabel(disposition: string): string {
-        if (disposition === 'EXACT') return 'Exact';
-        if (disposition === 'APPROXIMATED') return 'Approximated';
-        if (disposition === 'DEFAULTED') return 'Defaulted';
-        if (disposition === 'OMITTED') return 'Not imported';
-        return 'Blocked';
-    }
-
-    function addFiles(input: HTMLInputElement): void {
-        const files = Array.from(input.files ?? []).map(browserUploadSource);
-        input.value = '';
-        if (files.length > 0) onadd(files);
+    function chooseMode(mode: 'existing' | 'create') {
+        if (partitionIndex === null) return;
+        const existing = existingVolume(partitionIndex);
+        ontarget({
+            kind: mode === 'create' ? 'CREATE_VOLUME' : 'EXISTING_VOLUME',
+            partitionIndex,
+            volumeName: mode === 'create' ? newName : (existing?.volumeName ?? ''),
+        });
     }
 </script>
 
 <div class="dialog-backdrop dialog-backdrop-raised" role="presentation">
     <div
-        class="dialog-shell dialog-shell-wide tx16w-import-dialog"
+        class="dialog-shell dialog-shell-wide dialog-popovers-visible tx16w-import-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="Import TX16W disk set"
+        aria-label={title}
+        bind:this={shell}
         use:modal={{
             onescape: () => {
-                if (completion.canDismiss && (!busy || ['refresh-failed', 'warnings'].includes(completion.phase)))
-                    oncancel();
+                if (canDismiss) oncancel();
             },
         }}
     >
         <header class="dialog-header">
-            <div>
-                <Icon name="disc" size={16} />
-                <h2>Import TX16W disk set</h2>
-            </div>
-            <button
-                class="icon-button"
-                type="button"
-                aria-label="Close"
-                disabled={!completion.canDismiss ||
-                    (busy && !['refresh-failed', 'warnings'].includes(completion.phase))}
-                onclick={oncancel}
+            <h2>{title}</h2>
+            <button class="icon-button" aria-label="Close" disabled={!canDismiss} onclick={oncancel}
+                ><Icon name="close" size={15} /></button
             >
-                <Icon name="close" size={15} />
-            </button>
         </header>
-
-        <div class="tx16w-destination">
-            <ImportCapacityControl review={completion.capacity} disabled={busy} />
-            <ImportDestinationChooser
-                mode="existing"
-                {partitionIndex}
-                volumeName={targetSelected ? (request.target?.volumeName ?? '') : ''}
-                partitions={partitionOptions}
-                volumes={destinations}
-                disabled={busy || completion.locked}
-                unavailableModes={{ create: 'TX16W disk-set import requires an existing volume' }}
-                onmode={() => undefined}
-                onname={() => undefined}
-                onvolume={selectTarget}
-                onpartition={(index) => selectTarget(index, '')}
-            />
-        </div>
-        <div class="tx16w-content">
-            <section class="disk-set" aria-label="Disk set">
-                <div class="disk-set-heading">
-                    <div>
-                        <strong>Disk set</strong><small
-                            >{request.members.length} image{request.members.length === 1 ? '' : 's'}</small
+        <div class="disk-import-body">
+            {#if request.documentSource}
+                <ConversionImageDestination
+                    {sourceLabel}
+                    source={request.sourceName}
+                    profile={request.destinationProfile ?? report?.profileId}
+                    targetLabel={request.targetLabel}
+                    destination={request.destinationName}
+                    disabled={busy}
+                    {onbrowse}
+                />
+            {:else}
+                <ImportSourceHeader
+                    label={sourceLabel}
+                    summary={`${request.members.length} ${request.members.length === 1 ? 'disk' : 'disks'}${report ? ` · ${report.actionCount} planned objects` : ''}`}
+                    members={request.members.map((member) => ({
+                        id: member.id,
+                        name: member.sourceName,
+                        autoAdded: member.origin === 'AUTO_ADDED',
+                    }))}
+                    disabled={busy}
+                    {onremove}
+                >
+                    {#snippet actions()}
+                        <DiskSourcePicker
+                            disabled={busy}
+                            {onadd}
+                            onerror={(message) => {
+                                request.error = message;
+                            }}
+                        />
+                    {/snippet}
+                </ImportSourceHeader>
+            {/if}
+            {#snippet capacityControl()}
+                <ImportCapacityControl
+                    compact
+                    showSummary={false}
+                    review={completion.capacity}
+                    disabled={busy}
+                    onchange={onprepare}
+                />
+            {/snippet}
+            <DiskImportSettings>
+                {#key request.destinationName}
+                    <ImportDestinationChooser
+                        compact
+                        placement
+                        mode={creating ? 'create' : 'existing'}
+                        {partitionIndex}
+                        volumeName={request.target?.volumeName ?? ''}
+                        partitions={destinations.partitions}
+                        volumes={destinations.volumes}
+                        disabled={completion.locked ||
+                            request.status === 'importing' ||
+                            request.status === 'opening-target' ||
+                            (!!request.documentSource && !request.destinationName)}
+                        unavailableModes={{
+                            create: partitionIndex === null ? 'Choose a partition first' : undefined,
+                            existing: partitionVolumes.length ? undefined : 'No existing volumes in this partition',
+                        }}
+                        nameError={creating ? error : ''}
+                        onmode={chooseMode}
+                        onname={(value) => {
+                            if (partitionIndex === null) return;
+                            editedName = { destination: request.destinationName, value };
+                            ontarget({ kind: 'CREATE_VOLUME', partitionIndex, volumeName: value }, true);
+                        }}
+                        onvolume={(index, volumeName) => {
+                            if (index !== null)
+                                ontarget({ kind: 'EXISTING_VOLUME', partitionIndex: index, volumeName });
+                        }}
+                        onpartition={choosePartition}
+                    />
+                {/key}
+                {#if !creating || !error}<small class="placement-note"
+                        >{!creating
+                            ? 'Existing objects are kept.'
+                            : partitionVolumes.length
+                              ? 'Existing volumes are kept.'
+                              : 'No existing volumes in this partition.'}</small
+                    >{/if}
+            </DiskImportSettings>
+            <div class="mode-controls">
+                <div class="mode-option">
+                    <span class="mode-label">Import mode</span>
+                    <div
+                        class="dialog-segmented-control dialog-segmented-control--compact conversion-mode"
+                        role="group"
+                        aria-label="Import content"
+                    >
+                        <button
+                            disabled={busy}
+                            aria-pressed={request.importMode === 'HIERARCHY'}
+                            onclick={() => onmode('HIERARCHY')}>Programs and samples</button
+                        >
+                        <button
+                            disabled={busy}
+                            aria-pressed={request.importMode === 'WAVE_DATA_ONLY'}
+                            onclick={() => onmode('WAVE_DATA_ONLY')}>Wave Data only</button
                         >
                     </div>
-                    <label class="secondary-button add-disks">
-                        <Icon name="file-plus" size={15} /> Add disks
-                        <input
-                            type="file"
-                            accept=".img,.ima,application/octet-stream"
-                            multiple
-                            disabled={busy}
-                            onchange={(event) => addFiles(event.currentTarget)}
-                        />
-                    </label>
                 </div>
-                <div class="disk-members">
-                    {#each request.members as member (member.id)}
-                        <div>
-                            <Icon name="disc" size={14} />
-                            <strong>{member.sourceName}</strong>
-                            <button
-                                class="icon-button"
-                                type="button"
-                                aria-label={`Remove ${member.sourceName}`}
-                                title="Remove disk"
-                                disabled={busy}
-                                onclick={() => onremove(member.id)}><Icon name="trash" size={14} /></button
-                            >
-                        </div>
-                    {/each}
-                </div>
-                {#if inspection}<small
-                        >{inspection.profile === 'YAMAHA_NATIVE'
-                            ? 'Yamaha native disk set'
-                            : 'Yamaha native disk set with auxiliary files'} · {inspection.sourceMembers.length} recognized
-                        {inspection.sourceMembers.length === 1 ? 'member' : 'members'}</small
-                    >{/if}
-            </section>
-
-            <fieldset class="import-mode">
-                <legend>Import content</legend>
-                <label>
-                    <input
-                        type="radio"
-                        name="tx16w-import-mode"
-                        checked={request.importMode === 'HIERARCHY'}
-                        disabled={busy}
-                        onchange={() => onmode('HIERARCHY')}
-                    />
-                    <span><strong>Programs and samples</strong><small>Require a complete TX16W hierarchy</small></span>
-                </label>
-                <label>
-                    <input
-                        type="radio"
-                        name="tx16w-import-mode"
-                        checked={request.importMode === 'WAVE_DATA_ONLY'}
-                        disabled={busy}
-                        onchange={() => onmode('WAVE_DATA_ONLY')}
-                    />
-                    <span
-                        ><strong>Wave Data only</strong><small
-                            >Import recoverable wave payloads from an incomplete set</small
-                        ></span
+                <div class="mode-option">
+                    <span class="mode-label fidelity-label">Fidelity</span>
+                    <div
+                        class="dialog-segmented-control dialog-segmented-control--compact"
+                        role="group"
+                        aria-label="Conversion fidelity"
                     >
-                </label>
-            </fieldset>
-
-            {#if volumeOptions.length === 0}
-                <p class="dialog-error" role="alert">The open image has no writable SFS volumes.</p>
-            {:else if request.status === 'waiting-target'}
-                <p class="tx16w-state">Select the SFS volume that should receive this disk set.</p>
-            {:else if request.status === 'uploading'}
-                <div class="tx16w-state" role="status">
-                    <span>Uploading disk images…</span>
-                    <progress max="1" value={request.progress}></progress>
+                        <button
+                            disabled={busy}
+                            aria-pressed={request.fidelity === 'BEST'}
+                            onclick={() => onfidelity('BEST')}>Best</button
+                        >
+                        <button
+                            disabled={busy}
+                            aria-pressed={request.fidelity === 'STRICT'}
+                            onclick={() => onfidelity('STRICT')}>Strict</button
+                        >
+                    </div>
                 </div>
-            {:else if request.status === 'inspecting'}
-                <p class="tx16w-state" role="status">Reading TX16W Programs, Voices, Timbres, and Waves…</p>
+                <div class="target-model">{@render capacityControl()}</div>
+            </div>
+            {#snippet capacityDetails()}<ImportCapacityDetails
+                    review={completion.capacity}
+                    admission={report?.capacity}
+                    pending={['uploading', 'discovering', 'inspecting'].includes(request.status)}
+                />{/snippet}
+            {#snippet capacity()}
+                {#if request.documentSource && report}
+                    <details class="capacity-disclosure" open={report.capacity?.allowed === false}>
+                        <summary
+                            >Sampler capacity <span
+                                >{report.capacity
+                                    ? report.capacity.allowed
+                                        ? 'Fits'
+                                        : 'Does not fit'
+                                    : 'Not checked'}</span
+                            ></summary
+                        >
+                        {@render capacityDetails()}
+                    </details>
+                {:else}{@render capacityDetails()}{/if}
+            {/snippet}
+            {#snippet feedback()}
+                {#if request.discovery.error}<div class="discovery-recovery">
+                        <p class="dialog-error" role="alert">{request.discovery.message} {request.discovery.error}</p>
+                        <button class="secondary-button" disabled={busy} onclick={onprepare}>Retry</button>
+                    </div>{/if}
+                {#if request.error}<p class="dialog-error" role="alert">{request.error}</p>{/if}
+                {#each completion.warnings as warning}<p class="package-warning">{warning}</p>{/each}
+            {/snippet}
+            {#snippet sourceSelection()}<ConversionSourceList
+                    objects={sourceObjects}
+                    selected={request.sourceObjectIds}
+                    onchange={(ids) => onsources?.(ids)}
+                    disabled={completion.locked ||
+                        !request.target ||
+                        !onsources ||
+                        ['importing', 'opening-target'].includes(request.status)}
+                />{/snippet}
+            {#if report || sourceObjects.length}
+                <ConversionReport
+                    sourceSelection={sourceObjects.length && onsources ? sourceSelection : undefined}
+                    sourceSummary={`${request.sourceObjectIds?.length ?? sourceObjects.filter((o) => o.selectable).length} selected`}
+                    report={report ?? null}
+                    bind:active
+                    bind:acknowledged={request.acknowledgedIssueIds}
+                    disabled={busy}
+                    {capacity}
+                    {feedback}
+                    feedbackNotice={completion.warnings.length
+                        ? `${completion.warnings.length} ${completion.warnings.length === 1 ? 'warning' : 'warnings'}`
+                        : request.error || request.discovery.error
+                          ? '1 issue'
+                          : ''}
+                />
+            {:else}
+                <ImportReviewLayout
+                    bind:active
+                    reviewNotice={request.error || request.discovery.error ? '1 issue' : ''}
+                >
+                    {#snippet contents()}<p class="empty-report">
+                            {request.status === 'uploading'
+                                ? 'Uploading disk images'
+                                : request.status === 'discovering'
+                                  ? 'Looking for companion disks...'
+                                  : request.status === 'inspecting'
+                                    ? 'Preparing conversion'
+                                    : 'No prepared conversion'}
+                        </p>{/snippet}
+                    {#snippet review()}{@render feedback()}{@render capacity()}{/snippet}
+                </ImportReviewLayout>
             {/if}
-
-            {#if inspection}
-                <div class="object-counts" aria-label="Objects to import">
-                    <span><strong>{inspection.counts.programs}</strong> Programs</span>
-                    <span><strong>{inspection.counts.sampleBanks}</strong> Sample Banks</span>
-                    <span><strong>{inspection.counts.samples}</strong> Samples</span>
-                    <span><strong>{inspection.counts.waveData}</strong> Wave Data</span>
-                </div>
-
-                <div class="preview-sections">
-                    <details open>
-                        <summary>Programs <span>{inspection.objects.programs.length}</span></summary>
-                        <div class="preview-table program-table">
-                            {#each inspection.objects.programs as program (`${program.slot}:${program.name}`)}
-                                <span>{String(program.slot).padStart(3, '0')}</span>
-                                <strong>{program.name}</strong>
-                                <span
-                                    >{program.assignments.map((assignment) => assignment.name).join(', ') ||
-                                        'No assignment'}</span
-                                >
-                            {/each}
-                        </div>
-                    </details>
-                    <details>
-                        <summary>Sample Banks <span>{inspection.objects.sampleBanks.length}</span></summary>
-                        <div class="preview-table object-table">
-                            {#each inspection.objects.sampleBanks as bank (bank.name)}
-                                <strong>{bank.name}</strong><span>{bank.sampleNames.join(', ')}</span>
-                            {/each}
-                        </div>
-                    </details>
-                    <details>
-                        <summary>Samples <span>{inspection.objects.samples.length}</span></summary>
-                        <div class="preview-table sample-table">
-                            {#each inspection.objects.samples as sample (sample.name)}
-                                <strong>{sample.name}</strong><span>{sample.waveDataName}</span>
-                                <span>Keys {sample.keyLow}–{sample.keyHigh} · root {sample.rootKey}</span>
-                            {/each}
-                        </div>
-                    </details>
-                    <details>
-                        <summary>Wave Data <span>{inspection.objects.waveData.length}</span></summary>
-                        <div class="preview-table object-table">
-                            {#each inspection.objects.waveData as wave (wave.name)}
-                                <strong>{wave.name}</strong><span>{wave.targetSampleRate.toLocaleString()} Hz</span>
-                            {/each}
-                        </div>
-                    </details>
-                </div>
-
-                {#if inspection.notices.length > 0}
-                    <details class:blocked={blockedCount > 0} class="mapping-notices" open={blockedCount > 0}>
-                        <summary>
-                            Parameter mapping <span
-                                >{inspection.notices.length}
-                                {inspection.notices.length === 1 ? 'notice' : 'notices'}</span
-                            >
-                        </summary>
-                        <div class="notice-list">
-                            {#each inspection.notices as notice (`${notice.disposition}:${notice.sourceObject}:${notice.sourceParameter}:${notice.targetObject}`)}
-                                <div class:notice-blocked={notice.disposition === 'BLOCKED'} class="mapping-notice">
-                                    <span class="disposition">{dispositionLabel(notice.disposition)}</span>
-                                    <strong>{notice.sourceObject} · {notice.sourceParameter}</strong>
-                                    <span>{notice.message}</span>
-                                </div>
-                            {/each}
-                        </div>
-                    </details>
-                {/if}
-            {/if}
-
-            {#if request.error}<p class="dialog-error" role="alert">{request.error}</p>{/if}
         </div>
-        {#if completion.warnings.length}<div class="dialog-results dialog-warning completion-warnings" role="alert">
-                {#each completion.warnings as warning}<p>{warning}</p>{/each}
-            </div>{/if}
-
         <footer class="dialog-footer">
             <span class="dialog-footer-status" role="status"
-                >{(completion.capacity.busy ? completion.capacity.message : '') ||
-                    completion.message ||
+                >{completion.message ||
                     request.error ||
-                    (busy
-                        ? 'Inspecting disk set'
-                        : inspection
-                          ? inspection.valid
-                              ? 'Ready to import'
-                              : `${blockedCount} blocking ${blockedCount === 1 ? 'issue' : 'issues'}`
-                          : 'Choose a destination')}</span
+                    (creating && error ? 'Choose a valid volume name' : '') ||
+                    (request.status === 'discovering' || request.discovery.error || !report?.executable
+                        ? request.discovery.message
+                        : '') ||
+                    (request.status === 'opening-target'
+                        ? 'Opening destination image'
+                        : busy
+                          ? 'Preparing conversion'
+                          : report
+                            ? report.executable
+                                ? canConfirm
+                                    ? request.documentSource
+                                        ? `Ready · ${report.actionCount} objects`
+                                        : 'Ready to import'
+                                    : 'Resolve the mapping decision'
+                                : 'Conversion blocked'
+                            : request.sourceObjectIds?.length === 0
+                              ? 'Nothing selected'
+                              : request.target && !request.members.length && !request.documentSource
+                                ? 'Add disks to continue'
+                                : 'Choose a destination')}</span
             >
             <div class="dialog-footer-actions">
-                <button
-                    class="secondary-button"
-                    type="button"
-                    disabled={!completion.canDismiss ||
-                        (busy && !['refresh-failed', 'warnings'].includes(completion.phase))}
-                    onclick={oncancel}
+                <button class="secondary-button" disabled={!canDismiss} onclick={oncancel}
                     >{completion.phase === 'warnings'
                         ? 'Done'
                         : completion.phase === 'refresh-failed'
@@ -321,15 +386,23 @@
                 {#if ['unconfirmed', 'checking', 'refresh-failed', 'refreshing'].includes(completion.phase)}
                     <button
                         class="primary-button"
-                        type="button"
                         disabled={completion.busy || (completion.phase === 'unconfirmed' && !completion.canCheck)}
                         onclick={onrecover}
                         >{['unconfirmed', 'checking'].includes(completion.phase) ? 'Check status' : 'Refresh'}</button
                     >
                 {:else if completion.phase !== 'warnings'}
-                    <button class="primary-button" type="button" disabled={!canConfirm} onclick={onconfirm}>
-                        Import
-                    </button>
+                    {#if !request.plan && request.sourceObjectIds?.length !== 0 && request.status === 'ready' && !request.discovery.error && (request.members.length || request.documentSource)}<button
+                            class="secondary-button"
+                            disabled={busy}
+                            onclick={onprepare}>Prepare again</button
+                        >{/if}
+                    <button class="primary-button" disabled={!canConfirm} onclick={onconfirm}
+                        >{creating
+                            ? 'Create volume and import'
+                            : request.documentSource
+                              ? 'Add to volume'
+                              : 'Import'}</button
+                    >
                 {/if}
             </div>
         </footer>
@@ -337,229 +410,114 @@
 </div>
 
 <style>
+    .dialog-backdrop {
+        grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    }
     .tx16w-import-dialog {
-        width: min(1120px, calc(100vw - 32px));
-        height: min(720px, calc(100vh - 32px));
+        width: min(1120px, calc(100% - 32px));
+        height: min(650px, calc(100% - 32px));
+        max-width: none;
+        max-height: none;
+        container: disk-import / size;
     }
-    .completion-warnings {
-        margin: 0 12px 12px;
-    }
-
-    .tx16w-content {
-        flex: 1 1 auto;
-        min-height: 0;
-        overflow: auto;
-        display: grid;
-        align-content: start;
-        gap: 12px;
-        padding: 14px 16px;
-        scrollbar-gutter: stable;
-        padding-right: calc(16px + var(--overlay-scrollbar-clearance));
-    }
-    .tx16w-destination {
-        flex: none;
-        padding: 12px 16px 0;
-        position: relative;
-        z-index: 2;
-    }
-
-    .disk-set-heading,
-    .object-counts {
+    .disk-import-body {
         display: flex;
+        flex: 1;
+        flex-direction: column;
+        gap: 4px;
+        min-height: 0;
+        padding: 12px;
+    }
+    .mode-controls {
+        display: flex;
+        flex-wrap: wrap;
         align-items: center;
+        gap: 4px;
+        flex: none;
+        min-height: 28px;
     }
-
-    .disk-set-heading {
-        justify-content: space-between;
-        gap: 16px;
+    .target-model {
+        margin-left: auto;
     }
-
-    .disk-set,
-    .disk-set-heading > div,
-    .tx16w-state {
-        display: grid;
-        gap: 5px;
+    .placement-note {
+        color: var(--color-text-muted);
     }
-
-    .disk-set {
-        padding: 10px 12px;
-        border: 1px solid var(--color-border);
-        border-radius: 6px;
+    @container disk-import (max-width: 800px) {
+        .placement-note {
+            display: none;
+        }
     }
-
-    .disk-set-heading > div {
-        grid-template-columns: auto auto;
-        align-items: baseline;
-        gap: 8px;
+    .capacity-disclosure {
+        border-bottom: 1px solid var(--color-border);
+        margin-bottom: 6px;
     }
-
-    .add-disks {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
+    .capacity-disclosure summary {
         cursor: pointer;
+        min-height: 26px;
+        line-height: 26px;
+        color: var(--color-text-muted);
     }
-
-    .add-disks input {
-        display: none;
+    .capacity-disclosure summary span {
+        float: right;
+        color: var(--color-text);
     }
-
-    .disk-members {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-        gap: 4px 12px;
-    }
-
-    .disk-members > div {
-        min-width: 0;
-        display: grid;
-        grid-template-columns: auto minmax(0, 1fr) auto;
-        align-items: center;
-        gap: 7px;
-        padding: 3px 0;
-    }
-
-    .disk-members strong {
-        overflow: hidden;
-        text-overflow: ellipsis;
-        white-space: nowrap;
-    }
-
-    .import-mode {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 8px;
-        padding: 8px 10px 10px;
-        border: 1px solid var(--color-border);
-        border-radius: 6px;
-    }
-
-    .import-mode legend {
-        padding: 0 4px;
+    .mode-label {
         color: var(--color-text-muted);
         font-size: var(--dialog-label-font-size);
+        width: 70px;
     }
-
-    .import-mode label,
-    .import-mode label > span {
+    .mode-option {
         display: flex;
-        align-items: flex-start;
-        gap: 8px;
-    }
-
-    .import-mode label > span {
-        flex-direction: column;
-        gap: 2px;
-    }
-
-    small,
-    .disk-set > small,
-    summary span {
-        color: var(--color-text-muted);
-        font-size: var(--dialog-metadata-font-size);
-    }
-
-    .tx16w-state {
-        color: var(--color-text-muted);
-        margin: 2px 0;
-    }
-
-    progress {
-        width: 100%;
-    }
-
-    .object-counts {
-        gap: 24px;
-        padding: 10px 12px;
-        background: var(--color-panel-raised);
-        border: 1px solid var(--color-border);
-        border-radius: 6px;
-    }
-
-    .preview-sections {
-        display: grid;
-        gap: 6px;
-    }
-
-    details {
-        border: 1px solid var(--color-border);
-        border-radius: 5px;
-        overflow: clip;
-    }
-
-    summary {
-        cursor: pointer;
-        display: flex;
-        justify-content: space-between;
-        gap: 12px;
-        padding: 8px 10px;
-        background: var(--color-panel-raised);
-    }
-
-    .preview-table {
-        display: grid;
-        gap: 0 14px;
-        max-height: 210px;
-        overflow: auto;
-        padding: 4px 10px;
-    }
-
-    .preview-table > :global(*) {
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px;
         min-width: 0;
-        padding: 6px 0;
-        border-bottom: 1px solid rgb(61 68 72 / 65%);
-        overflow-wrap: anywhere;
+        max-width: 100%;
     }
-
-    .program-table {
-        grid-template-columns: 48px minmax(100px, 0.7fr) minmax(180px, 1.3fr);
+    .fidelity-label {
+        width: auto;
+        margin: 0 8px;
     }
-
-    .object-table {
-        grid-template-columns: minmax(120px, 0.7fr) minmax(180px, 1.3fr);
+    .conversion-mode {
+        width: 282px;
+        max-width: 100%;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
     }
-
-    .sample-table {
-        grid-template-columns: minmax(100px, 0.7fr) minmax(100px, 0.7fr) minmax(170px, 1fr);
+    .conversion-mode button {
+        width: auto;
     }
-
-    .mapping-notices.blocked {
-        border-color: rgb(241 164 164 / 50%);
+    .discovery-recovery {
+        display: flex;
+        align-items: start;
+        gap: 8px;
+        padding-block: 6px;
     }
-
-    .notice-list {
-        max-height: 230px;
-        overflow: auto;
+    .discovery-recovery p {
+        flex: 1;
+        margin: 0;
     }
-
-    .mapping-notice {
-        display: grid;
-        grid-template-columns: 90px minmax(150px, 0.8fr) minmax(240px, 1.5fr);
-        gap: 10px;
-        padding: 7px 10px;
-        border-top: 1px solid rgb(61 68 72 / 65%);
-        font-size: var(--dialog-body-font-size);
+    .discovery-recovery button {
+        flex: none;
     }
-
-    .mapping-notice.notice-blocked {
-        color: var(--color-danger);
-    }
-
-    .disposition {
+    .empty-report {
         color: var(--color-text-muted);
+        margin: 6px 0;
     }
-
-    @media (max-width: 720px) {
-        .object-counts {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 8px;
+    @container disk-import (max-width: 420px) {
+        .mode-label {
+            width: 100%;
         }
-
-        .mapping-notice,
-        .sample-table,
-        .import-mode {
-            grid-template-columns: 1fr;
+        .fidelity-label {
+            width: auto;
+            margin: 0;
+        }
+    }
+    @container disk-import (max-width: 600px) {
+        .disk-import-body {
+            overflow-y: auto;
+        }
+        .disk-import-body :global(.import-review-layout) {
+            flex: 1 0 240px;
         }
     }
 </style>

@@ -1,20 +1,36 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import re
 import shlex
+import sys
 import tarfile
 import tomllib
 import zipfile
 from pathlib import Path
 
 import pytest
+from test_release_assets import installer_bytes
 
 import generate_sbom
 import inspect_package
 import release_metadata
 import version_metadata
+
+
+def native_workflow_text(root: Path) -> str:
+    """Include shared prerequisites and macOS jobs when inspecting the release pipeline."""
+    native = (root / ".github" / "workflows" / "native.yml").read_text(encoding="utf-8")
+    checks = (root / ".github/workflows/native-checks.yml").read_text(encoding="utf-8")
+    macos = (root / ".github/workflows/native-macos-platform.yml").read_text(encoding="utf-8")
+    native = native.replace(
+        "  native-linux-x64:\n", checks.split("jobs:\n", 1)[1] + "\n  native-linux-x64:\n", 1
+    )
+    return native.replace(
+        "  draft-release:\n", macos.split("jobs:\n", 1)[1] + "\n  draft-release:\n", 1
+    )
 
 
 def action_reference_count(workflow: str, action: str, version: str) -> int:
@@ -58,7 +74,7 @@ def write_package_basename(path: Path, source_identity: str = "main-a1b2c3d") ->
 def write_desktop_license_inputs(directory: Path) -> tuple[Path, Path]:
     crate = directory / "reqwest"
     crate.mkdir()
-    (crate / "Cargo.toml").write_text("[package]\nname = \"reqwest\"\n", encoding="utf-8")
+    (crate / "Cargo.toml").write_text('[package]\nname = "reqwest"\n', encoding="utf-8")
     (crate / "LICENSE").write_text("reqwest license text\n", encoding="utf-8")
     cargo = directory / "cargo-metadata.json"
     cargo.write_text(
@@ -185,6 +201,7 @@ def test_sbom_includes_base_cli_and_test_dependencies(
         "asio",
         "cli11",
         "crow",
+        "expat",
         "gtest",
         "hash-library",
         "libsndfile",
@@ -198,6 +215,16 @@ def test_sbom_includes_base_cli_and_test_dependencies(
     assert document["name"] == "axklib-workspace-release"
     assert document["documentNamespace"].startswith("https://github.com/tphzz/axklib/spdx/")
     assert document["comment"] == "axklib source identity: v1.2.3-rc.1-a1b2c3d"
+
+
+def test_device_xml_dependency_has_pinned_source_and_license() -> None:
+    root = Path(__file__).resolve().parents[3]
+    row, material = generate_sbom.device_xml_dependency(root)
+    assert row["name"] == "expat"
+    assert row["versionInfo"] == "2.8.5"
+    assert row["licenseDeclared"] == "MIT"
+    assert "920dde485e15eda0" in str(row["comment"])
+    assert "Permission is hereby granted" in material.path.read_text(encoding="utf-8")
 
 
 def test_sdk_sbom_excludes_cli_and_test_only_dependencies(
@@ -229,6 +256,11 @@ def test_sdk_sbom_excludes_cli_and_test_only_dependencies(
     names = {item["name"] for item in json.loads(output.read_text())["packages"]}
     assert {"fatfs", "libsndfile", "soxr", "libflac", "libvorbis", "opus"} <= names
     assert names.isdisjoint({"cli11", "hash-library", "gtest"})
+    assert "expat" in names
+    monkeypatch.setattr("sys.argv", [*sys.argv, "--without-devices"])
+    assert generate_sbom.main() == 0
+    names = {item["name"] for item in json.loads(output.read_text())["packages"]}
+    assert "expat" not in names
 
 
 def test_server_sbom_includes_crow_without_cli_or_test_dependencies(
@@ -372,9 +404,7 @@ def test_version_metadata_accepts_version_branch_prerelease(tmp_path: Path) -> N
 
 
 @pytest.mark.parametrize("release_tag", ["1.2.3", "v1.2.3"])
-def test_version_metadata_accepts_optional_v_release_tag(
-    tmp_path: Path, release_tag: str
-) -> None:
+def test_version_metadata_accepts_optional_v_release_tag(tmp_path: Path, release_tag: str) -> None:
     path = tmp_path / "version.json"
     write_metadata(path, metadata("1.2.3", "1.2.3", release_tag))
 
@@ -438,6 +468,37 @@ def test_package_inspector_rejects_scripts_and_unlisted_shared_libraries(
     monkeypatch.setattr("sys.argv", ["inspect_package.py", str(package)])
     assert inspect_package.main() == 0
 
+    plugin = package / "usr/lib/axkdeck/gstreamer-1.0/libgsttauriasset.so"
+    plugin.parent.mkdir(parents=True)
+    plugin.write_bytes(b"tauri-gst-plugin")
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "inspect_package.py",
+            str(package),
+            "--allow-library",
+            "usr/lib/axkdeck/gstreamer-1.0/libgsttauriasset.so",
+        ],
+    )
+    assert inspect_package.main() == 0
+
+    unexpected = package / "usr/bin/libgsttauriasset.so"
+    unexpected.parent.mkdir(parents=True)
+    unexpected.write_bytes(b"misplaced")
+    assert inspect_package.main() == 1
+    unexpected.unlink()
+
+    sibling = package / "usr/lib/axkdeck/gstreamer-1.0/libother.so"
+    sibling.write_bytes(b"unexpected-sibling")
+    assert inspect_package.main() == 1
+    sibling.unlink()
+
+    monkeypatch.setattr(
+        "sys.argv",
+        ["inspect_package.py", str(package), "--allow-library", "libgsttauriasset.so"],
+    )
+    assert inspect_package.main() == 0
+
 
 def test_release_metadata_uses_source_identity_and_debug_suffix(tmp_path: Path) -> None:
     package_file = tmp_path / "package_basename.txt"
@@ -479,13 +540,11 @@ def test_release_metadata_shortens_only_exact_project_tag(tag: str) -> None:
 
 
 @pytest.mark.parametrize("tag_name", ["2.0.0", "v2.0.0"])
-def test_release_target_uses_preview_for_branches_and_preserves_tags(tag_name: str) -> None:
+def test_release_target_uses_snapshots_for_branches_and_preserves_tags(tag_name: str) -> None:
     branch = release_metadata.draft_release_target("branch", "features/packages", metadata())
     assert branch == release_metadata.DraftReleaseTarget(
-        tag_name="features/packages-preview",
-        title="features/packages-preview",
-        cleanup_tag=True,
-        verify_tag=False,
+        tag_name="snapshot/features/packages",
+        title="snapshot/features/packages",
         prerelease=True,
     )
     stable = metadata("2.0.0", "2.0.0", tag_name)
@@ -493,8 +552,6 @@ def test_release_target_uses_preview_for_branches_and_preserves_tags(tag_name: s
     assert tag == release_metadata.DraftReleaseTarget(
         tag_name=tag_name,
         title=tag_name,
-        cleanup_tag=False,
-        verify_tag=True,
         prerelease=False,
     )
     prerelease = metadata("2.1.0-beta.1", "2.1.0", "v2.1.0-beta.1", is_prerelease=True)
@@ -509,7 +566,7 @@ def write_native_archive(path: Path) -> None:
     files = {
         "LICENSE": b"project license",
         "licenses/dependency/copyright": b"dependency license",
-        "bin/axklib": b"executable",
+        "bin/axklib.exe" if "-windows-" in path.name else "bin/axklib": b"executable",
     }
 
     if path.suffix == ".zip":
@@ -517,17 +574,17 @@ def write_native_archive(path: Path) -> None:
             for name, contents in files.items():
                 archive.writestr(name, contents)
     else:
-        source = path.parent / f"{path.name}.contents"
-        for name, contents in files.items():
-            target = source / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(contents)
         with tarfile.open(path, "w:gz") as archive:
-            for item in sorted(source.rglob("*")):
-                archive.add(item, arcname=item.relative_to(source))
+            for name, contents in files.items():
+                entry = tarfile.TarInfo(name)
+                entry.size = len(contents)
+                archive.addfile(entry, io.BytesIO(contents))
 
 
-def test_cli_archive_is_compact_and_sdk_packaging_is_rejected(tmp_path: Path) -> None:
+@pytest.mark.parametrize("debug_suffix", ["", "-debug"])
+def test_cli_archive_is_compact_and_sdk_packaging_is_rejected(
+    tmp_path: Path, debug_suffix: str
+) -> None:
     source = tmp_path / "install"
     (source / "bin").mkdir(parents=True)
     (source / "share/licenses/axklib").mkdir(parents=True)
@@ -541,7 +598,7 @@ def test_cli_archive_is_compact_and_sdk_packaging_is_rejected(tmp_path: Path) ->
     archive = release_metadata.package_native_component(
         source_directory=source,
         output_directory=tmp_path / "output",
-        artifact_stem="axklib-cli-main-a1b2c3d-windows-x64",
+        artifact_stem=f"axklib-cli-main-a1b2c3d-windows-x64{debug_suffix}",
         component="cli",
         archive_format="zip",
     )
@@ -574,7 +631,7 @@ def test_release_assets_require_exact_native_and_desktop_deliverables(tmp_path: 
 
     for platform, architecture, extension in release_metadata.DESKTOP_RELEASE_TARGETS:
         package = tmp_path / f"axkdeck-main-a1b2c3d-{platform}-{architecture}{extension}"
-        package.write_bytes(f"{platform}-{architecture}".encode())
+        package.write_bytes(installer_bytes(extension))
         assets.append(package)
 
     assert len(assets) == 12
@@ -593,7 +650,7 @@ def write_complete_release_asset_set(directory: Path) -> list[Path]:
     packages: list[Path] = []
     for platform, architecture, extension in release_metadata.DESKTOP_RELEASE_TARGETS:
         package = directory / f"axkdeck-main-a1b2c3d-{platform}-{architecture}{extension}"
-        package.write_bytes(b"installer")
+        package.write_bytes(installer_bytes(extension))
         packages.append(package)
     return packages
 
@@ -636,18 +693,17 @@ def test_release_assets_reject_obsolete_sdk_archive(tmp_path: Path) -> None:
 
 def test_native_workflow_is_manual_and_creates_only_release_drafts() -> None:
     root = Path(__file__).resolve().parents[3]
-    workflow = (root / ".github/workflows/native.yml").read_text(encoding="utf-8")
-    native_platform = (root / ".github/workflows/native-platform.yml").read_text(
-        encoding="utf-8"
-    )
+    workflow = native_workflow_text(root)
+    native_platform = (root / ".github/workflows/native-platform.yml").read_text(encoding="utf-8")
     workflow_with_platform = workflow + "\n" + native_platform
+    assert 'archives_dir="$RUNNER_TEMP/vcpkg-archives/${{ inputs.artifact }}"' in workflow_with_platform
     assert (
-        'job_root="$RUNNER_TEMP/vcpkg/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-'
+        'downloads_dir="$RUNNER_TEMP/vcpkg-downloads/${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-'
         '${{ inputs.artifact }}"'
     ) in workflow_with_platform
-    assert 'VCPKG_DEFAULT_BINARY_CACHE=$job_root/archives' in workflow_with_platform
-    assert 'VCPKG_DOWNLOADS=$job_root/downloads' in workflow_with_platform
-    assert "path: ${{ steps.vcpkg-paths.outputs.archives }}" in workflow_with_platform
+    assert "VCPKG_DEFAULT_BINARY_CACHE=$archives_dir" in workflow_with_platform
+    assert "VCPKG_DOWNLOADS=$downloads_dir" in workflow_with_platform
+    assert "path: ${{ runner.temp }}/vcpkg-archives/${{ inputs.artifact }}" in workflow_with_platform
     assert "VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}" not in workflow_with_platform
     assert "VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.." not in workflow_with_platform
     assert "  workflow_dispatch:" in workflow
@@ -658,7 +714,10 @@ def test_native_workflow_is_manual_and_creates_only_release_drafts() -> None:
     assert "if: ${{ github.event_name == 'workflow_dispatch' && !inputs.debug }}" in workflow
     workflow_header = workflow.split("jobs:", 1)[0]
     assert "concurrency:" in workflow_header
-    assert "group: native-workflow-${{ github.ref }}-${{ inputs.debug && 'debug' || 'release' }}" in workflow_header
+    assert (
+        "group: native-workflow-${{ github.ref }}-${{ inputs.debug && 'debug' || 'release' }}"
+        in workflow_header
+    )
     assert "cancel-in-progress: true" in workflow_header
     assert "macos-slices:\n    name: macOS ARM64 and Intel slices" in workflow
     assert "macos-universal:\n    name: macOS universal" in workflow
@@ -671,8 +730,8 @@ def test_native_workflow_is_manual_and_creates_only_release_drafts() -> None:
         assert f"  {job}:" in workflow
     assert workflow.count("uses: ./.github/workflows/native-platform.yml") == 4
     assert action_reference_count(workflow, "actions/download-artifact", "v8") == 3
-    assert "gh release create" in workflow
-    assert "--draft" in workflow
+    assert "python3 tools/python/prepare_release.py" in workflow
+    assert "GH_TOKEN: ${{ secrets.GH_TOKEN }}" in workflow
     assert "version_metadata.json" in workflow
     assert "axklib-sdk" not in workflow_with_platform
     assert "component sdk" not in workflow_with_platform
@@ -680,7 +739,7 @@ def test_native_workflow_is_manual_and_creates_only_release_drafts() -> None:
 
 def test_native_workflow_does_not_retain_legacy_windows_pfx_signing() -> None:
     root = Path(__file__).resolve().parents[3]
-    workflow = (root / ".github/workflows/native.yml").read_text(encoding="utf-8")
+    workflow = native_workflow_text(root)
 
     assert "sign_windows_desktop" not in workflow
     assert "WINDOWS_CERTIFICATE" not in workflow
@@ -688,30 +747,37 @@ def test_native_workflow_does_not_retain_legacy_windows_pfx_signing() -> None:
     assert "Import-PfxCertificate" not in workflow
 
 
-def test_native_workflow_uses_official_dependency_and_incremental_build_caches() -> None:
+def test_native_workflow_uses_official_dependency_and_sccache_compiler_caches() -> None:
     root = Path(__file__).resolve().parents[3]
-    workflow = (root / ".github/workflows/native.yml").read_text(encoding="utf-8")
-    native_platform = (root / ".github/workflows/native-platform.yml").read_text(
-        encoding="utf-8"
-    )
+    workflow = native_workflow_text(root)
+    native_platform = (root / ".github/workflows/native-platform.yml").read_text(encoding="utf-8")
+    macos_helper = (root / "tools/release/build_macos_slices.sh").read_text(encoding="utf-8")
     workflow_with_platform = workflow + "\n" + native_platform
 
-    assert action_reference_count(workflow_with_platform, "actions/cache", "v6") >= 3
-    assert action_reference_count(workflow_with_platform, "actions/cache/restore", "v6") >= 3
-    assert action_reference_count(workflow_with_platform, "actions/cache/save", "v6") >= 5
-    assert "sccache" not in workflow_with_platform.lower()
+    assert action_reference_count(workflow_with_platform, "actions/cache", "v6") == 2
+    assert action_reference_count(workflow_with_platform, "actions/cache/restore", "v6") == 3
+    assert action_reference_count(workflow_with_platform, "actions/cache/save", "v6") == 4
     assert "cold_build" not in workflow_with_platform
     assert "git rev-parse HEAD:external/vcpkg" in native_platform
-    assert "CMakePresets.json" in native_platform
+    assert "CMakePresets.json" not in native_platform
+    assert "library/CMakeLists.txt" not in native_platform
     assert "library/cmake/triplets/**" in native_platform
     assert "library/cmake/ports/**" in native_platform
-    assert "key: vcpkg-v3-${{ inputs.triplet }}-" in native_platform
-    assert "vcpkg-v3-${{ inputs.triplet }}-${{ steps.cache-inputs.outputs.vcpkg_revision }}-" in native_platform
-    vcpkg_cache = native_platform.split("      - name: Restore vcpkg binary cache\n", 1)[
-        1
-    ].split("      - name: Locate Visual Studio 2026\n", 1)[0]
+    assert "CMakePresets.json" not in workflow
+    assert "library/CMakeLists.txt" not in workflow
+    assert "key: vcpkg-v4-${{ inputs.triplet }}-" in native_platform
+    assert (
+        "vcpkg-v4-${{ inputs.triplet }}-${{ steps.cache-inputs.outputs.vcpkg_revision }}-"
+        in native_platform
+    )
+    assert "key: vcpkg-v4-macos-dual-" in workflow
+    assert "path: ${{ runner.temp }}/vcpkg-archives/macos-dual" in workflow
+    vcpkg_cache = native_platform.split("      - name: Restore vcpkg binary cache\n", 1)[1].split(
+        "      - name: Locate Visual Studio 2026\n", 1
+    )[0]
     assert "restore-keys:" not in vcpkg_cache
-    assert "key: native-v3-${{ inputs.triplet }}-" in native_platform
+    assert "native-v3-" not in native_platform
+    assert "native_build_cache.py" not in workflow_with_platform
     assert "key: axkdeck-cargo-downloads-v1-${{ inputs.artifact }}-" in native_platform
     assert "key: axkdeck-cargo-downloads-v1-macos-" in workflow
     desktop_cargo_cache = native_platform.split(
@@ -731,23 +797,43 @@ def test_native_workflow_uses_official_dependency_and_incremental_build_caches()
     assert "~/.cargo/git/db" in universal_cargo_cache
     assert "macos-universal-cargo" not in universal_cargo_cache
     assert workflow_with_platform.count("timeout-minutes: 5\n        continue-on-error: true") >= 3
-    assert "${{ steps.native-toolchain.outputs.toolchain_fingerprint }}" in native_platform
-    assert "${{ steps.cache-inputs.outputs.dependency_fingerprint }}-${{ github.sha }}" in native_platform
-    assert "!build/native/${{ inputs.debug && 'debug' || 'release' }}/vcpkg_installed/**" not in native_platform
-    assert "!build/native/${{ inputs.debug && 'debug' || 'release' }}/Testing/**" in native_platform
-    assert "tools/python/native_build_cache.py fingerprint" in native_platform
-    assert "tools/python/native_build_cache.py prepare" in native_platform
-    assert "tools/python/native_build_cache.py finalize" in native_platform
+
+    # Verify runner-local sccache integration across Linux, Windows, and macOS.
+    for text in (native_platform, workflow):
+        assert "name: Configure sccache" in text
+        assert "RUSTC_WRAPPER=" in text
+        assert "CARGO_INCREMENTAL=0" in text
+        assert "tools/python/ci_timings.py sccache" in text
+        assert "tools/python/ci_timings.py summary" in text
+    assert "WinGet/Links/sccache.exe" in native_platform
+    assert '"-DCMAKE_C_COMPILER_LAUNCHER=$SCCACHE_EXE"' in native_platform
+    assert '"-DCMAKE_CXX_COMPILER_LAUNCHER=$SCCACHE_EXE"' in native_platform
+    assert '"-DCMAKE_POLICY_DEFAULT_CMP0141=NEW"' in native_platform
+    assert '"-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded"' in native_platform
+    assert '"-DCMAKE_C_COMPILER_LAUNCHER=$SCCACHE_EXE"' in macos_helper
+    assert '"-DCMAKE_CXX_COMPILER_LAUNCHER=$SCCACHE_EXE"' in macos_helper
+    assert "tools/python/ci_timings.py workflow-summary" in workflow
+    assert (
+        "  workflow-summary:\n    name: Workflow timing summary\n    if: ${{ !cancelled() }}"
+        in workflow
+    )
     assert "$linker = Join-Path (Split-Path $compiler -Parent) 'link.exe'" in native_platform
-    assert """$cargoTarget = if ('${{ inputs.desktop_architecture }}' -eq 'arm64') {
+    assert (
+        """$cargoTarget = if ('${{ inputs.desktop_architecture }}' -eq 'arm64') {
             'AARCH64_PC_WINDOWS_MSVC'
           } else {
             'X86_64_PC_WINDOWS_MSVC'
-          }""" in native_platform
-    assert '"CARGO_TARGET_${cargoTarget}_LINKER=$($linker.Replace(\'\\\', \'/\'))"' in native_platform
-    assert """      - name: Build native targets
+          }"""
+        in native_platform
+    )
+    assert "\"CARGO_TARGET_${cargoTarget}_LINKER=$($linker.Replace('\\', '/'))\"" in native_platform
+    assert (
+        """      - name: Build native targets
         shell: bash
-        run: cmake --build --preset ${{ inputs.debug && 'debug' || 'release' }}
+        run: >-
+          "$AXK_PYTHON" tools/python/ci_timings.py run
+          --log "$AXK_TIMING_LOG" --phase "Build native"
+          -- cmake --build --preset ${{ inputs.debug && 'debug' || 'release' }}
 
       - name: Verify source tree remains clean
         shell: bash
@@ -757,42 +843,31 @@ def test_native_workflow_uses_official_dependency_and_incremental_build_caches()
             printf 'CI source tree is modified:\\n%s\\n' "$status" >&2
             exit 1
           fi
-
-      - name: Finalize native incremental build cache
-""" in native_platform
-    assert native_platform.index(
-        "      - name: Save native incremental build cache after failure"
-    ) > native_platform.index("      - name: Upload Linux or Windows CLI archive")
-    assert action_reference_count(workflow_with_platform, "actions/cache/save", "v6") == 5
+"""
+        in native_platform
+    )
     assert "Save vcpkg binary cache after failure" in native_platform
-    assert "Save native incremental build cache after failure" in native_platform
     assert native_platform.count("steps.configure-native.outcome == 'success'") == 1
-    assert native_platform.count("steps.finalize-native-cache.outcome == 'success'") == 1
-    assert (
-        "if: ${{ failure() && steps.finalize-native-cache.outcome == 'success' "
-        "&& steps.native-build-cache.outputs.cache-hit != 'true' }}"
-    ) in native_platform
-    assert workflow_with_platform.count("continue-on-error: true") == 5
+    assert workflow_with_platform.count("continue-on-error: true") == 4
 
 
 def test_native_workflow_recovers_only_isolated_vcpkg_tool_extraction_state() -> None:
     root = Path(__file__).resolve().parents[3]
-    native_platform = (root / ".github/workflows/native-platform.yml").read_text(
-        encoding="utf-8"
-    )
+    native_platform = (root / ".github/workflows/native-platform.yml").read_text(encoding="utf-8")
 
-    isolated_state = native_platform.split(
-        "      - name: Configure isolated vcpkg state\n", 1
-    )[1].split("      - name: Restore vcpkg binary cache\n", 1)[0]
-    assert 'cmake -E remove_directory "$job_root"' in isolated_state
-    assert 'cmake -E make_directory "$job_root/archives" "$job_root/downloads"' in isolated_state
-    assert 'echo "archives=$job_root/archives" >> "$GITHUB_OUTPUT"' in isolated_state
-    assert 'echo "VCPKG_DOWNLOADS=$job_root/downloads" >> "$GITHUB_ENV"' in isolated_state
+    isolated_state = native_platform.split("      - name: Configure isolated vcpkg state\n", 1)[
+        1
+    ].split("      - name: Restore vcpkg binary cache\n", 1)[0]
+    assert 'cmake -E remove_directory "$archives_dir"' in isolated_state
+    assert 'cmake -E remove_directory "$downloads_dir"' in isolated_state
+    assert 'cmake -E make_directory "$archives_dir" "$downloads_dir"' in isolated_state
+    assert 'echo "VCPKG_DEFAULT_BINARY_CACHE=$archives_dir" >> "$GITHUB_ENV"' in isolated_state
+    assert 'echo "VCPKG_DOWNLOADS=$downloads_dir" >> "$GITHUB_ENV"' in isolated_state
 
     configure = native_platform.split("      - name: Configure native build\n", 1)[1].split(
         "      - name: Build native targets\n", 1
     )[0]
-    assert "python tools/python/native_configure.py" in configure
+    assert '"$AXK_PYTHON" tools/python/native_configure.py' in configure
     assert '--runner-temp "$RUNNER_TEMP"' in configure
     assert '--downloads-root "$VCPKG_DOWNLOADS"' in configure
     assert '--manifest "$build_root/vcpkg-manifest-install.log"' in configure
@@ -800,45 +875,46 @@ def test_native_workflow_recovers_only_isolated_vcpkg_tool_extraction_state() ->
     assert '--github-step-summary "$GITHUB_STEP_SUMMARY"' in configure
     assert 'cmake --preset "$configuration" "${cmake_arguments[@]}"' in configure
 
-    failure_logs = native_platform.split(
-        "      - name: Print native dependency failure logs\n", 1
-    )[1].split("      - name: Upload native dependency failure logs\n", 1)[0]
-    assert failure_logs.index("vcpkg-manifest-attempt-*.log") < failure_logs.index(
-        "*-err.log"
-    )
+    failure_logs = native_platform.split("      - name: Print native dependency failure logs\n", 1)[
+        1
+    ].split("      - name: Upload native dependency failure logs\n", 1)[0]
+    assert failure_logs.index("vcpkg-manifest-attempt-*.log") < failure_logs.index("*-err.log")
     assert "*-out.log" not in failure_logs
 
 
 def test_native_workflow_builds_monorepo_desktop_packages_from_tested_servers() -> None:
     root = Path(__file__).resolve().parents[3]
-    workflow = (root / ".github/workflows/native.yml").read_text(encoding="utf-8")
-    native_platform = (root / ".github/workflows/native-platform.yml").read_text(
-        encoding="utf-8"
-    )
+    workflow = native_workflow_text(root)
+    native_platform = (root / ".github/workflows/native-platform.yml").read_text(encoding="utf-8")
     workflow_with_platform = workflow + "\n" + native_platform
-    macos_helper = (root / "tools/release/build_macos_slices.sh").read_text(
-        encoding="utf-8"
-    )
+    macos_helper = (root / "tools/release/build_macos_slices.sh").read_text(encoding="utf-8")
 
-    assert "desktop-static:" in workflow
-    assert "needs:\n      - release-tools\n      - desktop-static" in workflow
+    assert "Validate desktop sources" in workflow
+    assert "uses: ./.github/workflows/native-checks.yml" in workflow
+    assert workflow.count("    needs: checks\n") == 2
     assert action_reference_count(workflow_with_platform, "astral-sh/setup-uv", "v8.3.2") == 4
     assert (
-        workflow_with_platform.count("uv --project tools/python run python tools/python/generate_sbom.py") == 4
+        workflow_with_platform.count(
+            "uv --project tools/python run python tools/python/generate_sbom.py"
+        )
+        == 4
     )
     assert "AXKLIB_SERVER_BINARY=$server" in native_platform
     assert "AXKLIB_VERSION_METADATA_FILE=$root/version_metadata.json" in native_platform
     assert "AXKLIB_PACKAGE_BASENAME_FILE=$root/package_basename.txt" in native_platform
-    assert "pnpm version:test" in workflow
-    assert 'pnpm desktop:build -- --target "$rust_target" --no-bundle' in macos_helper
-    assert workflow_with_platform.count("pnpm desktop:build") + macos_helper.count("pnpm desktop:build") >= 4
+    assert "version:test" in workflow
+    assert "--no-bundle" not in macos_helper
+    assert "cargo +1.94 test --locked" in macos_helper
+    assert 'AXKDECK_FRONTEND_CHECKED: "1"' in native_platform
+    assert 'AXKDECK_FRONTEND_CHECKED: "1"' in workflow
+    assert workflow_with_platform.count("pnpm --dir apps/axkdeck desktop:build") == 3
     assert "pnpm tauri build" not in workflow_with_platform
     assert "--package-json" not in workflow_with_platform
     assert workflow_with_platform.count("--package-basename-file") >= 8
     assert workflow_with_platform.count("--configuration") >= 5
-    assert '--extension .deb --extension .rpm' in native_platform
-    assert '--extension .exe' in native_platform
-    assert '--extension .dmg' in workflow
+    assert "--extension .deb --extension .rpm" in native_platform
+    assert "--extension .exe" in native_platform
+    assert "--extension .dmg" in workflow
     assert "name: release-axkdeck-${{ inputs.artifact }}" in native_platform
     assert "name: release-axkdeck-macos-universal" in workflow
     assert "sdk_artifact_stem" not in workflow_with_platform
@@ -846,9 +922,9 @@ def test_native_workflow_builds_monorepo_desktop_packages_from_tested_servers() 
     assert "-DAXK_BUILD_SHARED_SDK=OFF" in native_platform
     assert "-DAXK_BUILD_SHARED_SDK=OFF" in macos_helper
     assert "pattern: release-*" in workflow
-    assert "SHA256SUMS" not in workflow
+    assert "SHA256SUMS" in workflow
     assert "combined Linux or Windows distribution" not in workflow
-    assert "pnpm desktop:build -- --target universal-apple-darwin" in workflow
+    assert "pnpm --dir apps/axkdeck desktop:build -- --target universal-apple-darwin" in workflow
     for architecture in ("x86_64", "arm64"):
         assert f'lipo "$sidecar" -verify_arch {architecture}\n' in workflow
     assert action_reference_count(workflow_with_platform, "pnpm/action-setup", "v6") == 4
@@ -884,34 +960,44 @@ def test_desktop_contract_and_rpm_inspection_are_cross_platform() -> None:
     attributes = (root / ".gitattributes").read_text(encoding="utf-8")
     prettier = json.loads((root / "apps/axkdeck/.prettierrc.json").read_text(encoding="utf-8"))
     linux_bundle = json.loads(
-        (root / "apps/axkdeck/src-tauri/tauri.linux.conf.json").read_text(
-            encoding="utf-8"
-        )
+        (root / "apps/axkdeck/src-tauri/tauri.linux.conf.json").read_text(encoding="utf-8")
     )
-    workflow = (root / ".github/workflows/native.yml").read_text(encoding="utf-8")
-    native_platform = (root / ".github/workflows/native-platform.yml").read_text(
-        encoding="utf-8"
-    )
+    workflow = native_workflow_text(root)
+    native_platform = (root / ".github/workflows/native-platform.yml").read_text(encoding="utf-8")
     workflow_with_platform = workflow + "\n" + native_platform
 
     assert "/apps/axkdeck/src/lib/generated/axklibApiV1.ts text eol=lf" in attributes
     assert prettier["endOfLine"] == "lf"
     assert linux_bundle["bundle"]["linux"]["deb"]["depends"] == [
-        "libc++1-18",
-        "libc++abi1-18",
-        "libunwind-18",
+        "libdbus-1-3",
+        "udisks2 (>= 2.7.3)",
     ]
     assert linux_bundle["bundle"]["linux"]["rpm"]["depends"] == [
-        "libcxx",
-        "llvm-libunwind",
+        "dbus-libs",
+        "udisks2",
     ]
-    assert "for command in curl wget file pkg-config patchelf rpm bsdtar dpkg-deb" in workflow_with_platform
+    assert (
+        "for command in curl wget file pkg-config patchelf rpm bsdtar dpkg-deb"
+        in workflow_with_platform
+    )
     assert 'dpkg-deb -f "$deb" Depends' in workflow_with_platform
     assert 'rpm -qp --requires "$rpm"' in workflow_with_platform
-    assert "for dependency in libcxx llvm-libunwind; do" in workflow_with_platform
+    assert 'rpm -qp --qf \'%{VERSION}\\n\' "$rpm"' in workflow_with_platform
+    assert 'rpm -qp --qf \'[%{REQUIRENAME}\\n]\' "$rpm"' in workflow_with_platform
+    assert "for dependency in dbus-libs udisks2; do" in workflow_with_platform
+    assert "grep -Eqi 'libc\\+\\+|libunwind' <<< \"$deb_dependencies\"" in workflow_with_platform
+    assert (
+        "grep -Eqi 'libcxx|libc\\+\\+|libunwind' <<< \"$rpm_dependencies\""
+        in workflow_with_platform
+    )
     assert "for capability in libwebkit2gtk-4.1.so.0 libgtk-3.so.0; do" in workflow_with_platform
+    assert "libdbus-1.so.3" not in workflow_with_platform
+    assert "'dbus-1 >= 1.10'" in native_platform
     assert 'grep -F "${capability}()"' in workflow_with_platform
     assert "webkit2gtk4.1 gtk3 libcxx llvm-libunwind" not in workflow_with_platform
+    assert "libc++1-18" not in workflow_with_platform
+    assert "libc++abi1-18" not in workflow_with_platform
+    assert "libunwind-18" not in workflow_with_platform
     assert 'rpm -Kv "$rpm"' in workflow_with_platform
     assert 'bsdtar -xf "$GITHUB_WORKSPACE/$rpm" -C "$scan/rpm"' in workflow_with_platform
     assert "rpm2cpio" not in workflow_with_platform
@@ -920,9 +1006,7 @@ def test_desktop_contract_and_rpm_inspection_are_cross_platform() -> None:
 def test_windows_desktop_bundle_uses_branded_gui_startup() -> None:
     root = Path(__file__).resolve().parents[3]
     desktop = root / "apps/axkdeck"
-    configuration = json.loads(
-        (desktop / "src-tauri/tauri.conf.json").read_text(encoding="utf-8")
-    )
+    configuration = json.loads((desktop / "src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
     windows = configuration["bundle"]["windows"]
     nsis = windows["nsis"]
 
@@ -938,12 +1022,8 @@ def test_windows_desktop_bundle_uses_branded_gui_startup() -> None:
     }
     assert nsis["installerHooks"] == "windows/webview2-consent.nsh"
 
-    installer_hook = (desktop / "src-tauri" / nsis["installerHooks"]).read_text(
-        encoding="utf-8"
-    )
-    assert (
-        "!define MUI_CUSTOMFUNCTION_GUIINIT axkdeck_webview2_consent" in installer_hook
-    )
+    installer_hook = (desktop / "src-tauri" / nsis["installerHooks"]).read_text(encoding="utf-8")
+    assert "!define MUI_CUSTOMFUNCTION_GUIINIT axkdeck_webview2_consent" in installer_hook
     assert "Function axkdeck_webview2_consent" in installer_hook
     assert "Function .onGUIInit" not in installer_hook
     assert "IfSilent" in installer_hook
@@ -976,22 +1056,15 @@ def test_windows_desktop_bundle_uses_branded_gui_startup() -> None:
 
 def test_native_workflow_transfers_macos_slices_as_run_scoped_artifacts() -> None:
     root = Path(__file__).resolve().parents[3]
-    workflow = (root / ".github/workflows/native.yml").read_text(encoding="utf-8")
-    macos_helper = (root / "tools/release/build_macos_slices.sh").read_text(
-        encoding="utf-8"
-    )
+    workflow = native_workflow_text(root)
+    macos_helper = (root / "tools/release/build_macos_slices.sh").read_text(encoding="utf-8")
 
-    slices_job = workflow.split("  macos-slices:\n", 1)[1].split(
-        "  macos-universal:\n", 1
-    )[0]
-    universal_job = workflow.split("  macos-universal:\n", 1)[1].split(
-        "  draft-release:\n", 1
-    )[0]
+    slices_job = workflow.split("  macos-slices:\n", 1)[1].split("  macos-universal:\n", 1)[0]
+    universal_job = workflow.split("  macos-universal:\n", 1)[1].split("  draft-release:\n", 1)[0]
     assert "bash tools/release/build_macos_slices.sh" in slices_job
-    slices_needs = slices_job.split("    needs:\n", 1)[1].split(
-        "    runs-on:", 1
-    )[0]
-    assert "- native-windows-arm64" in slices_needs
+    assert "    needs:" not in slices_job
+    caller = workflow.split("  macos:\n", 1)[1].split("  macos-slices:\n", 1)[0]
+    assert "needs: native-windows-arm64" in caller
     assert "name: slice-macos-x64-${{ github.run_id }}" in slices_job
     assert "name: slice-macos-arm64-${{ github.run_id }}" in slices_job
     assert "retention-days: 2" in slices_job
@@ -1012,10 +1085,8 @@ def test_native_workflow_transfers_macos_slices_as_run_scoped_artifacts() -> Non
 
 def test_workflows_use_only_the_required_self_hosted_runner_labels() -> None:
     root = Path(__file__).resolve().parents[3]
-    native_workflow = (root / ".github/workflows/native.yml").read_text(encoding="utf-8")
-    native_platform = (root / ".github/workflows/native-platform.yml").read_text(
-        encoding="utf-8"
-    )
+    native_workflow = native_workflow_text(root)
+    native_platform = (root / ".github/workflows/native-platform.yml").read_text(encoding="utf-8")
     docs_workflow = (root / ".github/workflows/publish-docs.yml").read_text(encoding="utf-8")
 
     for workflow in (native_workflow, docs_workflow):
@@ -1035,21 +1106,12 @@ def test_workflows_use_only_the_required_self_hosted_runner_labels() -> None:
 
 def test_workflows_cancel_builds_but_serialize_signing_and_publication() -> None:
     root = Path(__file__).resolve().parents[3]
-    native_workflow = (root / ".github/workflows/native.yml").read_text(encoding="utf-8")
+    native_workflow = native_workflow_text(root)
+    checks_workflow = (root / ".github/workflows/native-checks.yml").read_text(encoding="utf-8")
     docs_workflow = (root / ".github/workflows/publish-docs.yml").read_text(encoding="utf-8")
 
-    architecture = native_workflow.split("  architecture:\n", 1)[1].split(
-        "  release-tools:\n", 1
-    )[0]
-    release_tools = native_workflow.split("  release-tools:\n", 1)[1].split(
-        "  desktop-static:\n", 1
-    )[0]
-    desktop_static = native_workflow.split("  desktop-static:\n", 1)[1].split(
-        "  native-linux-x64:\n", 1
-    )[0]
-    native_platform = (root / ".github/workflows/native-platform.yml").read_text(
-        encoding="utf-8"
-    )
+    checks_job = checks_workflow.split("  checks:\n", 1)[1]
+    native_platform = (root / ".github/workflows/native-platform.yml").read_text(encoding="utf-8")
     native_linux_x64 = native_workflow.split("  native-linux-x64:\n", 1)[1].split(
         "  native-windows-x64:\n", 1
     )[0]
@@ -1071,26 +1133,23 @@ def test_workflows_cancel_builds_but_serialize_signing_and_publication() -> None
     draft_release = native_workflow.split("  draft-release:\n", 1)[1]
 
     for cancelable_job in (
-        architecture,
-        release_tools,
-        desktop_static,
+        checks_job,
         native_platform,
-        macos_slices,
     ):
         assert "concurrency:" in cancelable_job
         assert "cancel-in-progress: true" in cancelable_job
-    assert "native-${{ inputs.artifact }}-${{ github.ref }}" in native_platform
+    assert (
+        "native-${{ github.workflow }}-${{ inputs.artifact }}-${{ github.ref }}" in native_platform
+    )
     assert "needs: native-linux-x64" in native_windows_x64
     assert "needs: native-linux-arm64" in native_windows_arm64
-    assert "needs:\n      - release-tools\n      - desktop-static" in native_linux_x64
-    assert "needs:\n      - release-tools\n      - desktop-static" in native_linux_arm64
+    assert "needs: checks" in native_linux_x64
+    assert "needs: checks" in native_linux_arm64
     assert "needs:\n      - macos-slices" in macos_universal
     assert "native-windows-x64" not in macos_universal.split("runs-on:", 1)[0]
-    assert (
-        "needs:\n      - native-windows-x64\n      - macos-universal"
-        in draft_release
-    )
+    assert "needs:\n      - native-windows-x64\n      - macos" in draft_release
     assert "group: native-macos-signing" in macos_universal
+    assert "cancel-in-progress: false" in macos_slices
     assert "cancel-in-progress: false" in macos_universal
     assert "group: native-draft-release" in draft_release
     assert "cancel-in-progress: false" in draft_release
@@ -1100,16 +1159,12 @@ def test_workflows_cancel_builds_but_serialize_signing_and_publication() -> None
 
 def test_windows_and_macos_self_hosted_preflights_are_explicit() -> None:
     root = Path(__file__).resolve().parents[3]
-    workflow = (root / ".github/workflows/native.yml").read_text(encoding="utf-8")
-    native_job = (root / ".github/workflows/native-platform.yml").read_text(
-        encoding="utf-8"
-    )
-    macos_slices = workflow.split("  macos-slices:\n", 1)[1].split(
-        "  macos-universal:\n", 1
-    )[0]
+    workflow = native_workflow_text(root)
+    native_job = (root / ".github/workflows/native-platform.yml").read_text(encoding="utf-8")
+    macos_slices = workflow.split("  macos-slices:\n", 1)[1].split("  macos-universal:\n", 1)[0]
 
-    assert "actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0" in workflow
-    assert 'python-version: "3.13.14"' in workflow
+    assert "actions/setup-python@" not in workflow
+    assert "python-version:" not in workflow
     assert "name: Expose Git Bash to subsequent steps" in native_job
     assert "shell: powershell" in native_job
     assert "Get-Command git.exe" in native_job
@@ -1118,7 +1173,7 @@ def test_windows_and_macos_self_hosted_preflights_are_explicit() -> None:
     assert "Split-Path $bash -Parent | Out-File" in native_job
     assert "& $bash --version" in native_job
     assert "$bash.Source" not in native_job
-    assert "python -c \"import platform,sys;" in native_job
+    assert "name: Verify preinstalled Windows Python" not in native_job
     assert "name: Verify preinstalled Linux C++23 toolchain" in native_job
     assert "apt.llvm.org" not in native_job
     assert "apt-get" not in native_job
@@ -1139,35 +1194,33 @@ def test_windows_and_macos_self_hosted_preflights_are_explicit() -> None:
     assert "${{ runner.temp }}/cargo-home/registry" in native_job
     assert "~/.cargo/registry" not in native_job
     assert native_job.index("name: Verify preinstalled Linux C++23 toolchain") < native_job.index(
-        "name: Fingerprint native toolchain"
+        "name: Configure sccache"
     )
     assert native_job.index(
         "name: Verify preinstalled Linux desktop packaging toolchain"
-    ) < native_job.index("name: Fingerprint native toolchain")
+    ) < native_job.index("name: Configure sccache")
     assert "DEVELOPER_DIR: /Applications/Xcode.app/Contents/Developer" in macos_slices
     assert 'MACOSX_DEPLOYMENT_TARGET: "13.3"' in macos_slices
     assert 'MACOSX_DEPLOYMENT_TARGET: "10.15"' not in workflow
-    assert 'xcrun --sdk macosx clang -arch x86_64' in macos_slices
+    assert "xcrun --sdk macosx clang -arch x86_64" in macos_slices
     assert '/usr/bin/arch -x86_64 "$verification_binary"' in macos_slices
 
     desktop_configuration = json.loads(
         (root / "apps/axkdeck/src-tauri/tauri.conf.json").read_text(encoding="utf-8")
     )
     assert desktop_configuration["bundle"]["macOS"]["minimumSystemVersion"] == "13.3"
-    assert 'Print :LSMinimumSystemVersion' in workflow
+    assert "Print :LSMinimumSystemVersion" in workflow
     assert 'xcrun vtool -show-build -arch "$architecture" "$binary"' in workflow
 
-    linux_toolchain = (
-        root / "library/cmake/toolchains/LinuxClang18Libcxx.cmake"
-    ).read_text(encoding="utf-8")
+    linux_toolchain = (root / "library/cmake/toolchains/LinuxClang18Libcxx.cmake").read_text(
+        encoding="utf-8"
+    )
     assert "find_program(AXK_CLANG_18 clang-18 REQUIRED)" in linux_toolchain
     assert "find_program(AXK_CLANGXX_18 clang++-18 REQUIRED)" in linux_toolchain
     assert 'set(CMAKE_CXX_FLAGS_INIT "-stdlib=libc++")' in linux_toolchain
     assert "-nostdlib++" not in linux_toolchain
     for triplet_name in ("x64-linux-axk.cmake", "arm64-linux-axk.cmake"):
-        triplet = (
-            root / "library/cmake/triplets" / triplet_name
-        ).read_text(encoding="utf-8")
+        triplet = (root / "library/cmake/triplets" / triplet_name).read_text(encoding="utf-8")
         assert "VCPKG_CHAINLOAD_TOOLCHAIN_FILE" in triplet
         assert "../toolchains/LinuxClang18Libcxx.cmake" in triplet
     assert "NINJA_EXE=" in native_job
@@ -1178,38 +1231,25 @@ def test_windows_and_macos_self_hosted_preflights_are_explicit() -> None:
     assert "-DVCPKG_OVERLAY_TRIPLETS=${{ github.workspace }}" not in native_job
 
 
-def test_self_hosted_tool_jobs_do_not_depend_on_runner_node_or_python() -> None:
+def test_self_hosted_tool_jobs_provision_node_and_reuse_runner_python() -> None:
     root = Path(__file__).resolve().parents[3]
-    workflow = (root / ".github/workflows/native.yml").read_text(encoding="utf-8")
-    release_tools = workflow.split("  release-tools:\n", 1)[1].split(
-        "  desktop-static:\n", 1
-    )[0]
-    desktop_static = workflow.split("  desktop-static:\n", 1)[1].split(
-        "  native-linux-x64:\n", 1
-    )[0]
-    native = (root / ".github/workflows/native-platform.yml").read_text(
-        encoding="utf-8"
-    )
-    macos_slices = workflow.split("  macos-slices:\n", 1)[1].split(
-        "  macos-universal:\n", 1
-    )[0]
-    macos_universal = workflow.split("  macos-universal:\n", 1)[1].split(
-        "  draft-release:\n", 1
-    )[0]
+    workflow = native_workflow_text(root)
+    checks_job = (root / ".github/workflows/native-checks.yml").read_text(encoding="utf-8")
+    native = (root / ".github/workflows/native-platform.yml").read_text(encoding="utf-8")
+    macos_slices = workflow.split("  macos-slices:\n", 1)[1].split("  macos-universal:\n", 1)[0]
+    macos_universal = workflow.split("  macos-universal:\n", 1)[1].split("  draft-release:\n", 1)[0]
 
-    setup_python = "actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97"
     setup_uv = "astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990"
-    raw_python = "python tools/python/release_metadata.py release-target"
-    assert setup_python in release_tools
-    assert 'python-version: "3.13.14"' in release_tools
-    assert release_tools.index(setup_python) < release_tools.index(setup_uv)
-    assert release_tools.index(setup_python) < release_tools.index(raw_python)
+    raw_python = "python3 tools/python/release_metadata.py release-target"
+    assert "actions/setup-python@" not in checks_job
+    assert "python-version:" not in checks_job
+    assert checks_job.index(setup_uv) < checks_job.index(raw_python)
 
     node_then_pnpm = re.compile(
-        r"      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6\n"
+        r"      - (?:if: inputs\.run_static_checks\n        )?uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6\n"
         r"        with:\n"
         r"          node-version: 22\n\n?"
-        r"      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6\n"
+        r"      - (?:if: inputs\.run_static_checks\n        )?uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6\n"
         r"        with:\n"
         r"          version: 10\.15\.1\n"
         r"(?:          # @pnpm/exe does not provide a usable native executable for Windows ARM64\.\n)?"
@@ -1218,7 +1258,7 @@ def test_self_hosted_tool_jobs_do_not_depend_on_runner_node_or_python() -> None:
         r"          cache_dependency_path: apps/axkdeck/pnpm-lock\.yaml"
     )
     desktop_jobs = (
-        (desktop_static, "true"),
+        (checks_job, "true"),
         (native, "${{ runner.os != 'Windows' || runner.arch != 'ARM64' }}"),
         (macos_slices, "true"),
         (macos_universal, "true"),
@@ -1232,10 +1272,8 @@ def test_self_hosted_tool_jobs_do_not_depend_on_runner_node_or_python() -> None:
 
 def test_macos_signing_uses_persistent_runner_state_without_credential_secrets() -> None:
     root = Path(__file__).resolve().parents[3]
-    workflow = (root / ".github/workflows/native.yml").read_text(encoding="utf-8")
-    universal_job = workflow.split("  macos-universal:\n", 1)[1].split(
-        "  draft-release:\n", 1
-    )[0]
+    workflow = native_workflow_text(root)
+    universal_job = workflow.split("  macos-universal:\n", 1)[1].split("  draft-release:\n", 1)[0]
 
     for obsolete in (
         "P12_BASE64",
@@ -1249,25 +1287,23 @@ def test_macos_signing_uses_persistent_runner_state_without_credential_secrets()
         assert obsolete not in workflow
     assert "$HOME/Library/Keychains/login.keychain-db" in universal_job
     assert "$HOME/.config/developer-id-signing/login-keychain-password" in universal_job
-    assert "python tools/python/macos_signing.py" in universal_job
+    assert "python3 tools/python/macos_signing.py" in universal_job
     assert "exactly one Developer ID Application" in universal_job
     assert "security list-keychains -d user -s" in universal_job
     assert "codesign --force --timestamp --options runtime" in universal_job
     assert "macos-signing-verification" in universal_job
     assert "APPLE_SIGNING_IDENTITY: ${{ steps.signing.outputs.fingerprint }}" in universal_job
-    assert "printf 'keychain=%s\\n' \"$signing_keychain\" >> \"$GITHUB_OUTPUT\"" in universal_job
+    assert 'printf \'keychain=%s\\n\' "$signing_keychain" >> "$GITHUB_OUTPUT"' in universal_job
     assert "- name: Preflight persistent macOS notarization profile" in universal_job
-    assert universal_job.count("--keychain-profile \"$NOTARY_PROFILE\"") == 3
-    assert universal_job.count("--keychain \"$SIGNING_KEYCHAIN\"") == 3
+    assert universal_job.count('--keychain-profile "$NOTARY_PROFILE"') == 3
+    assert universal_job.count('--keychain "$SIGNING_KEYCHAIN"') == 3
     assert "${RUNNER_NAME:-unknown}" in universal_job
 
 
 def test_native_workflow_notarizes_and_verifies_the_uploaded_macos_dmg() -> None:
     root = Path(__file__).resolve().parents[3]
-    workflow = (root / ".github/workflows/native.yml").read_text(encoding="utf-8")
-    universal_job = workflow.split("  macos-universal:\n", 1)[1].split(
-        "  draft-release:\n", 1
-    )[0]
+    workflow = native_workflow_text(root)
+    universal_job = workflow.split("  macos-universal:\n", 1)[1].split("  draft-release:\n", 1)[0]
 
     stage = universal_job.index("- name: Stage universal macOS desktop release package")
     notarize = universal_job.index("- name: Notarize and staple universal macOS desktop DMG")
@@ -1295,7 +1331,7 @@ def test_native_workflow_notarizes_and_verifies_the_uploaded_macos_dmg() -> None
 
 def test_macos_lipo_verifies_each_architecture_in_a_separate_invocation() -> None:
     root = Path(__file__).resolve().parents[3]
-    workflow = (root / ".github/workflows/native.yml").read_text(encoding="utf-8")
+    workflow = native_workflow_text(root)
     checks: dict[str, list[str]] = {}
     for line in workflow.splitlines():
         if line.strip().startswith("lipo ") and "-verify_arch" in line:
@@ -1321,21 +1357,18 @@ def test_desktop_release_keeps_host_macros_unstripped_without_changing_app_profi
     release = manifest["profile"]["release"]
     assert release.get("build-override", {}).get("strip") is False
     assert release["strip"] is True
-    assert release["lto"] is True
+    assert release["lto"] == "thin"
+    assert release["codegen-units"] == 4
     assert release["opt-level"] == "s"
-    assert manifest["package"]["rust-version"] == "1.85"
+    assert manifest["package"]["rust-version"] == "1.94"
 
 
 def test_native_workflow_builds_tests_and_packages_server_on_every_release_target() -> None:
     root = Path(__file__).resolve().parents[3]
-    workflow = (root / ".github/workflows/native.yml").read_text(encoding="utf-8")
-    native_platform = (root / ".github/workflows/native-platform.yml").read_text(
-        encoding="utf-8"
-    )
+    workflow = native_workflow_text(root)
+    native_platform = (root / ".github/workflows/native-platform.yml").read_text(encoding="utf-8")
     workflow_with_platform = workflow + "\n" + native_platform
-    macos_helper = (root / "tools/release/build_macos_slices.sh").read_text(
-        encoding="utf-8"
-    )
+    macos_helper = (root / "tools/release/build_macos_slices.sh").read_text(encoding="utf-8")
 
     for target in ("Linux x64", "Linux ARM64", "Windows x64", "Windows ARM64"):
         assert f"name: {target}" in workflow
@@ -1345,17 +1378,23 @@ def test_native_workflow_builds_tests_and_packages_server_on_every_release_targe
     assert "build_slice x86_64 x64-osx-axk macos-x64" in macos_helper
     assert "build_slice arm64 arm64-osx-axk macos-arm64" in macos_helper
     assert (
-        'ctest --test-dir "$build_directory" --output-on-failure '
-        "--label-exclude server-smoke"
+        'ctest --test-dir "$build_directory" --parallel "$build_jobs" --output-on-failure --label-exclude server-smoke'
     ) in macos_helper
     assert '/usr/bin/arch -x86_64 "$ctest_path"' not in macos_helper
     assert macos_helper.index("--profile server --output") < macos_helper.index(
-        'ctest --test-dir "$build_directory" --output-on-failure '
-        "--label-exclude server-smoke"
+        'ctest --test-dir "$build_directory" --parallel "$build_jobs" --output-on-failure --label-exclude server-smoke'
     )
     assert "-DAXK_BUILD_SERVER=ON" in workflow_with_platform
-    assert 'cmake --install "$root" --prefix "$scan/server" --component server' in workflow_with_platform
-    assert 'python tools/python/inspect_package.py "$scan/server"' in workflow_with_platform
+    assert (
+        'cmake --install "$root" --prefix "$scan/server" --component server'
+        in workflow_with_platform
+    )
+    assert '"$AXK_PYTHON" tools/python/inspect_package.py "$scan/server"' in workflow_with_platform
+    assert (
+        '"$AXK_PYTHON" tools/python/inspect_package.py "$root" \\\n'
+        "              --allow-library usr/lib/axkdeck/gstreamer-1.0/libgsttauriasset.so"
+        in native_platform
+    )
     assert "release_server_smoke.py" not in workflow_with_platform
     assert "release_server_smoke.py" not in macos_helper
     assert "build/tmp/universal/bin/axklib-server" in workflow_with_platform
@@ -1369,23 +1408,18 @@ def test_native_workflow_builds_tests_and_packages_server_on_every_release_targe
 
 def test_release_workflow_excludes_server_smoke_tests_but_keeps_them_registered() -> None:
     root = Path(__file__).resolve().parents[3]
-    workflow = (root / ".github/workflows/native.yml").read_text(encoding="utf-8")
-    native_platform = (root / ".github/workflows/native-platform.yml").read_text(
-        encoding="utf-8"
-    )
+    workflow = native_workflow_text(root)
+    native_platform = (root / ".github/workflows/native-platform.yml").read_text(encoding="utf-8")
     workflow_with_platform = workflow + "\n" + native_platform
-    macos_helper = (root / "tools/release/build_macos_slices.sh").read_text(
-        encoding="utf-8"
-    )
+    macos_helper = (root / "tools/release/build_macos_slices.sh").read_text(encoding="utf-8")
     server_cmake = (root / "apps/server/CMakeLists.txt").read_text(encoding="utf-8")
 
     assert (
-        "ctest --preset ${{ inputs.debug && 'debug' || 'release' }} "
-        "--label-exclude server-smoke"
+        "-- ctest --preset ${{ inputs.debug && 'debug' || 'release' }} \\\n"
+        '              --parallel "$ctest_jobs" --output-on-failure --label-exclude server-smoke'
     ) in workflow_with_platform
     assert (
-        'ctest --test-dir "$build_directory" --output-on-failure '
-        "--label-exclude server-smoke"
+        'ctest --test-dir "$build_directory" --parallel "$build_jobs" --output-on-failure --label-exclude server-smoke'
     ) in macos_helper
     for test_name in (
         "Server.LoopbackIntegration",
@@ -1420,28 +1454,17 @@ def test_macos_sdk_consumer_tests_preserve_slice_configuration() -> None:
 def test_release_tests_preserve_linux_abi_and_translate_macos_intel_discovery() -> None:
     root = Path(__file__).resolve().parents[3]
     library_cmake = (root / "library/CMakeLists.txt").read_text(encoding="utf-8")
-    build_tree_consumer = (
-        root / "library/cmake/RunBuildTreeConsumerTest.cmake"
-    ).read_text(encoding="utf-8")
-    installed_consumer = (root / "library/cmake/RunConsumerTest.cmake").read_text(
+    build_tree_consumer = (root / "library/cmake/RunBuildTreeConsumerTest.cmake").read_text(
         encoding="utf-8"
     )
-    export_check = (root / "library/cmake/CheckSdkExports.cmake").read_text(
-        encoding="utf-8"
-    )
-    macos_helper = (root / "tools/release/build_macos_slices.sh").read_text(
-        encoding="utf-8"
-    )
+    installed_consumer = (root / "library/cmake/RunConsumerTest.cmake").read_text(encoding="utf-8")
+    export_check = (root / "library/cmake/CheckSdkExports.cmake").read_text(encoding="utf-8")
+    macos_helper = (root / "tools/release/build_macos_slices.sh").read_text(encoding="utf-8")
 
-    assert '"-DAXK_CHAINLOAD_TOOLCHAIN_FILE=${VCPKG_CHAINLOAD_TOOLCHAIN_FILE}"' in (
-        library_cmake
-    )
-    assert '"-DCMAKE_TOOLCHAIN_FILE=${AXK_CHAINLOAD_TOOLCHAIN_FILE}"' in (
-        build_tree_consumer
-    )
+    assert '"-DAXK_CHAINLOAD_TOOLCHAIN_FILE=${VCPKG_CHAINLOAD_TOOLCHAIN_FILE}"' in (library_cmake)
+    assert '"-DCMAKE_TOOLCHAIN_FILE=${AXK_CHAINLOAD_TOOLCHAIN_FILE}"' in (build_tree_consumer)
     assert (
-        '"-DAXK_VCPKG_CHAINLOAD_TOOLCHAIN_FILE=${VCPKG_CHAINLOAD_TOOLCHAIN_FILE}"'
-        in library_cmake
+        '"-DAXK_VCPKG_CHAINLOAD_TOOLCHAIN_FILE=${VCPKG_CHAINLOAD_TOOLCHAIN_FILE}"' in library_cmake
     )
     assert (
         '"-DVCPKG_CHAINLOAD_TOOLCHAIN_FILE=${AXK_VCPKG_CHAINLOAD_TOOLCHAIN_FILE}"'
@@ -1449,6 +1472,15 @@ def test_release_tests_preserve_linux_abi_and_translate_macos_intel_discovery() 
     )
     assert "(__bss_start|_edata|_end)" in export_check
     assert "gtest_discover_tests(axk_core_tests DISCOVERY_TIMEOUT 30)" in library_cmake
+    for relative in (
+        "apps/application/CMakeLists.txt",
+        "apps/server/CMakeLists.txt",
+        "apps/cli/CMakeLists.txt",
+    ):
+        cmake_text = (root / relative).read_text(encoding="utf-8")
+        for line in cmake_text.splitlines():
+            if "gtest_discover_tests(" in line:
+                assert "DISCOVERY_TIMEOUT" in line, (relative, line)
     assert 'if [[ "$architecture" == "x86_64" ]]' in macos_helper
     assert (
         'configure_arguments+=("-DCMAKE_CROSSCOMPILING_EMULATOR=/usr/bin/arch;-x86_64")'
@@ -1460,16 +1492,18 @@ def test_release_tests_preserve_linux_abi_and_translate_macos_intel_discovery() 
 
 def test_native_workflow_checks_contract_and_generates_source_aware_server_sbom() -> None:
     root = Path(__file__).resolve().parents[3]
-    workflow = (root / ".github/workflows/native.yml").read_text(encoding="utf-8")
-    native_platform = (root / ".github/workflows/native-platform.yml").read_text(
-        encoding="utf-8"
-    )
+    workflow = native_workflow_text(root)
+    native_platform = (root / ".github/workflows/native-platform.yml").read_text(encoding="utf-8")
     workflow_with_platform = workflow + "\n" + native_platform
 
     assert "tools/python/openapi_compat.py" not in workflow_with_platform
     assert "openapi-v1.compatibility.json" not in workflow_with_platform
-    assert "pnpm contract:check" in workflow_with_platform
-    assert '--package-basename-file "$root/package_basename.txt" --profile server' in workflow_with_platform
+    assert "contract:check" in workflow_with_platform
+    assert 'pnpm --dir apps/axkdeck "$check"' in workflow_with_platform
+    assert (
+        '--package-basename-file "$root/package_basename.txt" --profile server'
+        in workflow_with_platform
+    )
     assert '--output "$root/axklib-server.spdx.json"' in workflow_with_platform
 
 
@@ -1479,8 +1513,8 @@ def test_docs_workflow_renders_mermaid_and_publishes_one_pages_artifact() -> Non
 
     assert "actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7" in workflow
     assert "runs-on: [self-hosted, Linux, X64, jammy, docker]" in workflow
-    assert "actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0" in workflow
-    assert 'python-version: "3.13.14"' in workflow
+    assert "actions/setup-python@" not in workflow
+    assert "python-version:" not in workflow
     assert 'node-version: "24"' in workflow
     assert "npm ci" in workflow
     assert "name: Verify Mermaid browser runtime" in workflow
@@ -1498,7 +1532,12 @@ def test_docs_workflow_renders_mermaid_and_publishes_one_pages_artifact() -> Non
     assert workflow.index("name: Verify Mermaid browser runtime") < workflow.index(
         "name: Build documentation"
     )
-    assert workflow.count("actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5") == 1
+    assert (
+        workflow.count(
+            "actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5"
+        )
+        == 1
+    )
     assert workflow.count("actions/deploy-pages@cd2ce8fcbc39b97be8ca5fce6e763baed58fa128 # v5") == 1
 
 
@@ -1536,12 +1575,18 @@ def test_docs_publish_checked_in_openapi_with_pinned_redoc(tmp_path: Path) -> No
     assert (site / "assets/openapi/openapi-v1.json").read_bytes() == source.read_bytes()
     assert (site / "assets/openapi/redoc.standalone.js").read_bytes() == renderer.read_bytes()
     standalone_reference = (site / "openapi/index.html").read_text(encoding="utf-8")
-    assert '<meta name="viewport" content="width=device-width, initial-scale=1">' in standalone_reference
+    assert (
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        in standalone_reference
+    )
     assert '<div id="redoc-container"></div>' in standalone_reference
     assert 'src="../assets/openapi/redoc.standalone.js"' in standalone_reference
     assert 'env: { NODE_ENV: "production" }' in standalone_reference
     assert 'cwd: () => "/"' in standalone_reference
-    assert 'const openApiSpecification = {"openapi":"3.1.0","info":{"title":"test"}};' in standalone_reference
+    assert (
+        'const openApiSpecification = {"openapi":"3.1.0","info":{"title":"test"}};'
+        in standalone_reference
+    )
     assert "Redoc.init(\n      openApiSpecification," in standalone_reference
     assert '"../assets/openapi/openapi-v1.json"' not in standalone_reference
     assert "Redoc.init" in standalone_reference

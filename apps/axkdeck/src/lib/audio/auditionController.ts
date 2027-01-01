@@ -1,6 +1,6 @@
 import { audioDiagnosticsEnabled, reportDiagnostic, type DiagnosticLevel } from '../diagnostics';
 import { AxklibApiError } from '../httpApiClient';
-import type { ImageTransport } from '../transport';
+import type { AudioIdentity, ImageTransport } from '../transport';
 import { userFacingMessage } from '../userFacingMessage';
 import { AuditionAssetStore, isAbortError } from './auditionAssetStore';
 import { initialPlaybackFrame, playbackFrameAtTime, playbackOffsetSeconds } from './playbackTimeline';
@@ -24,6 +24,7 @@ import type {
     ScheduledSequenceSegment,
 } from './auditionPlaybackState';
 import { HeldVoices, type PrepareVoices } from './heldVoices';
+import { sameAudioIdentity } from './audioIdentity';
 
 export type {
     AuditionControllerOptions,
@@ -45,7 +46,7 @@ function newPlaybackId(): string {
 }
 
 function defaultDiagnosticSink({ event, level, ...fields }: AuditionDiagnosticEvent): void {
-    reportDiagnostic(event, fields, level);
+    reportDiagnostic(event, { ...fields, source: 'audio' }, level === 'info' ? 'debug' : level);
 }
 
 export class AuditionController {
@@ -69,9 +70,7 @@ export class AuditionController {
         this.assets = new AuditionAssetStore(transport, (run, event, fields) => this.emit(run, event, fields), options);
         this.voices = new HeldVoices(
             () => this.ensureContext().context,
-            () => {
-                void this.stop();
-            },
+            () => void this.stop(),
             update,
         );
     }
@@ -79,8 +78,12 @@ export class AuditionController {
     playVoices(sessionId: number, objectId: string, token: string, prepare: PrepareVoices): Promise<void> {
         return this.voices.play(sessionId, objectId, token, prepare);
     }
-    releaseVoices(token: string): void {
-        this.voices.stop(token);
+    releaseVoices(token?: string, immediate = false): void {
+        if (immediate) this.voices.stop(token);
+        else if (token) this.voices.release(token);
+    }
+    unlock(): void {
+        this.voices.unlock();
     }
 
     async prefetch(sessionId: number, objectId: string): Promise<void> {
@@ -93,6 +96,10 @@ export class AuditionController {
                 reportDiagnostic('audio_prefetch_failed', { objectId, message: String(error) }, 'warn');
             }
         }
+    }
+
+    cancelPrefetch(): void {
+        this.assets.cancelSpeculative();
     }
 
     async play(
@@ -110,6 +117,7 @@ export class AuditionController {
         objectIds: readonly string[],
         oncomplete: (result: AuditionSequenceResult) => void = () => undefined,
         sequenceObjectId?: string,
+        sequenceLabel = 'Sample Bank',
     ): void {
         const sequenceGeneration = ++this.sequenceGeneration;
         this.cancelSequenceCompletion();
@@ -124,7 +132,7 @@ export class AuditionController {
             this.settleSequence(sequenceGeneration, { status: 'completed', playedCount: 0, skippedCount: 0 });
             return;
         }
-        void this.prepareAndStartSequence(sessionId, objectIds, sequenceGeneration, sequenceObjectId);
+        void this.prepareAndStartSequence(sessionId, objectIds, sequenceGeneration, sequenceObjectId, sequenceLabel);
     }
 
     private async prepareAndStartSequence(
@@ -132,11 +140,13 @@ export class AuditionController {
         objectIds: readonly string[],
         sequenceGeneration: number,
         sequenceObjectId?: string,
+        sequenceLabel = 'Sample Bank',
     ): Promise<void> {
         const generation = ++this.generation;
         this.assets.cancelActiveRequest();
         this.releaseActive('replaced');
         this.releaseSequence('replaced');
+        this.voices.stop();
         const firstObjectId = objectIds[0]!;
         const run: PlaybackRun = {
             id: newPlaybackId(),
@@ -151,10 +161,11 @@ export class AuditionController {
 
         let failedObjectId = firstObjectId;
         try {
+            const identity = { ...this.transport.audioIdentity(sessionId) };
             const output = this.ensureContext();
             const context = output.context;
             const resumed = this.resumeContext(output, run);
-            const loading = this.assets.loadSequence(sessionId, objectIds, context, run);
+            const loading = this.assets.loadSequence(sessionId, objectIds, context, run, sequenceLabel);
             const [, entries] = await Promise.all([resumed, loading]);
             this.assets.finishRequest();
             if (generation !== this.generation || sequenceGeneration !== this.sequenceGeneration) return;
@@ -164,7 +175,8 @@ export class AuditionController {
                 decodedBytes: retainedDecodedBytes,
                 preparationDurationMs: Math.round(monotonicNow() - run.startedAt),
             });
-            this.startSequence(entries, run, context, sequenceGeneration);
+            this.assertAudioIdentity(sessionId, identity);
+            this.startSequence(entries, run, context, sequenceGeneration, sequenceLabel);
         } catch (error) {
             if (
                 generation !== this.generation ||
@@ -212,6 +224,7 @@ export class AuditionController {
         this.assets.cancelActiveRequest(requestKey);
         this.releaseActive('replaced');
         this.releaseSequence('replaced');
+        this.voices.stop();
         const run: PlaybackRun = {
             id: newPlaybackId(),
             objectId,
@@ -222,9 +235,10 @@ export class AuditionController {
         this.run = run;
         this.assets.beginRequest(requestKey);
         this.emit(run, 'playback_requested', { sessionId });
-        this.update({ objectId, status: 'preparing', playheadFrame: 0 });
+        this.update({ objectId, status: 'preparing', playheadFrame: 0, ...(prepare ? { draft: true } : {}) });
 
         try {
+            const identity = { ...this.transport.audioIdentity(sessionId) };
             const output = this.ensureContext();
             const context = output.context;
             // Resume synchronously from the click handler before any network await.
@@ -234,14 +248,22 @@ export class AuditionController {
                 : this.assets.load(sessionId, objectId, context, false, run);
             let [, entry] = await Promise.all([resumed, loaded]);
             if (generation !== this.generation) return;
+            this.assertAudioIdentity(sessionId, identity);
             // An oversized speculative request may finish just as an explicit play promotes it.
             if (!entry) entry = await this.assets.load(sessionId, objectId, context, false, run);
             if (generation !== this.generation || !entry) return;
             this.assets.finishRequest();
+            this.assertAudioIdentity(sessionId, identity);
             this.startPlayback(entry, initialPlaybackFrame(entry.descriptor), run, context);
         } catch (error) {
             if (generation !== this.generation || isAbortError(error)) return;
             await this.fail(error, objectId, run);
+        }
+    }
+
+    private assertAudioIdentity(sessionId: number, expected: AudioIdentity): void {
+        if (!sameAudioIdentity(expected, this.transport.audioIdentity(sessionId))) {
+            throw new Error('Audio document changed before playback could start.');
         }
     }
 
@@ -264,6 +286,7 @@ export class AuditionController {
         if (run) this.emit(run, 'playback_stop_requested');
         this.releaseActive('stopped');
         this.releaseSequence('stopped');
+        this.voices.stop();
         this.run = undefined;
         this.update({ objectId: null, status: 'idle', playheadFrame: 0 });
     }
@@ -400,10 +423,10 @@ export class AuditionController {
         run: PlaybackRun,
         context: AudioContext,
         completionGeneration: number,
+        sequenceLabel = 'Sample Bank',
     ): void {
-        if (context !== this.context || context.state === 'closed') {
-            throw new Error('Audio output became unavailable before Sample Bank playback started');
-        }
+        if (context !== this.context || context.state === 'closed')
+            throw new Error(`Audio output became unavailable before ${sequenceLabel} playback started`);
         const gain = context.createGain();
         gain.connect(context.destination);
         const sequenceStart = context.currentTime + startLeadSeconds;
@@ -417,9 +440,8 @@ export class AuditionController {
         let loopedMemberCount = 0;
         let extendedMemberCount = 0;
         const segments = entries.map((entry) => {
-            if (!Number.isFinite(entry.buffer.duration) || entry.buffer.duration <= 0) {
-                throw new Error('Sample Bank member duration is invalid');
-            }
+            if (!Number.isFinite(entry.buffer.duration) || entry.buffer.duration <= 0)
+                throw new Error(`${sequenceLabel} member duration is invalid`);
             const source = context.createBufferSource();
             source.buffer = entry.buffer;
             const schedule = planDirectPlayback(entry.descriptor, entry.buffer.duration, 'interactive');

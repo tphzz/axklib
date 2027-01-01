@@ -81,6 +81,31 @@ export class ProgramDraft {
     baselineValue(key: string): EditorValue | undefined {
         return this.baseline[key];
     }
+    get baselineValues(): EditorValues {
+        return { ...this.baseline };
+    }
+    get allDefinitions(): DraftAssignment[] {
+        return this.definitions.map((row) => ({ ...row }));
+    }
+    restoreProgramSnapshot(
+        baseline: EditorValues,
+        storedValues: EditorValues,
+        definitions: DraftAssignment[],
+        original?: StoredAssignment[],
+    ): void {
+        this.original = original;
+        this.definitions = definitions.map((row) => ({ ...row }));
+        this.nextId = Math.max(-1, ...this.definitions.map((row) => row.id)) + 1;
+        this.baseline = { ...baseline };
+        this.storedValues = { ...storedValues };
+        this.changed = Object.fromEntries(
+            Object.entries(storedValues).filter(([key, value]) => baseline[key] !== value),
+        );
+        this.past = [];
+        this.future = [];
+        this.gesture = null;
+        this.revision++;
+    }
 
     patch(values: EditorValues): void {
         const delta: Delta = {};

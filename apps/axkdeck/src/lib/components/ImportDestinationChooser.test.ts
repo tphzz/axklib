@@ -1,3 +1,4 @@
+import { selectValue } from '../../test/selectControl';
 /// <reference types="node" />
 
 import { readFileSync } from 'node:fs';
@@ -42,6 +43,14 @@ function props(overrides: Record<string, unknown> = {}) {
 }
 
 describe('ImportDestinationChooser', () => {
+    it('scopes the compact segmented geometry to the audio-import context', async () => {
+        const result = render(ImportDestinationChooser, { props: props() });
+        const group = screen.getByRole('group', { name: 'Destination volume type' });
+        expect(group.classList).not.toContain('dialog-segmented-control--compact');
+        await result.rerender({ ...props(), compact: true });
+        expect(group.classList).toContain('dialog-segmented-control--compact');
+        expect(screen.getByRole('combobox', { name: 'Destination volume' })).toBeTruthy();
+    });
     it('keeps unsupported destination modes visible and disabled', async () => {
         const onmode = vi.fn();
         render(ImportDestinationChooser, {
@@ -141,7 +150,7 @@ describe('ImportDestinationChooser', () => {
         });
 
         const partition = screen.getByRole('combobox', { name: 'Destination partition' });
-        await fireEvent.change(partition, { target: { value: '0' } });
+        await selectValue(partition, '0');
         expect(onpartition).toHaveBeenCalledWith(0);
 
         const volume = screen.getByRole('combobox', { name: 'Destination volume' }) as HTMLInputElement;
@@ -155,9 +164,7 @@ describe('ImportDestinationChooser', () => {
         });
 
         expect(screen.getByRole('textbox', { name: 'New volume name' }).classList).toContain('dialog-field-control');
-        expect(screen.getByRole('combobox', { name: 'Destination partition' }).classList).toContain(
-            'dialog-field-control',
-        );
+        expect(screen.getByRole('combobox', { name: 'Destination partition' }).classList).toContain('select-control');
     });
 
     it('uses the shared compact dialog typography and dark autocomplete palette', async () => {
@@ -178,16 +185,18 @@ describe('ImportDestinationChooser', () => {
         const listRule = appStyles.match(/\.dialog-autocomplete-list\s*\{[^}]+\}/)?.[0];
         const optionRule = appStyles.match(/\.dialog-autocomplete-option\s*\{[^}]+\}/)?.[0];
         expect(controlRule).toContain('font-size: var(--dialog-control-font-size)');
-        expect(listRule).toContain('background: var(--color-bg-deep)');
+        expect(listRule).toContain('background: var(--color-popup)');
         expect(optionRule).toContain('font-size: var(--dialog-control-font-size)');
         expect(appStyles).toContain('--density-control: 26px');
-        expect(appStyles).toContain('--dialog-control-font-size: 11px');
+        expect(appStyles).toContain('--dialog-control-font-size: var(--control-font-size)');
+        expect(appStyles).toContain('--control-font-size: 11px');
         expect(appStyles).toContain('--color-bg-deep: #0b0d0f');
 
         const style = document.createElement('style');
         style.textContent = `${controlRule}\n${listRule}\n${optionRule}`
             .replaceAll('var(--density-control)', '26px')
             .replaceAll('var(--dialog-control-font-size)', '11px')
+            .replaceAll('var(--color-popup)', '#101516')
             .replaceAll('var(--color-bg-deep)', '#0b0d0f');
         document.head.append(style);
 
@@ -196,10 +205,59 @@ describe('ImportDestinationChooser', () => {
         const optionStyle = getComputedStyle(option);
         expect(controlStyle.height).toBe('26px');
         expect(controlStyle.fontSize).toBe('11px');
-        expect(listStyle.backgroundColor).toBe('rgb(11, 13, 15)');
+        expect(listStyle.backgroundColor).toBe('rgb(16, 21, 22)');
         expect(optionStyle.minHeight).toBe('28px');
         expect(optionStyle.fontSize).toBe('11px');
 
         style.remove();
+    });
+
+    it('portals the volume listbox to an enclosing modal dialog, scrolls active options, and closes on Tab or disable', async () => {
+        const dialog = document.createElement('div');
+        dialog.setAttribute('role', 'dialog');
+        dialog.setAttribute('aria-modal', 'true');
+        const clipped = document.createElement('div');
+        clipped.style.overflow = 'hidden';
+        dialog.append(clipped);
+        document.body.append(dialog);
+
+        const manyVolumes = Array.from({ length: 40 }, (_, index) => ({
+            partitionIndex: 0,
+            name: 'SOUNDS 01',
+            volumeName: `VOL_${String(index + 1).padStart(2, '0')}`,
+            label: `SOUNDS 01 / VOL_${String(index + 1).padStart(2, '0')}`,
+        }));
+        const scrollSpy = vi.fn();
+        const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+        HTMLElement.prototype.scrollIntoView = scrollSpy;
+        try {
+            const result = render(ImportDestinationChooser, {
+                target: clipped,
+                props: props({ volumes: manyVolumes, volumeName: 'VOL_35' }),
+            });
+            const combobox = within(dialog).getByRole('combobox', { name: 'Destination volume' });
+            await fireEvent.click(combobox);
+
+            const listbox = within(dialog).getByRole('listbox', { name: 'Volumes' });
+            expect(listbox.parentElement).toBe(dialog);
+            expect(clipped.contains(listbox)).toBe(false);
+            expect(within(listbox).getAllByRole('option')).toHaveLength(40);
+            expect(destinationSource).toMatch(/\.volume-options\s*\{[^}]*position:\s*fixed;[^}]*z-index:\s*2000;/s);
+            expect(scrollSpy).toHaveBeenCalled();
+
+            await fireEvent.keyDown(combobox, { key: 'End' });
+            expect(combobox.getAttribute('aria-activedescendant')).toContain('-39');
+
+            await fireEvent.keyDown(combobox, { key: 'Tab' });
+            expect(within(dialog).queryByRole('listbox', { name: 'Volumes' })).toBeNull();
+
+            await fireEvent.click(combobox);
+            expect(within(dialog).getByRole('listbox', { name: 'Volumes' })).toBeTruthy();
+            await result.rerender({ ...props({ volumes: manyVolumes, volumeName: 'VOL_35', disabled: true }) });
+            expect(within(dialog).queryByRole('listbox', { name: 'Volumes' })).toBeNull();
+        } finally {
+            HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+            dialog.remove();
+        }
     });
 });

@@ -81,7 +81,15 @@ window.runCapacityLayoutChecks = async function () {
     const pane = document.querySelector('[data-background-pane]');
     pane.scrollTop = 80;
     const before = pane.getBoundingClientRect(); const scroll = pane.scrollTop;
+    const mode = document.querySelector('[aria-label="Capacity scenario"]');
+    // Fitting mutations auto-proceed without opening a second capacity dialog.
     button(document, 'Apply change').focus();
+    button(document, 'Apply change').click();
+    await wait(() => state().writes === 1);
+    check(!document.querySelector('[aria-label="Sampler load capacity"]'), 'Fitting mutation opened a redundant capacity dialog');
+    check(pane.getBoundingClientRect().width === before.width && pane.scrollTop === scroll, 'Auto-pass changed background geometry or scroll');
+    // Refused mutations open Sampler load capacity with Continue disabled.
+    mode.value = 'DOES_NOT_FIT'; mode.dispatchEvent(new Event('change', { bubbles: true }));
     button(document, 'Apply change').click();
     await wait(() => document.querySelector('[aria-label="Sampler load capacity"]'));
     const dialog = document.querySelector('[aria-label="Sampler load capacity"]');
@@ -95,21 +103,15 @@ window.runCapacityLayoutChecks = async function () {
     check(footer.length === 2 && Math.abs(footer[0].getBoundingClientRect().height - footer[1].getBoundingClientRect().height) < 0.5, 'Footer button heights differ');
     check(footer.every(node => getComputedStyle(node).marginTop === '0px' && getComputedStyle(node).marginBottom === '0px'), 'Footer button margins differ');
     check(pane.getBoundingClientRect().width === before.width && pane.scrollTop === scroll, 'Modal changed background geometry or scroll');
-    check(state().writes === 0, 'Review wrote before submission');
+    check(button(dialog, 'Continue').disabled, 'Capacity failure can be submitted');
+    check(state().writes === 1, 'Review wrote before submission');
     button(dialog, 'Cancel').click(); await frame();
-    check(state().writes === 0 && pane.scrollTop === scroll, 'Cancel wrote or changed background scroll');
-    const mode = document.querySelector('[aria-label="Capacity scenario"]');
-    mode.value = 'DOES_NOT_FIT'; mode.dispatchEvent(new Event('change', { bubbles: true }));
-    button(document, 'Apply change').click();
-    await wait(() => document.querySelector('[aria-label="Sampler load capacity"]'));
-    const hard = document.querySelector('[aria-label="Sampler load capacity"]');
-    check(button(hard, 'Continue').disabled, 'Capacity failure can be submitted');
-    button(hard, 'Cancel').click(); await frame();
+    check(state().writes === 1 && pane.scrollTop === scroll, 'Cancel wrote or changed background scroll');
     mode.value = 'ERROR'; mode.dispatchEvent(new Event('change', { bubbles: true }));
     button(document, 'Apply change').click();
     await wait(() => state().outcome === 'Capacity service disconnected');
     check(!document.querySelector('[role="dialog"]'), 'Initial inspection error opened a capacity review');
-    mode.value = 'FITS'; mode.dispatchEvent(new Event('change', { bubbles: true }));
+    mode.value = 'DOES_NOT_FIT'; mode.dispatchEvent(new Event('change', { bubbles: true }));
     button(document, 'Apply change').click();
     await wait(() => document.querySelector('[aria-label="Sampler load capacity"]'));
     const failed = document.querySelector('[aria-label="Sampler load capacity"]');
@@ -118,14 +120,19 @@ window.runCapacityLayoutChecks = async function () {
     await wait(() => failed.textContent.includes('Capacity service disconnected'));
     check(button(failed, 'Continue').disabled, 'Inspection error can be submitted');
     check(!failed.querySelector('.capacity-summary').textContent.includes('Volume 1:'), 'Inspection error retained an earlier admission');
-    check(state().writes === 0, 'Blocked capacity scenarios wrote');
+    check(state().writes === 1, 'Blocked capacity scenarios wrote');
     button(failed, 'Cancel').click(); await frame();
-    mode.value = 'FITS'; mode.dispatchEvent(new Event('change', { bubbles: true }));
+    // Switchable refusal opens dialog, switching target to a3k enables Continue and completes write.
+    mode.value = 'SWITCHABLE'; mode.dispatchEvent(new Event('change', { bubbles: true }));
     button(document, 'Apply change').click();
     await wait(() => document.querySelector('[aria-label="Sampler load capacity"]'));
-    button(document.querySelector('[aria-label="Sampler load capacity"]'), 'Continue').click();
-    await wait(() => state().writes === 1);
-    check(!document.querySelector('[role="dialog"]'), 'Fitting review did not close');
+    const switchable = document.querySelector('[aria-label="Sampler load capacity"]');
+    check(button(switchable, 'Continue').disabled, 'Refused switchable scenario allowed submit before switch');
+    button(switchable, 'a3k').click();
+    await wait(() => !button(switchable, 'Continue').disabled);
+    button(switchable, 'Continue').click();
+    await wait(() => state().writes === 2);
+    check(!document.querySelector('[role="dialog"]'), 'Switched fitting review did not close');
     await changeInspector('DOES_NOT_FIT');
     return { failures, state: state(), backgroundRestored: pane.scrollTop === scroll };
 };

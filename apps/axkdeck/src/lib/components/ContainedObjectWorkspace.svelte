@@ -18,6 +18,8 @@
     import { orderedVisibleSamples } from '../sampleRelationships';
     import type { ObjectRenameTarget, PackageExportObject, SampleStructureItem, WaveDataItem } from '../types';
     import CollectionToolbar from './CollectionToolbar.svelte';
+    import AuditionRowButton from './AuditionRowButton.svelte';
+    import CollectionIdentity from './CollectionIdentity.svelte';
     import type {
         ContainedObjectMenuState,
         ContainedSelectableItem as SelectableItem,
@@ -25,6 +27,8 @@
     } from './containedObjectMenu';
     import Icon from './Icon.svelte';
     import ObjectContextMenu from './ObjectContextMenu.svelte';
+    import type { ConvertWithMossFormatDescriptor } from '../convertWithMoss';
+    import { useConvertWithMoss } from '../../features/convert-with-moss/state.svelte';
     import ObjectSizeIdentity from './ObjectSizeIdentity.svelte';
     import type { ContainedObjectWorkspaceProps as Props } from './containedObjectWorkspaceProps';
     let {
@@ -71,6 +75,7 @@
         onselectionlimit = () => undefined,
     }: Props = $props();
     let objectMenu = $state<ContainedObjectMenuState | null>(null);
+    const convertWithMoss = useConvertWithMoss();
     const sampleQuery = $derived(view === 'sample-banks' ? queries.secondary : queries.primary);
     const waveDataQuery = $derived(view === 'sample-banks' ? queries.tertiary : queries.secondary);
     const orderedBanks = $derived(sampleBanks.toSorted(compareNamedItems));
@@ -376,27 +381,14 @@
                                 metadata={`${item.memberCount ?? 0} ${(item.memberCount ?? 0) === 1 ? 'Sample' : 'Samples'}`}
                             />
                         </button>
-                        <button
-                            class="contained-playback icon-button"
-                            type="button"
-                            disabled={!playbackActive && !auditionable}
-                            aria-label={playbackActive
-                                ? `Stop ${item.name}`
-                                : auditionable
-                                  ? `Play ${item.name}`
-                                  : `${item.name} cannot be auditioned`}
-                            title={playbackActive
-                                ? 'Stop'
-                                : auditionable
-                                  ? 'Play'
-                                  : 'No Samples with confirmed Wave Data'}
-                            onclick={() => {
-                                if (playbackActive) onstop();
-                                else if (auditionable) onplaysamplebank(item);
-                            }}
-                        >
-                            <Icon name={playbackActive ? 'stop' : 'play'} size={13} />
-                        </button>
+                        <AuditionRowButton
+                            name={item.name}
+                            active={playbackActive}
+                            {auditionable}
+                            unavailableTitle="No Samples with confirmed Wave Data"
+                            onplay={() => onplaysamplebank(item)}
+                            {onstop}
+                        />
                     </div>
                 {:else}
                     <p class="empty-copy">No matching Sample Banks</p>
@@ -456,29 +448,15 @@
                                 indicator={stereoSampleIds.has(item.objectId) ? 'stereo' : undefined}
                             />
                         </button>
-                        <button
-                            class="contained-playback icon-button"
-                            type="button"
-                            disabled={!playbackActive && !auditionable}
-                            aria-label={playbackActive
-                                ? `Stop ${item.name}`
-                                : auditionable
-                                  ? `Play ${item.name}`
-                                  : `${item.name} cannot be auditioned`}
-                            title={preparingObjectId === item.objectId
-                                ? 'Stop preparing audio'
-                                : playingObjectId === item.objectId
-                                  ? 'Stop'
-                                  : auditionable
-                                    ? 'Play'
-                                    : 'No confirmed Wave Data'}
-                            onclick={() => {
-                                if (playbackActive) onstop();
-                                else if (auditionable) onplaysample(item);
-                            }}
-                        >
-                            <Icon name={playbackActive ? 'stop' : 'play'} size={13} />
-                        </button>
+                        <AuditionRowButton
+                            name={item.name}
+                            active={playbackActive}
+                            preparing={preparingObjectId === item.objectId}
+                            {auditionable}
+                            unavailableTitle="No confirmed Wave Data"
+                            onplay={() => onplaysample(item)}
+                            {onstop}
+                        />
                     </div>
                 {/each}
             {:else}
@@ -533,32 +511,16 @@
                             oncontextmenu={(event) => openObjectMenu(event, 'wave-data', orderedWaveData, item)}
                             onkeydown={(event) => handleContainedKeyboard(event, 'wave-data', index, item)}
                         >
-                            <strong>{item.name}</strong><small>{item.note} · {item.duration}</small>
+                            <CollectionIdentity name={item.name} metadata={`${item.note} · ${item.duration}`} />
                         </button>
-                        <button
-                            class="contained-playback icon-button"
-                            type="button"
-                            aria-label={playingObjectId === item.objectKey || preparingObjectId === item.objectKey
-                                ? `Stop ${item.name}`
-                                : `Play ${item.name}`}
-                            title={preparingObjectId === item.objectKey
-                                ? 'Stop preparing audio'
-                                : playingObjectId === item.objectKey
-                                  ? 'Stop'
-                                  : 'Play'}
-                            onclick={() => {
-                                if (playingObjectId === item.objectKey || preparingObjectId === item.objectKey)
-                                    onstop();
-                                else onplaywavedata(item);
-                            }}
-                        >
-                            <Icon
-                                name={playingObjectId === item.objectKey || preparingObjectId === item.objectKey
-                                    ? 'stop'
-                                    : 'play'}
-                                size={13}
-                            />
-                        </button>
+                        <AuditionRowButton
+                            name={item.name}
+                            active={playingObjectId === item.objectKey || preparingObjectId === item.objectKey}
+                            preparing={preparingObjectId === item.objectKey}
+                            auditionable={true}
+                            onplay={() => onplaywavedata(item)}
+                            {onstop}
+                        />
                     </div>
                 {/each}
             {:else}
@@ -608,6 +570,15 @@
         onexportpackage={packageExportAvailable ? () => onexportobjects(objectMenu!.objects) : undefined}
         onexportwav={audioExportAvailable && objectMenu.directWav ? () => onexportwav(objectMenu!.objects) : undefined}
         onexportsfz={audioExportAvailable ? () => onexportaudio(objectMenu!.objects) : undefined}
+        convertWithMossExportGroups={packageExportAvailable ? (convertWithMoss?.state.exportGroups ?? []) : []}
+        onconvertwithmossexport={convertWithMoss
+            ? (format: ConvertWithMossFormatDescriptor) => {
+                  if (!objectMenu) return;
+                  const objects = objectMenu.objects;
+                  objectMenu = null;
+                  convertWithMoss.startObjectExport(format, objects);
+              }
+            : undefined}
         ondelete={objectDeletionAvailable ? () => ondeleteobjects(objectMenu!.objects) : undefined}
     />
 {/if}

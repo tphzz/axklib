@@ -16,6 +16,10 @@ const modalStack: ModalEntry[] = [];
 const inertBackground = new Map<HTMLElement, boolean>();
 let activeModalCount = 0;
 
+export function hasOpenModal(): boolean {
+    return modalStack.length > 0;
+}
+
 function retainScrollbarMode(): () => void {
     if (activeModalCount === 0) {
         const measurement = document.createElement('div');
@@ -86,6 +90,12 @@ function initialFocusElement(node: HTMLElement): HTMLElement | null {
 function focusInitialElement(element: HTMLElement): void {
     element.focus({ preventScroll: true });
     if (element.dataset.dialogInitialFocus === 'select' && element instanceof HTMLInputElement) element.select();
+    else if (
+        element.dataset.dialogInitialFocus === 'end' &&
+        element instanceof HTMLInputElement &&
+        element.selectionStart !== null
+    )
+        element.setSelectionRange(element.value.length, element.value.length);
 }
 
 export function modal(node: HTMLElement, initialOptions: ModalOptions = {}) {
@@ -118,12 +128,18 @@ export function modal(node: HTMLElement, initialOptions: ModalOptions = {}) {
             node.focus();
             return;
         }
-        const first = focusable[0];
+        const first = focusable[0]!;
         const last = focusable.at(-1)!;
-        if (event.shiftKey && (document.activeElement === first || !node.contains(document.activeElement))) {
+        const focused = document.activeElement;
+        const beforeFirst =
+            focused === node ||
+            (focused instanceof HTMLElement &&
+                node.contains(focused) &&
+                (focused.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
+        if (event.shiftKey && (focused === first || beforeFirst || !node.contains(focused))) {
             event.preventDefault();
             last.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
+        } else if (!event.shiftKey && focused === last) {
             event.preventDefault();
             first.focus();
         }

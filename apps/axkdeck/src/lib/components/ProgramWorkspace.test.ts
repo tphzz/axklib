@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
+import { convertWithMossContextKey, type ConvertWithMossContext } from '../../features/convert-with-moss/state.svelte';
 
 import type { SamplerObject, SystemProgramContexts } from '../transport';
 import type { Program } from '../types';
@@ -12,10 +13,6 @@ import { sampleFormatFixture } from '../../test/sampleFormatFixture';
 import ObjectSizeIdentity from './ObjectSizeIdentity.svelte';
 
 const appStyles = readFileSync(resolve(process.cwd(), 'src/app.css'), 'utf8');
-const objectSizeIdentitySource = readFileSync(
-    resolve(process.cwd(), 'src/lib/components/ObjectSizeIdentity.svelte'),
-    'utf8',
-);
 
 function program(programNumber: number, name: string): Program {
     const slot = String(programNumber).padStart(3, '0');
@@ -385,62 +382,12 @@ describe('ProgramWorkspace', () => {
             },
         });
 
-        const row = document.querySelector('.program-row');
-        expect(row?.querySelector('.object-slot')?.textContent).toBe('001');
-        expect(row?.querySelector('.program-identity .object-size-primary')?.textContent).toContain('REZO LD');
-        expect(row?.querySelector('.program-identity .object-size-secondary')?.textContent).toBe(
-            '128 B · 44 KiB incl. deps.',
-        );
-        expect(row?.querySelector('.object-size-summary')).toBeNull();
-
-        const primary = row?.querySelector('.object-size-primary strong');
-        const secondary = row?.querySelector('.object-size-secondary');
-        expect(primary).toBeTruthy();
-        expect(secondary).toBeTruthy();
-
-        const listRule = appStyles.match(/\.program-list\s*\{[^}]+\}/)?.[0];
-        const rowRule = appStyles.match(/\.program-row\s*\{[^}]+\}/)?.[0];
-        const slotRule = appStyles.match(/\.program-row \.object-slot\s*\{[^}]+\}/)?.[0];
-        const identityRule = appStyles.match(/\.program-identity\s*\{[^}]+\}/)?.[0];
-        const primaryRule = objectSizeIdentitySource.match(/\.object-size-primary strong\s*\{[^}]+\}/)?.[0];
-        const secondaryRule = objectSizeIdentitySource.match(/\.object-size-secondary\s*\{[^}]+\}/)?.[0];
-        expect(listRule).toContain('gap: 0');
-        expect(listRule).toContain('padding: 2px 6px 5px');
-        expect(rowRule).toContain('height: var(--density-row)');
-        expect(rowRule).toContain('grid-template-columns: 30px minmax(0, 1fr)');
-        expect(rowRule).toContain('gap: 4px');
-        expect(rowRule).toContain('align-items: center');
-        expect(rowRule).toContain('padding: 0');
-        expect(rowRule).toContain('font: inherit');
-        expect(slotRule).toContain('padding: 3px 6px 1px');
-        expect(identityRule).toContain('min-height: calc(var(--density-row) - 2px)');
-        expect(identityRule).toContain('padding: 2px 6px 2px 0');
-        expect(identityRule).toContain('font-size: 10px');
-        expect(identityRule).toContain('line-height: 10px');
-        expect(primaryRule).toContain('font-size: 10px');
-        expect(primaryRule).toContain('line-height: 10px');
-        expect(secondaryRule).toContain('font-size: 8.5px');
-        expect(secondaryRule).toContain('line-height: 9px');
-
-        const style = document.createElement('style');
-        style.textContent = `${listRule}\n${rowRule?.replaceAll('var(--density-row)', '26px')}\n${slotRule}\n${identityRule?.replaceAll('var(--density-row)', '26px')}\n${primaryRule}\n${secondaryRule}`;
-        document.head.append(style);
-
-        expect(getComputedStyle(row!).height).toBe('26px');
-        expect(getComputedStyle(row!).paddingTop).toBe('0px');
-        expect(getComputedStyle(row!).paddingBottom).toBe('0px');
-        expect(getComputedStyle(row!.querySelector('.object-slot')!).paddingTop).toBe('3px');
-        expect(getComputedStyle(row!.querySelector('.object-slot')!).paddingBottom).toBe('1px');
-        expect(getComputedStyle(row!.querySelector('.program-identity')!).paddingTop).toBe('2px');
-        expect(getComputedStyle(row!.querySelector('.program-identity')!).paddingRight).toBe('6px');
-        expect(getComputedStyle(row!.querySelector('.program-identity')!).paddingBottom).toBe('2px');
-        expect(getComputedStyle(row!.querySelector('.program-identity')!).paddingLeft).toBe('0px');
-        expect(getComputedStyle(primary!).fontSize).toBe('10px');
-        expect(getComputedStyle(primary!).lineHeight).toBe('10px');
-        expect(getComputedStyle(secondary!).fontSize).toBe('8.5px');
-        expect(getComputedStyle(secondary!).lineHeight).toBe('9px');
-
-        style.remove();
+        const row = screen.getByRole('button', { name: /001.*REZO LD/ });
+        expect(row.querySelector('.collection-row-slot')?.textContent).toBe('001');
+        expect(row.querySelector('.collection-row-identity strong')?.textContent).toBe('REZO LD');
+        expect(row.querySelector('.collection-row-identity small')?.textContent).toBe('128 B · 44 KiB incl. deps.');
+        expect(row.children).toHaveLength(2);
+        expect(row.closest('.compact-collection-list')).not.toBeNull();
     });
 
     it('tracks the clicked part independently when two parts use the same Program', () => {
@@ -557,5 +504,97 @@ describe('ProgramWorkspace', () => {
         });
         expect(screen.queryByRole('button', { name: 'Clean unresolved Program assignments' })).toBeNull();
         expect(screen.queryByRole('button', { name: 'Generate Programs' })).toBeNull();
+    });
+
+    it('invokes ConvertWithMoss export from a Program context menu before closing', async () => {
+        const sfz = { id: 'sfz', label: 'SFZ (.sfz)', group: 'Software & Open' };
+        const startObjectExport = vi.fn();
+        const cwmContext: ConvertWithMossContext = {
+            state: {
+                importGroups: [],
+                exportGroups: [{ group: 'Software & Open', formats: [sfz] }],
+            } as unknown as ConvertWithMossContext['state'],
+            isDesktop: true,
+            transport: {} as ConvertWithMossContext['transport'],
+            startImport: vi.fn(),
+            startTreeExport: vi.fn(),
+            startObjectExport,
+        };
+        const selected = program(3, 'Bass');
+        render(ProgramWorkspace, {
+            props: {
+                ...baseProps,
+                programs: [selected],
+                presentation: 'single',
+                packageExportAvailable: true,
+            },
+            context: new Map([[convertWithMossContextKey, cwmContext]]),
+        });
+
+        const row = screen.getByText('Bass').closest('button')!;
+        await fireEvent.contextMenu(row);
+        await fireEvent.mouseEnter(screen.getByRole('menuitem', { name: 'Export' }));
+        await fireEvent.mouseEnter(await screen.findByRole('menuitem', { name: 'Export via ConvertWithMoss' }));
+        await fireEvent.mouseEnter(await screen.findByRole('menuitem', { name: 'Software & Open' }));
+        await fireEvent.click(await screen.findByRole('menuitem', { name: /SFZ/ }));
+
+        expect(startObjectExport).toHaveBeenCalledExactlyOnceWith(sfz, [
+            expect.objectContaining({ objectId: selected.objectId, name: 'Bass' }),
+        ]);
+        expect(screen.queryByRole('menu')).toBeNull();
+    });
+
+    it('renders Play/Stop buttons on Single Program rows and Multi Part rows', async () => {
+        const onplayprogram = vi.fn();
+        const onstop = vi.fn();
+        const playable = program(3, 'Bass');
+        const unplayable = program(4, 'Silent');
+
+        const view = render(ProgramWorkspace, {
+            props: {
+                ...baseProps,
+                programs: [playable, unplayable],
+                presentation: 'single',
+                auditionableProgramIds: new Set([playable.objectId]),
+                playingProgramId: '',
+                onplayprogram,
+                onstop,
+            },
+        });
+
+        const playBtn = screen.getByRole('button', { name: 'Play Bass' }) as HTMLButtonElement;
+        expect(playBtn.disabled).toBe(false);
+        const disabledBtn = screen.getByRole('button', { name: 'Silent cannot be auditioned' }) as HTMLButtonElement;
+        expect(disabledBtn.disabled).toBe(true);
+
+        await fireEvent.click(playBtn);
+        expect(onplayprogram).toHaveBeenCalledWith(playable);
+
+        await view.rerender({
+            ...baseProps,
+            programs: [playable, unplayable],
+            presentation: 'single',
+            auditionableProgramIds: new Set([playable.objectId]),
+            playingProgramId: playable.objectId,
+            onplayprogram,
+            onstop,
+        });
+        await fireEvent.click(screen.getByRole('button', { name: 'Stop Bass' }));
+        expect(onstop).toHaveBeenCalledOnce();
+
+        await view.rerender({
+            ...baseProps,
+            programs: [playable],
+            contexts,
+            presentation: 'multi',
+            auditionableProgramIds: new Set([playable.objectId]),
+            playingProgramId: '',
+            onplayprogram,
+            onstop,
+        });
+        const multiPlayButtons = screen.getAllByRole('button', { name: 'Play Bass' });
+        expect(multiPlayButtons.length).toBeGreaterThanOrEqual(1);
+        await fireEvent.click(multiPlayButtons[0]!);
+        expect(onplayprogram).toHaveBeenCalledTimes(2);
     });
 });

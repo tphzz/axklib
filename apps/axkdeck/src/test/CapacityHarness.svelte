@@ -84,10 +84,14 @@
             await workflow.review(async (policy) => {
                 checks++;
                 if (mode === 'ERROR') throw new Error('Capacity service disconnected');
+                const fits = mode === 'FITS' || (mode === 'SWITCHABLE' && policy.target === 'A3000');
                 return {
                     target: policy.target,
-                    reports: Array.from({ length: 20 }, (_, i) => ({ ...report(mode), volumeName: `Volume ${i + 1}` })),
-                    allowed: mode === 'FITS',
+                    reports: Array.from({ length: 20 }, (_, i) => ({
+                        ...report(fits ? 'FITS' : 'DOES_NOT_FIT'),
+                        volumeName: `Volume ${i + 1}`,
+                    })),
+                    allowed: fits,
                 };
             });
             writes++;
@@ -105,9 +109,9 @@
 {#if ready}
     <nav aria-label="Capacity fixture controls">
         <select class="dialog-field-control" aria-label="Capacity scenario" bind:value={mode}>
-            <option value="FITS">Fits</option><option value="DOES_NOT_FIT">Does not fit</option><option value="ERROR"
-                >Error</option
-            >
+            <option value="FITS">Fits</option><option value="SWITCHABLE">Switchable</option><option value="DOES_NOT_FIT"
+                >Does not fit</option
+            ><option value="ERROR">Error</option>
         </select>
         <button class="secondary-button" onclick={() => void apply()}>Apply change</button>
         <button class="secondary-button" onclick={() => capacity.showObject()}>Show object</button>

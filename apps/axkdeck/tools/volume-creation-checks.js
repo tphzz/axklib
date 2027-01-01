@@ -50,6 +50,16 @@ window.runVolumeCreationChecks = async function () {
         check(state().selected === 'bar' && state().revision === before.revision + 2, 'Created bar was not refreshed and selected');
         check(pane.scrollTop === scroll && pane.getBoundingClientRect().width === width, 'Automatic creation changed background scroll geometry');
     }
+    // Option 2A: populated fitting volume also auto-passes silently without a confirmation modal.
+    {
+        await choose('Scenario', 'POPULATED');
+        const before = state();
+        const parent = await open();
+        button(parent, 'Add').click();
+        await wait(() => !dialog('Add volume') && state().writes === before.writes + 1);
+        check(!dialog('Sampler load capacity'), 'Fitting populated creation opened a capacity confirmation');
+        check(state().checks === before.checks + 1, 'Fitting populated creation skipped preflight');
+    }
     const writes = state().writes;
     await choose('Scenario', 'ERROR');
     const failed = await open(); button(failed, 'Add').click();
@@ -57,7 +67,7 @@ window.runVolumeCreationChecks = async function () {
     check(state().writes === writes && !button(failed, 'Add').disabled, 'Inspection error wrote or left editing blocked');
     check(failed.querySelector('input').value === 'bar', 'Inspection failure lost typed name');
     button(failed, 'Cancel').click(); await frame();
-    for (const scenario of ['DENIED', 'POPULATED']) {
+    for (const scenario of ['DENIED', 'SWITCHABLE']) {
         await choose('Scenario', scenario);
         const parent = await open(); const before = parent.getBoundingClientRect();
         button(parent, 'Add').click(); await wait(() => dialog('Sampler load capacity'));
@@ -65,7 +75,7 @@ window.runVolumeCreationChecks = async function () {
         check(Number(getComputedStyle(child.closest('.dialog-backdrop')).zIndex) > Number(getComputedStyle(parent.closest('.dialog-backdrop')).zIndex), 'Review is behind raised Add volume');
         check(!child.closest('[inert]') && !!parent.closest('[inert]'), 'Top child is inert or parent is interactive');
         check(child.contains(document.activeElement), 'Capacity child did not own focus');
-        check(button(child, 'Continue').disabled === (scenario === 'DENIED'), 'Capacity refusal was not enforced');
+        check(button(child, 'Continue').disabled, 'Capacity refusal was not enforced');
         const action = button(child, 'Cancel'); const hit = action.getBoundingClientRect();
         check(action.contains(document.elementFromPoint(hit.x + hit.width / 2, hit.y + hit.height / 2)), 'Review Cancel is occluded');
         // Open a third modal and prove its close restores the same pending review.
@@ -97,8 +107,8 @@ window.runVolumeCreationChecks = async function () {
         check(state().writes === before.writes + 1 && state().revision === before.revision + 1, 'Recovery repeated the mutation');
         check(state().selected === 'bar', 'Recovered volume was not refreshed and selected');
     }
-    // Leave the populated review visible for screenshot inspection and real pointer/keyboard checks.
-    await choose('Scenario', 'POPULATED');
+    // Leave the switchable refusal review visible for screenshot inspection and real pointer/keyboard checks.
+    await choose('Scenario', 'SWITCHABLE');
     const parent = await open(); button(parent, 'Add').click();
     await wait(() => dialog('Sampler load capacity'));
     return { failures, state: state(), backgroundRestored: pane.scrollTop === scroll };

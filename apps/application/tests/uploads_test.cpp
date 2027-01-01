@@ -2,10 +2,13 @@
 #include <barrier>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <optional>
+#include <random>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -20,10 +23,18 @@ std::span<const std::byte> bytes(std::string_view value) {
     return {reinterpret_cast<const std::byte *>(value.data()), value.size()};
 }
 
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class UploadStoreTest : public testing::Test {
   protected:
     void SetUp() override {
-        directory_ = std::filesystem::temp_directory_path() / "axklib-upload-store-test";
+        directory_ = unique_temp_path("axklib-upload-store-test");
         std::error_code error;
         std::filesystem::remove_all(directory_, error);
     }

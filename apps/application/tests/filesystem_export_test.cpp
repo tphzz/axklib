@@ -1,12 +1,15 @@
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
-#include <format>
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <random>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -21,6 +24,14 @@
 #include "content_digest.hpp"
 
 namespace {
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class ExportProgress final : public axk::ProgressSink {
   public:
     std::function<void(const axk::Progress &)> action;
@@ -36,11 +47,11 @@ class FilesystemExport : public testing::Test {
     std::string root_id;
 
     void SetUp() override {
-        root = std::filesystem::temp_directory_path() /
-               std::format("axk-files-export-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+        root = unique_temp_path("axk-files-export");
         std::filesystem::create_directories(root);
         const axk::HdsBuildManifest manifest{"1.0", 8U * 1024U * 1024U, {{"Files", {}}}};
-        ASSERT_TRUE(axk::write_hds_image(manifest, root / "blank.hds"));
+        const auto blank = axk::write_hds_image(manifest, root / "blank.hds");
+        ASSERT_TRUE(blank) << blank.error().message;
         const std::vector<axk::FilesystemEdit> edits{
             axk::CreateFilesystemDirectory{{"Documents"}}, axk::CreateFilesystemDirectory{{"Documents", "Empty"}},
             axk::PutFilesystemFile{
@@ -55,7 +66,7 @@ class FilesystemExport : public testing::Test {
         sandbox = std::make_unique<axk::app::Sandbox>(std::move(*created));
         sessions = std::make_unique<axk::app::ImageSessionManager>(*sandbox, 32U, 500U, std::chrono::minutes{15},
                                                                    std::chrono::steady_clock::now, &reservations);
-        const auto opened = sessions->open({"workspace", "image.hds"}, "owner");
+        const auto opened = sessions->open({{{"workspace", "image.hds"}}, {}}, "owner");
         ASSERT_TRUE(opened) << opened.error().message;
         image_id = opened->image_id;
         const auto roots = sessions->filesystem(image_id, "owner", 1U);
@@ -155,7 +166,7 @@ TEST_F(FilesystemExport, CancelsDuringStreamingOrBeforePublicationWithoutPartial
         ASSERT_FALSE(result);
         EXPECT_EQ(result.error().code, "operation_cancelled");
         EXPECT_FALSE(std::filesystem::exists(root / "cancelled"));
-        EXPECT_TRUE(sessions->begin_read(image_id, "owner", 1U));
+        EXPECT_TRUE(sessions->begin_source_read({image_id, "source-1"}, "owner", 1U));
     }
 }
 
@@ -187,7 +198,7 @@ TEST_F(FilesystemExport, ReviewsHostNamesAndRejectsCollisionsBeforePublication) 
     const auto written =
         axk::write_sfs_file_edits(root / "blank.hds", root / "names.hds", axk::PartitionIndex{0}, edits);
     ASSERT_TRUE(written) << written.error().message;
-    const auto opened = sessions->open({"workspace", "names.hds"}, "owner");
+    const auto opened = sessions->open({{{"workspace", "names.hds"}}, {}}, "owner");
     ASSERT_TRUE(opened);
     const auto roots = sessions->filesystem(opened->image_id, "owner", 1U);
     ASSERT_TRUE(roots);
@@ -216,8 +227,11 @@ TEST_F(FilesystemExport, JobsInspectAndExportToWorkspaceOrOwnedDownload) {
                                              std::chrono::minutes{10}};
     ASSERT_TRUE(axk::app::bind_filesystem_export_operations(registry, *sandbox, *sessions, downloads));
     const axk::app::OperationContext context{"owner", "export-test", {}, nullptr, {}};
-    nlohmann::json request{
-        {"imageId", image_id}, {"expectedRevision", 1U}, {"entryIds", selection()}, {"layout", "SELECTED_ENTRIES"}};
+    nlohmann::json request{{"imageId", image_id},
+                           {"documentId", "document-a-series-source-1"},
+                           {"expectedRevision", 1U},
+                           {"entryIds", selection()},
+                           {"layout", "SELECTED_ENTRIES"}};
     const auto inspected = registry.invoke("images.filesystem.export.inspect", request, context);
     ASSERT_TRUE(inspected) << inspected.error().message;
     EXPECT_EQ(inspected->at("totalBytes"), 10001U);
@@ -273,6 +287,7 @@ TEST_F(FilesystemExport, FolderExportUsesTheChosenDestinationAsTheSelectedDirect
     ASSERT_NE(directory, entries->items.end());
     nlohmann::json request{
         {"imageId", image_id},
+        {"documentId", "document-a-series-source-1"},
         {"expectedRevision", 1U},
         {"entryIds", {directory->id}},
         {"layout", "EXPORT_FOLDER"},
@@ -345,6 +360,7 @@ TEST_F(FilesystemExport, DownloadCancellationAfterTheLastPayloadDoesNotRetainAnA
     ASSERT_TRUE(entries);
     ASSERT_EQ(entries->items.size(), 1U);
     const nlohmann::json request{{"imageId", image_id},
+                                 {"documentId", "document-a-series-source-1"},
                                  {"expectedRevision", 1U},
                                  {"layout", "SELECTED_ENTRIES"},
                                  {"entryIds", {entries->items.front().id}},

@@ -33,8 +33,9 @@ try {
         const mode = page.getByRole('button', { name: 'Contents', exact: true });
         await mode.waitFor();
         assert.equal(await mode.getAttribute('aria-pressed'), 'true');
-        await page.getByRole('button', { name: 'Review', exact: true }).waitFor();
-        await page.waitForFunction(() => [...document.querySelectorAll('button')].some(node => node.textContent.trim() === 'Review' && !node.disabled));
+        await page.getByRole('button', { name: 'Review to proceed', exact: true }).waitFor();
+        await page.waitForFunction(() => [...document.querySelectorAll('button')].some(node => node.textContent.trim() === 'Review to proceed' && !node.disabled));
+        assert.equal(await dialog.getByRole('button', { name: 'Import', exact: true }).count(), 0);
         assert.equal(await dialog.getByRole('checkbox', { name: 'Select all entries' }).isChecked(), true);
         const geometry = await dialog.evaluate(node => {
             const rect = node.getBoundingClientRect();
@@ -53,7 +54,7 @@ try {
         assert.equal(await dialog.evaluate(node => node.querySelector('footer').getBoundingClientRect().top), geometry.footer);
         await dialog.getByRole('checkbox', { name: 'Select all entries' }).uncheck();
         await dialog.getByRole('checkbox', { name: 'Import disk.ima: F000.S1A', exact: true }).check();
-        await page.getByRole('button', { name: 'Review', exact: true }).click();
+        await page.getByRole('button', { name: 'Review to proceed', exact: true }).click();
         await page.getByRole('button', { name: 'Import', exact: true }).click();
         await dialog.waitFor({ state: 'detached' });
         await page.waitForFunction(() => document.querySelector('[data-testid="status"]')?.textContent === 'Imported files');

@@ -1,6 +1,8 @@
-import type { components } from './generated/axklibApiV1';
+import { DeviceWriteTracking } from './deviceWriteTracking';
 import type { ClientUploadSource } from './clientUploadSource';
-import { AxklibApiError } from './httpErrors';
+import { AxklibApiError, definiteDeviceRefusal } from './httpErrors';
+import { captureReadHttp, captureAuditionHeaders, parsedReadEnvelope } from './httpReadDiagnostics';
+import type { ReadTrace } from './readDiagnostics';
 import {
     downloadTimeoutMs,
     fetchWithTimeout,
@@ -9,154 +11,59 @@ import {
     readBoundedText,
     requestTimeoutMs,
 } from './httpResponse';
-
-export { AxklibApiError } from './httpErrors';
-
-export interface AxklibApiConnection {
-    baseUrl: string;
-    bearerToken: string;
-}
-
-export type OperationCapability = components['schemas']['OperationCapability'];
-export type ApiCapabilities = components['schemas']['Capabilities'];
-export type ApiLimits = components['schemas']['ApiLimits'];
-export type ApiJobSnapshot = components['schemas']['Job'];
-export type ApiJobEvent = components['schemas']['JobEvent'];
-
+import type { components } from './generated/axklibApiV1';
+import {
+    isJobEvent,
+    type ApiCapabilities,
+    type ApiEnvelope,
+    type ApiErrorEnvelope,
+    type ApiJobEvent,
+    type ApiJobSnapshot,
+    type AxklibApiConnection,
+    type DownloadArchiveSnapshot,
+    type EntryMetadata,
+    type EventConnection,
+    type HostDirectoryListing,
+    type HostDirectoryRoot,
+    type JobEventListener,
+    type OperationCapability,
+    type UploadSnapshot,
+    type WorkspaceInfo,
+    type WorkspaceSnapshot,
+} from './httpApiTypes';
 import type { DirectoryListing, DirectoryRef, FileRef, SandboxRoot, UploadKind, UploadRef } from './storageLocations';
 
-export interface EntryMetadata extends FileRef {
-    kind: 'FILE' | 'DIRECTORY';
-    size: number | null;
-    writable: boolean;
-}
-
-export interface UploadSnapshot {
-    uploadId: string;
-    filename: string;
-    kind: UploadKind;
-    mediaType: string;
-    declaredSize: number;
-    receivedSize: number;
-    state: 'RECEIVING' | 'READY';
-    expiresInSeconds: number;
-}
-
-export interface DownloadArchiveSnapshot {
-    archiveId: string;
-    filename: string;
-    sizeBytes: number;
-    entryCount: number;
-    expiresInSeconds: number;
-    contentPath: string;
-}
-
-export interface WorkspaceInfo {
-    id: string;
-    displayName: string;
-    path: string;
-    writable: boolean;
-    effectiveWritable: boolean;
-    status: 'AVAILABLE' | 'READ_ONLY' | 'MISSING' | 'NOT_DIRECTORY' | 'PERMISSION_DENIED';
-    issue: string | null;
-}
-
-export interface WorkspaceSnapshot {
-    state: 'READY' | 'NO_AVAILABLE_WORKSPACE' | 'CONFIGURATION_ERROR';
-    revision: number;
-    workspaces: WorkspaceInfo[];
-    configurationIssue: string | null;
-}
-
-export interface HostDirectoryRoot {
-    name: string;
-    path: string;
-}
-export interface HostDirectoryListing {
-    path: string;
-    parentPath: string | null;
-    entries: HostDirectoryRoot[];
-    nextCursor: string | null;
-}
-
-interface ApiEnvelope<T> {
-    data: T;
-    meta?: { requestId?: string };
-}
-
-interface ApiErrorEnvelope {
-    error?: {
-        code?: string;
-        message?: string;
-        context?: unknown;
-        requestId?: string;
-        retryable?: boolean;
-    };
-}
+export { AxklibApiError } from './httpErrors';
+export type {
+    ApiCapabilities,
+    ApiJobEvent,
+    ApiJobSnapshot,
+    ApiLimits,
+    AxklibApiConnection,
+    DownloadArchiveSnapshot,
+    EntryMetadata,
+    EventConnection,
+    HostDirectoryListing,
+    HostDirectoryRoot,
+    JobEventListener,
+    OperationCapability,
+    UploadSnapshot,
+    WorkspaceInfo,
+    WorkspaceSnapshot,
+} from './httpApiTypes';
 
 const pendingWorkspaceSnapshots = new Map<string, Promise<WorkspaceSnapshot>>();
 
-export type JobEventListener = (event: ApiJobEvent) => void;
-
-export interface EventConnection {
-    opened: Promise<void>;
-    close(): void;
-}
-
-function isJobProgress(value: unknown): boolean {
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-    const progress = value as Record<string, unknown>;
-    return (
-        Object.keys(progress).every((key) => ['phase', 'completed', 'total', 'message'].includes(key)) &&
-        typeof progress.phase === 'string' &&
-        Number.isSafeInteger(progress.completed) &&
-        Number(progress.completed) >= 0 &&
-        (progress.total === null || (Number.isSafeInteger(progress.total) && Number(progress.total) >= 0)) &&
-        typeof progress.message === 'string'
-    );
-}
-
-function isJobEvent(value: unknown): value is ApiJobEvent {
-    if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
-    const event = value as Record<string, unknown>;
-    return (
-        Object.keys(event).every((key) =>
-            [
-                'schemaVersion',
-                'eventId',
-                'sequence',
-                'jobId',
-                'operationId',
-                'type',
-                'timestampUnixMs',
-                'state',
-                'progress',
-                'jobUrl',
-            ].includes(key),
-        ) &&
-        event.schemaVersion === '1' &&
-        typeof event.eventId === 'string' &&
-        typeof event.jobId === 'string' &&
-        typeof event.jobUrl === 'string' &&
-        typeof event.operationId === 'string' &&
-        typeof event.type === 'string' &&
-        Number.isSafeInteger(event.sequence) &&
-        Number(event.sequence) > 0 &&
-        Number.isSafeInteger(event.timestampUnixMs) &&
-        Number(event.timestampUnixMs) >= 0 &&
-        ['QUEUED', 'RUNNING', 'COMPLETED', 'FAILED', 'CANCELLED'].includes(String(event.state)) &&
-        (event.progress === null || isJobProgress(event.progress))
-    );
-}
-
 export class AxklibHttpApiClient {
+    readonly deviceWrites: DeviceWriteTracking;
     private readonly baseUrl: string;
     private readonly bearerToken: string;
     private capabilities?: ApiCapabilities;
     private operations = new Map<string, OperationCapability>();
     private routeCounts = new Map<string, number>();
 
-    constructor(connection: AxklibApiConnection) {
+    constructor(connection: AxklibApiConnection, deviceStorage?: Storage) {
+        this.deviceWrites = new DeviceWriteTracking(deviceStorage);
         this.baseUrl = connection.baseUrl.replace(/\/+$/, '');
         this.bearerToken = connection.bearerToken;
     }
@@ -200,7 +107,7 @@ export class AxklibHttpApiClient {
     async invoke<Result>(
         operationId: string,
         input: Record<string, unknown> = {},
-        options: { idempotencyKey?: string } = {},
+        options: { idempotencyKey?: string; trackedImageId?: string } = {},
     ): Promise<Result | ApiJobSnapshot> {
         if (!this.capabilities) await this.discover();
         const operation = this.operations.get(operationId);
@@ -236,12 +143,30 @@ export class AxklibHttpApiClient {
         }
 
         const requestInput = this.routeCounts.get(routeKey) === 1 ? input : { ...input, operationId };
-        return this.request<Result | ApiJobSnapshot>(
-            operation.method,
-            this.operationPath(operation.route),
-            requestInput,
-            headers,
-        );
+        const tracked =
+            operation.operationClass === 'WRITE'
+                ? this.deviceWrites.begin(options.trackedImageId ?? input.imageId, operationId, options.idempotencyKey)
+                : undefined;
+        try {
+            const result = await this.request<Result | ApiJobSnapshot>(
+                operation.method,
+                this.operationPath(operation.route),
+                requestInput,
+                headers,
+            );
+            if (
+                tracked &&
+                result &&
+                typeof result === 'object' &&
+                'jobId' in result &&
+                typeof result.jobId === 'string'
+            )
+                this.deviceWrites.acknowledge(tracked, result.jobId);
+            return result;
+        } catch (error) {
+            if (tracked && definiteDeviceRefusal(error)) this.deviceWrites.reconcile(tracked);
+            throw error;
+        }
     }
 
     async roots(): Promise<SandboxRoot[]> {
@@ -307,7 +232,7 @@ export class AxklibHttpApiClient {
         return this.request('POST', '/files/list', input);
     }
 
-    async inspectMediaSource(directory: DirectoryRef): Promise<'AXK_OBJECT_DIRECTORY' | null> {
+    async inspectMediaSource(directory: DirectoryRef): Promise<'DIRECTORY' | null> {
         const result = await this.request<components['schemas']['MediaSourceInspectResponse']['data']>(
             'POST',
             '/files/media-source/inspect',
@@ -480,12 +405,14 @@ export class AxklibHttpApiClient {
     }
 
     async openAuditionContent(auditionId: string, start: number, end: number, signal?: AbortSignal): Promise<Response> {
-        const response = await this.fetchResponse(
-            'GET',
-            `/auditions/${encodeURIComponent(auditionId)}/content`,
-            undefined,
-            { Range: `bytes=${start}-${end}` },
-            signal,
+        const response = await captureAuditionHeaders(auditionId, start, end, () =>
+            this.fetchResponse(
+                'GET',
+                `/auditions/${encodeURIComponent(auditionId)}/content`,
+                undefined,
+                { Range: `bytes=${start}-${end}` },
+                signal,
+            ),
         );
         if (!response.ok) await this.throwResponseError(response);
         return response;
@@ -496,7 +423,7 @@ export class AxklibHttpApiClient {
         if (!response.ok) await this.throwResponseError(response);
     }
 
-    async openDirectoryArchive(snapshot: DownloadArchiveSnapshot): Promise<Response> {
+    async openDirectoryArchive(snapshot: Pick<DownloadArchiveSnapshot, 'contentPath'>): Promise<Response> {
         const response = await this.fetchResponse(
             'GET',
             this.operationPath(snapshot.contentPath),
@@ -533,8 +460,9 @@ export class AxklibHttpApiClient {
         path: string,
         body?: unknown,
         headers: Record<string, string> = {},
+        signal?: AbortSignal,
     ): Promise<Result> {
-        return this.fetchJson(method, path, body, headers);
+        return this.fetchJson(method, path, body, headers, signal);
     }
 
     async connectEvents(
@@ -584,12 +512,49 @@ export class AxklibHttpApiClient {
         path: string,
         body?: unknown,
         headers: Record<string, string> = {},
+        signal?: AbortSignal,
     ): Promise<Result> {
-        const response = await this.fetchResponse(method, path, body === undefined ? undefined : JSON.stringify(body), {
-            ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-            ...headers,
-        });
-        return this.readEnvelope<Result>(response);
+        return captureReadHttp(
+            method,
+            path,
+            body,
+            () =>
+                this.fetchResponse(
+                    method,
+                    path,
+                    body === undefined ? undefined : JSON.stringify(body),
+                    { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...headers },
+                    signal,
+                ),
+            (response, trace) => this.readEnvelope<Result>(response, trace),
+        );
+    }
+
+    async closeDepartedImage(id: string, keepalive: boolean): Promise<void> {
+        const path = `/images/${encodeURIComponent(id)}`;
+        if (!keepalive) return this.request('DELETE', path);
+        await this.readEnvelope(
+            await this.fetchResponse('DELETE', path, undefined, {}, undefined, requestTimeoutMs, true),
+        );
+    }
+
+    async closeDepartedDevice(deviceSessionId: string, keepalive: boolean): Promise<void> {
+        const body = JSON.stringify({ sessionId: deviceSessionId });
+        if (!keepalive) {
+            await this.request('POST', '/device-close', { sessionId: deviceSessionId });
+            return;
+        }
+        await this.readEnvelope(
+            await this.fetchResponse(
+                'POST',
+                '/device-close',
+                body,
+                { 'Content-Type': 'application/json' },
+                undefined,
+                requestTimeoutMs,
+                true,
+            ),
+        );
     }
 
     private fetchResponse(
@@ -599,11 +564,13 @@ export class AxklibHttpApiClient {
         headers: Record<string, string> = {},
         signal?: AbortSignal,
         timeoutMs = requestTimeoutMs,
+        keepalive = false,
     ): Promise<Response> {
         return fetchWithTimeout(
             `${this.baseUrl}${path}`,
             {
                 method,
+                keepalive,
                 headers: {
                     Authorization: `Bearer ${this.bearerToken}`,
                     ...headers,
@@ -615,8 +582,9 @@ export class AxklibHttpApiClient {
         );
     }
 
-    private async readEnvelope<Result>(response: Response): Promise<Result> {
+    private async readEnvelope<Result>(response: Response, trace?: ReadTrace): Promise<Result> {
         const body = await readBoundedText(response, maximumJsonResponseBytes);
+        trace?.mark('body-read', { bodyCharacters: body.length });
         if (response.ok && body.length === 0) return undefined as Result;
         let document: ApiEnvelope<Result> & ApiErrorEnvelope;
         try {
@@ -628,6 +596,7 @@ export class AxklibHttpApiClient {
                 response.status,
             );
         }
+        parsedReadEnvelope(trace, document, response);
         if (!response.ok) this.throwDocumentError(document, response.status);
         return document.data;
     }

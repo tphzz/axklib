@@ -1,6 +1,9 @@
 <script lang="ts">
     import { onMount } from 'svelte';
     import AllocationGrid from './lib/components/AllocationGrid.svelte';
+    import EditorChoice from './features/object-editor/EditorChoice.svelte';
+    import './features/object-editor/editor.css';
+    import { allocationLegendOrder, allocationPalette } from './lib/allocationGrid';
     import Icon from './lib/components/Icon.svelte';
     import type { components } from './lib/generated/axklibApiV1';
     import { AxklibHttpApiClient } from './lib/httpApiClient';
@@ -16,6 +19,7 @@
 
     const query = new URLSearchParams(window.location.search);
     const imageId = query.get('imageId') ?? '';
+    const sourceMemberId = query.get('sourceMemberId') ?? '';
     const revision = Number(query.get('revision'));
     const partitionIndex = Number(query.get('partitionIndex'));
     const requestedPartitionName = query.get('partitionName') ?? '';
@@ -65,6 +69,7 @@
     onMount(async () => {
         if (
             !imageId ||
+            !sourceMemberId ||
             !Number.isSafeInteger(revision) ||
             revision < 0 ||
             !Number.isSafeInteger(partitionIndex) ||
@@ -86,7 +91,7 @@
             });
             map = await client.request<AllocationMap>(
                 'GET',
-                `/images/${encodeURIComponent(imageId)}/allocation-map?${parameters}`,
+                `/images/${encodeURIComponent(imageId)}/sources/${encodeURIComponent(sourceMemberId)}/allocation-map?${parameters}`,
             );
         } catch (reason) {
             error = describeError(reason);
@@ -102,16 +107,14 @@
         </div>
         <div class="header-actions">
             {#if exportError}<span class="export-error" role="alert" title={exportError}>{exportError}</span>{/if}
-            <div class="cell-size" aria-label="Cluster cell size">
-                {#each [4, 7, 11] as size}
-                    <button
-                        class:active={cellSize === size}
-                        onclick={() => (cellSize = size)}
-                        title={`${size} pixel cells`}
-                    >
-                        {size}
-                    </button>
-                {/each}
+            <div class="cell-size">
+                <EditorChoice
+                    label="Cluster cell size"
+                    value={cellSize}
+                    options={[4, 7, 11].map((size) => ({ value: size, label: String(size) }))}
+                    segmented
+                    onchange={(size) => (cellSize = size)}
+                />
             </div>
             <button
                 class="export-action"
@@ -162,17 +165,9 @@
             </div>
         </section>
         <section class="legend" aria-label="Allocation legend">
-            <span><i class="reserved"></i>Reserved</span>
-            <span><i class="continuation"></i>Record continuation</span>
-            <span><i class="directory"></i>Directory data</span>
-            <span><i class="support"></i>SFS support data</span>
-            <span><i class="data"></i>Object data</span>
-            <span><i class="unknown"></i>Unknown record data</span>
-            <span><i class="free"></i>Free</span>
-            <span><i class="unclaimed"></i>Allocated without owner</span>
-            <span><i class="mismatch"></i>Bitmap copies differ</span>
-            <span><i class="claim-mismatch"></i>Index claim, bitmap free</span>
-            <span><i class="conflict"></i>Multiple claims</span>
+            {#each allocationLegendOrder as kind (kind)}
+                <span><i style:background={allocationPalette[kind].color}></i>{allocationPalette[kind].label}</span>
+            {/each}
         </section>
         <section class="map-region">
             <AllocationGrid {map} {cellSize} />
@@ -246,29 +241,13 @@
         white-space: nowrap;
     }
     .cell-size {
-        overflow: hidden;
-        border: 1px solid var(--color-border);
-        border-radius: 5px;
+        width: 130px;
     }
-    .cell-size button,
     .export-action {
         height: 28px;
         border: 0;
         background: transparent;
         cursor: pointer;
-    }
-    .cell-size button {
-        width: 30px;
-        color: var(--color-text-muted);
-        border-right: 1px solid var(--color-border);
-        font-size: 10px;
-    }
-    .cell-size button:last-child {
-        border-right: 0;
-    }
-    .cell-size button.active {
-        color: var(--color-text-strong);
-        background: var(--color-accent-strong);
     }
     .export-action {
         gap: 6px;
@@ -285,14 +264,14 @@
         display: grid;
         grid-template-columns: repeat(9, minmax(90px, 1fr));
         border-bottom: 1px solid var(--color-border);
-        background: #171a1c;
+        background: var(--color-panel);
     }
     .statistics div {
         display: grid;
         min-width: 0;
         gap: 2px;
         padding: 7px 10px;
-        border-right: 1px solid #303639;
+        border-right: 1px solid var(--color-border);
     }
     .statistics div:last-child {
         border-right: 0;
@@ -339,39 +318,6 @@
         height: 9px;
         border: 1px solid rgb(255 255 255 / 18%);
     }
-    .reserved {
-        background: #718096;
-    }
-    .continuation {
-        background: #fbbf24;
-    }
-    .directory {
-        background: #2dd4bf;
-    }
-    .support {
-        background: #94a3b8;
-    }
-    .data {
-        background: #34d399;
-    }
-    .unknown {
-        background: #f97316;
-    }
-    .free {
-        background: #252b2e;
-    }
-    .unclaimed {
-        background: #60a5fa;
-    }
-    .mismatch {
-        background: #e879f9;
-    }
-    .claim-mismatch {
-        background: #fb7185;
-    }
-    .conflict {
-        background: #ef4444;
-    }
     .map-region {
         min-height: 0;
         padding: 8px 10px;
@@ -410,7 +356,7 @@
             grid-template-columns: repeat(5, minmax(100px, 1fr));
         }
         .statistics div {
-            border-bottom: 1px solid #303639;
+            border-bottom: 1px solid var(--color-border);
         }
     }
 </style>

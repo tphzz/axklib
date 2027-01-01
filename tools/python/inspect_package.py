@@ -10,6 +10,13 @@ FORBIDDEN_PARTS = {"oracle", "tests", "corpus", "__pycache__"}
 SHARED_SUFFIXES = {".dll", ".dylib", ".so"}
 
 
+def is_allowed_library(relative: Path, allowed: set[str]) -> bool:
+    relative_posix = relative.as_posix()
+    return any(
+        relative_posix == entry if "/" in entry else relative.name == entry for entry in allowed
+    )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("root", type=Path)
@@ -29,7 +36,9 @@ def main() -> int:
             issues.append({"path": relative.as_posix(), "reason": "development-only content"})
         suffix = path.suffix.lower()
         is_versioned_so = ".so." in path.name.lower()
-        if (suffix in SHARED_SUFFIXES or is_versioned_so) and path.name not in allowed:
+        if (suffix in SHARED_SUFFIXES or is_versioned_so) and not is_allowed_library(
+            relative, allowed
+        ):
             issues.append({"path": relative.as_posix(), "reason": "undeclared shared library"})
     report = {"schema_version": "1.0", "root": args.root.name, "valid": not issues, "issues": issues}
     rendered = json.dumps(report, indent=2) + "\n"

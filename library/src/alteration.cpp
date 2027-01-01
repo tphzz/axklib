@@ -12,6 +12,7 @@
 #include "alteration_internal.hpp"
 #include "alteration_manifest_internal.hpp"
 #include "axklib/capacity_admission_internal.hpp"
+#include "axklib/diagnostics.hpp"
 #include "axklib/package_archive.hpp"
 #include "axklib/package_relocation.hpp"
 
@@ -58,7 +59,8 @@ Result<TransactionState> prepare_alteration(std::shared_ptr<const RandomAccessRe
                                             const std::filesystem::path &source_path,
                                             const AlterationManifest &manifest, const CancellationToken &cancellation,
                                             ProgressSink *progress, std::string_view initial_message,
-                                            std::optional<std::string> progress_path) {
+                                            std::optional<std::string> progress_path, diagnostic_sink *diagnostics) {
+    DiagnosticTimer admission{diagnostics, diagnostic_source::filesystem, "alteration_phase", "transaction-admission"};
     if (auto valid = detail::validate_alteration_manifest(manifest); !valid)
         return std::unexpected{valid.error()};
     auto opened = open_transaction_state(std::move(source), source_path, cancellation, progress,
@@ -70,13 +72,17 @@ Result<TransactionState> prepare_alteration(std::shared_ptr<const RandomAccessRe
     if (!deletion_batch)
         return std::unexpected{deletion_batch.error()};
     state.approved_volume_deletion_batch = std::move(*deletion_batch);
+    admission.finish();
     if (progress) {
         progress->report(
             {ProgressPhase::allocating, 0U, manifest.operations.size(), std::string{initial_message}, progress_path});
     }
+    DiagnosticTimer operations{diagnostics, diagnostic_source::objects, "alteration_phase", "object-encoding"};
     for (std::size_t operation_index = 0; operation_index < manifest.operations.size(); ++operation_index) {
         const auto &typed_operation = manifest.operations[operation_index];
         const auto operation_type = operation_type_name(typed_operation.data);
+        DiagnosticTimer encoding{operation_index < 64U ? diagnostics : nullptr, diagnostic_source::objects,
+                                 "alteration_object", operation_type, diagnostic_level::trace};
         const OperationContext context{typed_operation.id, operation_type};
         const auto previously_reclaimed = state.resized_record_freed_clusters;
         state.object_payload_grew = false;
@@ -148,8 +154,6 @@ Result<TransactionState> prepare_alteration(std::shared_ptr<const RandomAccessRe
                     return rename_volume(state, context, operation, cancellation);
                 else if constexpr (std::same_as<T, RepairObjectPlacementsOperation>)
                     return repair_object_placements(state, context, operation, cancellation);
-                else if constexpr (std::same_as<T, ImportTx16wDiskSetOperation>)
-                    return import_tx16w_disk_set(state, context, operation, cancellation);
                 else
                     return rename_partition(state, context, operation, cancellation);
             },
@@ -169,23 +173,26 @@ Result<TransactionState> prepare_alteration(std::shared_ptr<const RandomAccessRe
             return std::unexpected{remembered.error()};
         report->freed_clusters += state.resized_record_freed_clusters - previously_reclaimed;
         state.reports.push_back(std::move(*report));
+        encoding.finish("success",
+                        {{"operationIndex", operation_index}, {"operationCount", manifest.operations.size()}});
         if (progress) {
             progress->report({ProgressPhase::allocating, operation_index + 1U, manifest.operations.size(),
                               std::string{operation_type}, progress_path});
         }
     }
+    operations.finish("success", {{"operationCount", manifest.operations.size()}});
     return state;
 }
 
 Result<TransactionState> prepare_alteration(const std::filesystem::path &source_path,
                                             const AlterationManifest &manifest, const CancellationToken &cancellation,
                                             ProgressSink *progress, std::string_view initial_message,
-                                            std::optional<std::string> progress_path) {
+                                            std::optional<std::string> progress_path, diagnostic_sink *diagnostics) {
     auto source = FileReader::open(source_path);
     if (!source)
         return std::unexpected{source.error()};
     return prepare_alteration(*source, source_path, manifest, cancellation, progress, initial_message,
-                              std::move(progress_path));
+                              std::move(progress_path), diagnostics);
 }
 
 } // namespace alteration_internal
@@ -193,30 +200,43 @@ Result<TransactionState> prepare_alteration(const std::filesystem::path &source_
 Result<detail::PreparedAlteration>
 detail::prepare_hds_alteration(std::shared_ptr<const RandomAccessReader> source, std::filesystem::path source_path,
                                const AlterationManifest &manifest, const CancellationToken &cancellation,
-                               ProgressSink *progress, const VolumeCapacityPolicy &capacity_policy) {
+                               ProgressSink *progress, const VolumeCapacityPolicy &capacity_policy,
+                               diagnostic_sink *diagnostics) {
     auto prepared = prepare_alteration(std::move(source), source_path, manifest, cancellation, progress,
-                                       "planning alteration", text::path_to_utf8(source_path));
+                                       "planning alteration", text::path_to_utf8(source_path), diagnostics);
     if (!prepared)
         return std::unexpected{prepared.error()};
-    auto patches = collect_patches(*prepared, cancellation);
+    return finish_preparation(std::move(*prepared), std::move(source_path), capacity_policy, cancellation, diagnostics);
+}
+
+Result<detail::PreparedAlteration> alteration_internal::finish_preparation(TransactionState state,
+                                                                           std::filesystem::path source_path,
+                                                                           const VolumeCapacityPolicy &capacity_policy,
+                                                                           const CancellationToken &cancellation,
+                                                                           diagnostic_sink *diagnostics) {
+    DiagnosticTimer patch_timer{diagnostics, diagnostic_source::filesystem, "alteration_phase", "patch-collection"};
+    auto patches = collect_patches(state, cancellation);
     if (!patches)
         return std::unexpected{patches.error()};
+    patch_timer.finish("success", {{"patchCount", patches->size()}});
+    DiagnosticTimer validation{diagnostics, diagnostic_source::filesystem, "alteration_phase", "plan-validation"};
     OpenOptions options;
     options.cancellation = cancellation;
-    auto overlay = patched_reader(prepared->source, *patches);
+    auto overlay = patched_reader(state.source, *patches);
     auto actual = open_image(overlay, source_path, options);
     if (!actual)
         return std::unexpected{actual.error()};
-    if (auto placements = validate_post_write_placements(*prepared, *actual, cancellation); !placements)
+    if (auto placements = validate_post_write_placements(state, *actual, cancellation); !placements)
         return std::unexpected{placements.error()};
-    const auto destinations = capacity_destinations(*prepared, *actual);
+    const auto destinations = capacity_destinations(state, *actual);
     if (!destinations)
         return std::unexpected{destinations.error()};
-    auto capacity = inspect_capacity_destinations(*actual, *destinations, capacity_policy, cancellation);
+    auto capacity = detail::inspect_capacity_destinations(*actual, *destinations, capacity_policy, cancellation);
     if (!capacity)
         return std::unexpected{capacity.error()};
-    return PreparedAlteration{std::move(source_path), prepared->container.image_size_bytes(),
-                              std::move(prepared->reports), std::move(*patches), std::move(*capacity)};
+    validation.finish();
+    return detail::PreparedAlteration{std::move(source_path), state.container.image_size_bytes(),
+                                      std::move(state.reports), std::move(*patches), std::move(*capacity)};
 }
 
 namespace {
@@ -285,12 +305,7 @@ prepare_sfs_package_import_impl(std::shared_ptr<const RandomAccessReader> source
     if (!patches)
         return std::unexpected{patches.error()};
     auto overlay = patched_reader(source, *patches);
-    if (auto validated = validate_package_result(overlay, source_path, packages, plan, cancellation); !validated) {
-        return std::unexpected{validated.error()};
-    }
-    OpenOptions options;
-    options.cancellation = cancellation;
-    auto actual = open_image(overlay, source_path, options);
+    auto actual = validate_package_result(overlay, source_path, packages, plan, cancellation);
     if (!actual)
         return std::unexpected{actual.error()};
     std::vector<detail::CapacityDestination> destinations;
@@ -326,14 +341,14 @@ Result<detail::PreparedPackageImport> detail::prepare_sfs_package_import_verifie
 
 Result<AlterationResult> alter_hds(const std::filesystem::path &source_path, const AlterationManifest &manifest,
                                    const std::filesystem::path &output_path, const CancellationToken &cancellation,
-                                   ProgressSink *progress, bool overwrite,
-                                   const VolumeCapacityPolicy &capacity_policy) {
+                                   ProgressSink *progress, bool overwrite, const VolumeCapacityPolicy &capacity_policy,
+                                   diagnostic_sink *diagnostics) {
     if (auto valid = detail::validate_alteration_manifest(manifest); !valid)
         return std::unexpected{valid.error()};
     if (auto distinct = require_distinct_source_and_output(source_path, output_path, "alteration"); !distinct)
         return std::unexpected{distinct.error()};
     auto prepared = prepare_alteration(source_path, manifest, cancellation, progress, "planning alteration",
-                                       text::path_to_utf8(output_path));
+                                       text::path_to_utf8(output_path), diagnostics);
     if (!prepared)
         return std::unexpected{prepared.error()};
     auto state = std::move(*prepared);
@@ -357,21 +372,24 @@ Result<AlterationResult> alter_hds(const std::filesystem::path &source_path, con
     const auto validator = [&](const std::filesystem::path &path) {
         return admit_capacity_candidate(path, destinations, capacity_policy, cancellation);
     };
+    DiagnosticTimer publication{diagnostics, diagnostic_source::filesystem, "alteration_phase", "publication"};
     auto applied = publish(state, output_path, cancellation, overwrite, validator, progress);
     if (!applied)
         return std::unexpected{applied.error()};
+    publication.finish();
     return AlterationResult{source_path, output_path, true, std::move(state.reports), std::move(*applied)};
 }
 
 Result<AlterationInspection> inspect_hds_alteration(const std::filesystem::path &source_path,
                                                     const AlterationManifest &manifest,
                                                     const CancellationToken &cancellation, ProgressSink *progress,
-                                                    const VolumeCapacityPolicy &capacity_policy) {
+                                                    const VolumeCapacityPolicy &capacity_policy,
+                                                    diagnostic_sink *diagnostics) {
     const auto source = FileReader::open(source_path);
     if (!source)
         return std::unexpected{source.error()};
-    auto prepared =
-        detail::prepare_hds_alteration(*source, source_path, manifest, cancellation, progress, capacity_policy);
+    auto prepared = detail::prepare_hds_alteration(*source, source_path, manifest, cancellation, progress,
+                                                   capacity_policy, diagnostics);
     if (!prepared)
         return std::unexpected{prepared.error()};
     return AlterationInspection{source_path, std::move(prepared->operations), std::move(prepared->capacity)};

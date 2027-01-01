@@ -36,13 +36,16 @@
         outputRate: number;
         sourceRate: number;
     }>();
+    let detachedRunValues = $state.raw<EditorValues | undefined>(undefined);
     const playing = $derived(
         !!audio?.audition.state?.draft &&
             audio.audition.state.objectId === document.detail!.object.id &&
             audio.audition.state.status === 'playing',
     );
     const busy = $derived(
-        audio?.audition.state?.objectId === document.detail!.object.id && audio.audition.state.status === 'preparing',
+        !!audio?.audition.state?.draft &&
+            audio.audition.state.objectId === document.detail!.object.id &&
+            audio.audition.state.status === 'preparing',
     );
     const playbackValidation = $derived(
         sampleSnapshot(document.detail)?.editable === false && !document.draft.dirty
@@ -67,6 +70,7 @@
         playbackRequest += 1;
         view.cursor = playbackOrigin();
         run = undefined;
+        detachedRunValues = undefined;
     }
     const idleOrigin = $derived(playbackOrigin());
     $effect(() => {
@@ -76,6 +80,15 @@
         });
     });
     $effect(() => {
+        if (audio?.playheadSourceFrame) {
+            if (playing) {
+                const frame = audio.playheadSourceFrame();
+                if (frame !== null) view.cursor = frame;
+            } else if (detachedRunValues && !busy) {
+                resetCursor();
+            }
+            return;
+        }
         if (playing && run)
             view.cursor = sourceFrame(
                 audio!.audition.state.playheadFrame,
@@ -90,9 +103,20 @@
     });
     $effect(() => {
         if (view.gain) view.gain.gain.value = view.volume / 100;
+        if (audio?.setDraftVolume && (playing || busy)) audio.setDraftVolume(view.volume);
     });
+    function sameDraftValues(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+        if (a === b) return true;
+        const aKeys = Object.keys(a);
+        if (aKeys.length !== Object.keys(b).length) return false;
+        return aKeys.every((key) => a[key] === b[key]);
+    }
     $effect(() => {
         if (run && (disabled || document.draft.values !== run.values)) {
+            resetCursor();
+            if (playing || busy) void audio?.audition.stop();
+        }
+        if (detachedRunValues && (disabled || !sameDraftValues(document.draft.values, detachedRunValues))) {
             resetCursor();
             if (playing || busy) void audio?.audition.stop();
         }
@@ -132,6 +156,26 @@
             values.loop_mode = 1;
         }
         const cursor = view.cursor;
+        if (audio.playDraft) {
+            detachedRunValues = original;
+            try {
+                await audio.playDraft({
+                    objectId: identity.object.id,
+                    sourceObjectId: sourceIdentity.object.id,
+                    values: original,
+                    note: view.note,
+                    cursor,
+                    volume: view.volume,
+                    monitor,
+                    monitorMs: view.monitorMs,
+                    rate,
+                });
+            } catch (error) {
+                if (request === playbackRequest && document.detail === identity)
+                    document.status = userFacingMessage(error);
+            }
+            return;
+        }
         try {
             await audio.audition.playPrepared(document.sessionId, identity.object.id, async (context, signal) => {
                 const source =
@@ -197,6 +241,10 @@
         }
     }
     export function seek(frame: number) {
+        if (audio?.seekDraft && playing) {
+            audio.seekDraft(frame);
+            return;
+        }
         if (playing && run)
             audio?.audition.seekPrepared(
                 Math.round(((frame - run.start) * run.outputRate) / run.sourceRate / run.speed),
@@ -258,7 +306,8 @@
             bind:value={view.volume}
         />
     </div>
-    {#if audio}<label class="autoplay"><input type="checkbox" bind:checked={audio.audition.autoplay} />Autoplay</label
+    {#if audio}<label class="autoplay"
+            ><input class="compact-checkbox" type="checkbox" bind:checked={audio.audition.autoplay} />Autoplay</label
         >{/if}
     <span class="loop-readout editor-meta"
         >Loop {(Number(document.draft.values.loop_length_frames ?? 0) / rate).toFixed(3)} s</span
@@ -294,7 +343,7 @@
         border: 1px solid var(--color-accent);
         border-radius: 3px;
         background: var(--color-accent);
-        color: var(--color-panel-deep);
+        color: var(--color-action-text);
         font-size: 11px;
         font-weight: 600;
     }
@@ -305,8 +354,9 @@
         text-align: right;
         white-space: nowrap;
     }
-    small {
-        color: var(--color-text-muted);
+    small,
+    .editor-meta {
+        color: var(--color-text);
         font-size: 10px;
     }
     .preview-note {
@@ -330,21 +380,15 @@
         align-items: center;
         gap: 4px;
         font-size: 10px;
-        color: var(--color-text-muted);
+        color: var(--color-text);
         white-space: nowrap;
         flex-shrink: 0;
-    }
-    .autoplay input {
-        accent-color: var(--color-accent);
-        width: 12px;
-        height: 12px;
-        margin: 0;
     }
     .transport-status {
         flex: 1;
         min-width: 30px;
         text-align: right;
-        color: var(--color-text-muted);
+        color: var(--color-text);
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;

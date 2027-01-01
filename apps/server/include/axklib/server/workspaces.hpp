@@ -51,6 +51,7 @@ class WorkspaceStore {
                                                     std::optional<bool> writable, std::uint64_t expected_revision);
     [[nodiscard]] app::Result<void> remove(std::string_view id, std::uint64_t expected_revision);
     [[nodiscard]] app::Result<std::optional<std::filesystem::path>> archive_and_reset();
+    void set_dynamic_protected_path(std::optional<std::filesystem::path> path);
 
   private:
     struct State;

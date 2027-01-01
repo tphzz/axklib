@@ -4,6 +4,6 @@ import { MutationCapacityWorkflow } from '../../mutation/capacityWorkflow.svelte
 
 export function createCapacityConnection(preferences: ASeriesPreferences) {
     const capacity = new MutationCapacityWorkflow(preferences);
-    const transport = createTransport((check, context) => capacity.review(check, context));
+    const transport = createTransport((check) => capacity.review(check));
     return { transport, capacity };
 }

@@ -15,7 +15,9 @@
 #include <CLI/CLI.hpp>
 
 #include "commands/handlers.hpp"
+#include "conversion_command.hpp"
 #include "requests.hpp"
+#include "source_set_info.hpp"
 #include "writer_commands.hpp"
 
 #include "axklib/application/operation_registry.hpp"
@@ -131,6 +133,8 @@ int axk::cli::run(int argc, char **argv) {
     info->add_flag("--show-quality", info_request.show_quality, "show quality labels");
     info->add_flag("--show-unresolved", info_request.show_unresolved, "show unresolved relationship notes");
     info->add_flag("--show-default-programs", info_request.show_default_programs, "show all 128 Program slots");
+    SourceSetInfo source_set_info;
+    register_source_set_info(*info, source_set_info);
 
     axk::cli::ObjectsRequest objects_request;
     auto *objects = app.add_subcommand("objects", "decode current sampler objects as JSON");
@@ -286,6 +290,8 @@ int axk::cli::run(int argc, char **argv) {
 
     WriterCommandState writer_commands;
     register_writer_commands(app, writer_commands);
+    ConversionCommand conversion_command;
+    register_conversion_command(app, conversion_command);
 
     if (const auto mismatch = validate_cli_operation_catalogue(app, registry)) {
         std::cerr << "error: " << *mismatch << '\n';
@@ -299,8 +305,12 @@ int axk::cli::run(int argc, char **argv) {
         return exit_code(parser_status == 0 ? ExitStatus::success : ExitStatus::invalid_request);
     }
     if (*info) {
+        if (source_set_info.selected)
+            return run_source_set_info(info_request.paths, source_set_info);
         return run_info_request(info_request);
     }
+    if (*conversion_command.command)
+        return run_conversion(conversion_command);
     if (*objects)
         return run_objects_request(objects_request);
     if (*relationships)

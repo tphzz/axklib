@@ -5,6 +5,7 @@
         value,
         min = 0,
         max = 100,
+        flush = false,
         onresize,
         onstep,
         onreset,
@@ -14,6 +15,7 @@
         value: number;
         min?: number;
         max?: number;
+        flush?: boolean;
         onresize: (event: PointerEvent) => void;
         onstep: (key: string) => void;
         onreset?: () => void;
@@ -26,6 +28,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <div
     class="pane-splitter"
+    class:flush
     class:dragging={pointer !== null}
     role="separator"
     tabindex="0"
@@ -86,6 +89,29 @@
         top: 50%;
         height: 1px;
     }
+    .pane-splitter.flush[aria-orientation='horizontal'] {
+        height: 7px;
+        margin-block: -3px;
+        align-self: center;
+        z-index: 4;
+        background: transparent;
+    }
+    .pane-splitter.flush[aria-orientation='horizontal']::before {
+        inset-inline: 0;
+        top: 3px;
+        height: 1px;
+    }
+    .pane-splitter.flush[aria-orientation='horizontal']:is(:hover, :focus-visible, .dragging) {
+        background: transparent;
+    }
+    .pane-splitter.flush[aria-orientation='horizontal']:is(:hover, :focus-visible, .dragging)::before {
+        top: 2px;
+        height: 3px;
+        background: var(--color-accent);
+    }
+    .pane-splitter.flush[aria-orientation='horizontal']:is(:focus-visible, .dragging)::before {
+        box-shadow: 0 0 0 1px rgb(104 151 187 / 22%);
+    }
     [aria-orientation='vertical'] {
         width: 8px;
         cursor: col-resize;
@@ -100,5 +126,19 @@
     }
     .pane-splitter:is(:hover, :focus-visible, .dragging)::before {
         background: var(--color-accent);
+    }
+    @media (forced-colors: active) {
+        .pane-splitter::before {
+            forced-color-adjust: none;
+            background: CanvasText;
+        }
+        .pane-splitter:is(:hover, :focus-visible, .dragging)::before {
+            forced-color-adjust: none;
+            background: Highlight;
+        }
+        .pane-splitter:focus-visible {
+            outline: 2px solid Highlight;
+            outline-offset: -2px;
+        }
     }
 </style>

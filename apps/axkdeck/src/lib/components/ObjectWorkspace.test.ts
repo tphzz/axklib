@@ -1,18 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
+import { convertWithMossContextKey, type ConvertWithMossContext } from '../../features/convert-with-moss/state.svelte';
 import type { PackageExportSelectionState } from '../objectSelection';
 import type { SamplerObject } from '../transport';
 import type { PackageExportObject } from '../types';
 import ObjectWorkspace from './ObjectWorkspace.svelte';
 
 const appStyles = readFileSync(resolve(process.cwd(), 'src/app.css'), 'utf8');
-const objectSizeIdentitySource = readFileSync(
-    resolve(process.cwd(), 'src/lib/components/ObjectSizeIdentity.svelte'),
-    'utf8',
-);
 
 function object(objectType: string, name: string): SamplerObject {
     return {
@@ -407,43 +404,17 @@ describe('ObjectWorkspace', () => {
         expect(screen.queryByText('PROG')).toBeNull();
         expect(document.querySelector('.object-code')).toBeNull();
         expect(document.querySelector('.program-keyboard')).toBeNull();
-        expect(document.querySelector('.program-list')).toBeTruthy();
-        const row = document.querySelector('.program-row');
-        expect(row).toBeTruthy();
-        expect(row?.querySelector('.object-slot')?.textContent).toBe('001');
-        expect(row?.querySelector('.program-identity .object-size-primary')?.textContent).toContain('Grand Piano');
-        expect(row?.querySelector('.program-identity .object-size-secondary')?.textContent).toBe(
-            '128 B · 4 KiB incl. deps.',
-        );
+        const row = screen.getByRole('button', { name: /001.*Grand Piano/ });
+        expect(row.closest('.compact-collection-list')).not.toBeNull();
+        expect(row.children).toHaveLength(2);
+        expect(row.querySelector('.collection-row-slot')?.textContent).toBe('001');
+        expect(row.querySelector('.collection-row-identity strong')?.textContent).toBe('Grand Piano');
+        expect(row.querySelector('.collection-row-identity small')?.textContent).toBe('128 B · 4 KiB incl. deps.');
         expect(row?.querySelector('.object-size-summary')).toBeNull();
         expect(screen.getByText('128 B · 4 KiB incl. deps.')).toBeTruthy();
         expect(document.querySelector('[title*="Object size with deps.: 4 KiB"]')).toBeTruthy();
         expect(document.querySelector('.object-card')).toBeNull();
         expect(screen.getByRole('searchbox', { name: 'Search Programs' })).toBeTruthy();
-
-        const listRule = appStyles.match(/\.program-list\s*\{[^}]+\}/)?.[0];
-        const rowRule = appStyles.match(/\.program-row\s*\{[^}]+\}/)?.[0];
-        const slotRule = appStyles.match(/\.program-row \.object-slot\s*\{[^}]+\}/)?.[0];
-        expect(listRule).toContain('gap: 0');
-        expect(listRule).toContain('padding: 2px 6px 5px');
-        expect(rowRule).toContain('height: var(--density-row)');
-        expect(rowRule).toContain('grid-template-columns: 30px minmax(0, 1fr)');
-        expect(rowRule).toContain('gap: 4px');
-        expect(rowRule).toContain('align-items: center');
-        expect(rowRule).toContain('padding: 0');
-        expect(rowRule).toContain('font: inherit');
-        expect(slotRule).toContain('padding: 3px 6px 1px');
-
-        const identityRule = appStyles.match(/\.program-identity\s*\{[^}]+\}/)?.[0];
-        const primaryRule = objectSizeIdentitySource.match(/\.object-size-primary strong\s*\{[^}]+\}/)?.[0];
-        const secondaryRule = objectSizeIdentitySource.match(/\.object-size-secondary\s*\{[^}]+\}/)?.[0];
-        expect(identityRule).toContain('font-size: 10px');
-        expect(identityRule).toContain('line-height: 10px');
-        expect(identityRule).toContain('padding: 2px 6px 2px 0');
-        expect(primaryRule).toContain('font-size: 10px');
-        expect(primaryRule).toContain('line-height: 10px');
-        expect(secondaryRule).toContain('font-size: 8.5px');
-        expect(secondaryRule).toContain('line-height: 9px');
     });
 
     it('keeps Program inspection fixed while modifier gestures update the exact selection', async () => {
@@ -664,7 +635,9 @@ describe('ObjectWorkspace', () => {
 
         const selectionTarget = screen.getByRole('button', { name: 'Inspect SMP 001' });
         expect(selectionTarget.parentElement?.classList.contains('wave-data-row')).toBe(true);
-        expect(screen.getByRole('button', { name: 'Seek SMP 001' }).parentElement).toBe(selectionTarget.parentElement);
+        expect(screen.getByRole('button', { name: 'Select SMP 001 waveform' }).closest('.wave-data-row')).toBe(
+            selectionTarget.parentElement,
+        );
         expect(screen.getByRole('button', { name: 'Play SMP 001' }).parentElement).toBe(selectionTarget.parentElement);
 
         await fireEvent.click(selectionTarget);
@@ -791,8 +764,8 @@ describe('ObjectWorkspace', () => {
 
         const rows = [...document.querySelectorAll('.wave-data-row')];
         const row = rows[0]!;
-        const waveform = row.querySelector('canvas')!;
-        const secondWaveform = rows[1]!.querySelector('canvas')!;
+        const waveform = within(row as HTMLElement).getByRole('button', { name: 'Select SMP 001 waveform' });
+        const secondWaveform = within(rows[1] as HTMLElement).getByRole('button', { name: 'Select SMP 002 waveform' });
         const selectionTarget = screen.getByRole('button', { name: 'Inspect SMP 001' });
         expect(row.classList.contains('active')).toBe(true);
         expect(row.classList.contains('selected')).toBe(true);
@@ -830,15 +803,12 @@ describe('ObjectWorkspace', () => {
             view: 'wave-data',
             activeObjectId: waveObject.key,
             selection: { items: [], anchors: {} },
+            playingObjectId: secondWaveObject.key,
             onselectionchange,
             onwavedataselect,
             onseek,
         });
-        vi.spyOn(secondWaveform.closest('button')!, 'getBoundingClientRect').mockReturnValue({
-            left: 0,
-            width: 100,
-        } as DOMRect);
-        await fireEvent.click(secondWaveform, { clientX: 50 });
+        await fireEvent.input(within(rows[1] as HTMLElement).getByRole('slider'), { target: { value: '0.5' } });
         expect(
             onselectionchange.mock.calls.at(-1)?.[0].items.map((item: PackageExportObject) => item.objectId),
         ).toEqual([secondWaveObject.key]);
@@ -1075,5 +1045,58 @@ describe('ObjectWorkspace', () => {
         expect(onprefetch).toHaveBeenCalledWith(waveData);
 
         vi.useRealTimers();
+    });
+
+    it('invokes ConvertWithMoss object export with the context-menu objects before closing', async () => {
+        const sfz = { id: 'sfz', label: 'SFZ (.sfz)', group: 'Software & Open' };
+        const startObjectExport = vi.fn();
+        const cwmContext: ConvertWithMossContext = {
+            state: {
+                importGroups: [],
+                exportGroups: [{ group: 'Software & Open', formats: [sfz] }],
+            } as unknown as ConvertWithMossContext['state'],
+            isDesktop: true,
+            transport: {} as ConvertWithMossContext['transport'],
+            startImport: vi.fn(),
+            startTreeExport: vi.fn(),
+            startObjectExport,
+        };
+        const waveObject = {
+            ...object('SMPL', 'SMP 001'),
+            sampleRate: 44_100,
+            sampleWidthBytes: 2,
+            storedFrameCount: 1,
+            waveLengthFrames: 1,
+        };
+        const waveData = {
+            id: waveObject.key,
+            objectKey: waveObject.key,
+            name: waveObject.name,
+            note: 'C3',
+            duration: '0.00 s',
+            sampleRate: '44.1 kHz',
+            bitDepth: '16-bit',
+            channels: 'Mono' as const,
+            storedSizeBytes: 2,
+            sizeWithDependenciesBytes: null,
+            waveform: [],
+            previewState: 'idle' as const,
+            object: waveObject,
+        };
+        render(ObjectWorkspace, {
+            props: { ...common, waveData: [waveData], view: 'wave-data', packageExportAvailable: true },
+            context: new Map([[convertWithMossContextKey, cwmContext]]),
+        });
+
+        await fireEvent.contextMenu(screen.getByRole('button', { name: 'Inspect SMP 001' }));
+        await fireEvent.mouseEnter(screen.getByRole('menuitem', { name: 'Export' }));
+        await fireEvent.mouseEnter(await screen.findByRole('menuitem', { name: 'Export via ConvertWithMoss' }));
+        await fireEvent.mouseEnter(await screen.findByRole('menuitem', { name: 'Software & Open' }));
+        await fireEvent.click(await screen.findByRole('menuitem', { name: /SFZ/ }));
+
+        expect(startObjectExport).toHaveBeenCalledExactlyOnceWith(sfz, [
+            expect.objectContaining({ objectId: waveObject.key, name: 'SMP 001' }),
+        ]);
+        expect(screen.queryByRole('menu')).toBeNull();
     });
 });

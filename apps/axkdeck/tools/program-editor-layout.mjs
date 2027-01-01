@@ -84,10 +84,15 @@ async function geometry(page, zoom) {
             const box = node.getBoundingClientRect();
             return { x: box.x, y: box.y, width: box.width, height: box.height, right: box.right, bottom: box.bottom };
         };
-        const headers = [...editor.querySelectorAll('.editor-header')].map(header => ({
+        const headers = [...editor.querySelectorAll('.tab-bar')].map(header => ({
             ...rect(header),
             tabs: rect(header.querySelector('nav')),
             activeTab: rect(header.querySelector('[aria-selected="true"], [aria-pressed="true"]')),
+            indicator: (() => {
+                const button = header.querySelector('button.active');
+                const line = getComputedStyle(button, '::after');
+                return { left: line.left, right: line.right, height: line.height, radius: line.borderRadius, color: line.backgroundColor, opacity: line.opacity, fontSize: getComputedStyle(button).fontSize };
+            })(),
             tools: rect(header.querySelector('.header-tools')),
             buttons: [...header.querySelectorAll('.header-tools button')].map(rect),
         }));
@@ -95,11 +100,12 @@ async function geometry(page, zoom) {
     });
     assert.equal(result.pageOverflow, false, 'Page must not overflow horizontally');
     near(result.headers[0].height, 32 * zoom, 'Primary header height');
-    if (result.headers[1]) near(result.headers[1].height, 28 * zoom, 'Secondary header height');
+    if (result.headers[1]) near(result.headers[1].height, 32 * zoom, 'Secondary header matches primary height');
     assert.ok(result.panel.y >= result.headers.at(-1).bottom - 1, 'Content must not overlap the last header');
     assert.ok(result.panel.bottom <= result.footer.y + 1, 'Content must not overlap the status footer');
     near(result.footer.bottom, result.editor.bottom, 'Footer must stay inside lower editor pane');
     for (const header of result.headers) {
+        assert.deepEqual(header.indicator, { left: '0px', right: '0px', height: '2px', radius: '0px', color: 'rgba(104, 151, 187, 0.68)', opacity: '1', fontSize: '11px' }, 'Every editable Program row uses the shared full-width blue tab grammar');
         assert.ok(header.tabs.width >= header.activeTab.width - 1, `Active tab must fit visible strip: ${JSON.stringify(header)}`);
         assert.ok(header.activeTab.x >= header.tabs.x - 1 && header.activeTab.right <= header.tabs.right + 1, 'Active tab must be revealed within the strip');
         assert.ok(header.tabs.right <= header.tools.x + 1, 'Tabs and actions must not overlap');
@@ -196,7 +202,7 @@ try {
             }
 
             const undo = page.getByRole('button', { name: 'Undo Program edit', exact: true });
-            await page.getByRole('button', { name: 'Ef1-3', exact: true }).click();
+            await page.getByRole('combobox', { name: 'Ef1-3', exact: true }).click();
             await page.getByRole('option', { name: '1 > 2 > 3', exact: true }).click();
             assert.equal((await state(page)).values['effect_connections.1'], 2);
             result.serialGraph = await graphGeometry(page, count);
@@ -205,7 +211,7 @@ try {
             await page.screenshot({ path: resolve(output, `${name}-serial-routing.png`) });
             await undo.click();
             if (!native) {
-                await page.getByRole('button', { name: 'Output', exact: true }).click();
+                await page.getByRole('combobox', { name: 'Output', exact: true }).click();
                 const destination = page.getByRole('option', { name: 'Ef4', exact: true });
                 assert.equal(await destination.locator('.extended-parameter').count(), 1, 'A5000-only destinations retain their shared marker');
                 await destination.click();
@@ -294,8 +300,8 @@ try {
             assert.equal((await state(page)).tab, 'sample-select');
             await page.keyboard.press('ArrowRight');
             assert.equal((await state(page)).tab, 'easy-edit');
-            assert.equal(await page.getByRole('combobox', { name: 'Sample/Bank', exact: true }).count(), 0, 'Sample/Bank must be a normal EditorChoice, not an autocomplete');
-            const assignment = page.getByRole('button', { name: 'Sample/Bank', exact: true });
+            assert.equal(await page.getByRole('combobox', { name: 'Sample/Bank', exact: true }).getAttribute('aria-autocomplete'), null, 'Sample/Bank must remain a non-editable choice');
+            const assignment = page.getByRole('combobox', { name: 'Sample/Bank', exact: true });
             await assignment.click();
             assert.equal(await page.getByRole('option', { name: /Duplicate \(Sample\)/ }).count(), 2);
             await page.getByRole('option', { name: 'Duplicate (Sample) · 2', exact: true }).click();
@@ -367,7 +373,7 @@ try {
             assert.equal((await state(page)).dirty, false);
             await page.getByRole('tab', { name: 'Sample Select', exact: true }).click();
             await page.getByRole('checkbox', { name: 'Show only assigned' }).uncheck();
-            await page.getByRole('button', { name: 'Receive channel assign: Available', exact: true }).click();
+            await page.getByRole('combobox', { name: 'Receive channel assign: Available', exact: true }).click();
             await page.screenshot({ path: resolve(output, `${name}-receive-menu.png`) });
             await page.getByRole('option', { name: '=Sample', exact: true }).click();
             assert.equal((await state(page)).assignment, 2);

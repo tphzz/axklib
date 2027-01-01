@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <ranges>
 #include <string_view>
 #include <system_error>
@@ -22,6 +23,7 @@
 #include "axklib/application/secure_random.hpp"
 #include "axklib/file_publication.hpp"
 #include "axklib/filesystem_transaction.hpp"
+#include "device_read_metrics.hpp"
 #include "private_storage.hpp"
 
 namespace {
@@ -53,7 +55,7 @@ axk::app::Result<axk::PublicationOutcome> publish_file(const std::filesystem::pa
     return std::move(*published);
 }
 
-axk::app::Result<void> compare_original_patch(const axk::app::SandboxMutation &target,
+axk::app::Result<void> compare_original_patch(const axk::app::MutationTarget &target,
                                               const axk::app::AlterationJournalPatch &patch, std::size_t chunk_bytes,
                                               const axk::CancellationToken &cancellation) {
     const auto &expected = patch.original;
@@ -111,10 +113,12 @@ axk::app::Result<void> remove_completed_journal(const std::filesystem::path &pat
 axk::app::AlterationJournalStore::AlterationJournalStore(std::filesystem::path directory,
                                                          std::uint64_t maximum_journal_bytes,
                                                          InterruptionHook interruption_hook,
-                                                         std::size_t maximum_patch_write_bytes)
+                                                         std::size_t maximum_patch_write_bytes,
+                                                         bool retain_completed_journal)
     : directory_(std::move(directory)), maximum_journal_bytes_(std::max<std::uint64_t>(maximum_journal_bytes, 1U)),
       interruption_hook_(std::move(interruption_hook)),
-      maximum_patch_write_bytes_(std::clamp<std::size_t>(maximum_patch_write_bytes, 1U, 1024U * 1024U)) {
+      maximum_patch_write_bytes_(std::clamp<std::size_t>(maximum_patch_write_bytes, 1U, 1024U * 1024U)),
+      retain_completed_journal_(retain_completed_journal) {
     const auto available = detail::prepare_private_directory(directory_).has_value();
     storage_available_.store(available, std::memory_order_relaxed);
     storage_ready_.store(available, std::memory_order_relaxed);
@@ -125,14 +129,22 @@ bool axk::app::AlterationJournalStore::storage_ready() const noexcept {
 }
 
 axk::app::Result<void> axk::app::AlterationJournalStore::apply(
-    const std::shared_ptr<SandboxMutation> &target, std::uint64_t image_size_bytes,
+    const std::shared_ptr<MutationTarget> &target, std::uint64_t image_size_bytes,
     std::span<const AlterationJournalPatch> patches, const CancellationToken &cancellation,
     const std::function<Result<void>()> &validate, const std::function<void()> &on_rollback_verified,
-    const std::function<Result<void>(std::shared_ptr<const RandomAccessReader>)> &admit_frozen) {
+    const std::function<Result<void>(std::shared_ptr<const RandomAccessReader>)> &admit_frozen,
+    const std::function<Result<void>()> &admit_forward) {
     if (!storage_ready())
         return std::unexpected(journal_error("alteration journal storage is not ready"));
     if (!target || target->size() != image_size_bytes)
         return std::unexpected(journal_error("alteration target size changed"));
+    const auto alignment = target->write_alignment();
+    if (alignment == 0U || maximum_patch_write_bytes_ % alignment != 0U ||
+        std::ranges::any_of(patches, [&](const auto &patch) {
+            return patch.offset % alignment != 0U || patch.original.size() % alignment != 0U ||
+                   patch.replacement.size() != patch.original.size();
+        }))
+        return std::unexpected(journal_error("alteration patches do not cover complete target sectors"));
     if (const auto checked = cancellation.check(); !checked)
         return std::unexpected(Error{"operation_cancelled", checked.error().message});
     if (auto bound = target->verify_unchanged(); !bound)
@@ -150,9 +162,12 @@ axk::app::Result<void> axk::app::AlterationJournalStore::apply(
         return std::unexpected(identifier.error());
     const auto path = directory_ / ("alteration-" + *identifier + ".axkjournal");
     const auto quarantine = [&] { storage_ready_.store(false, std::memory_order_relaxed); };
+    const auto publication_started = std::chrono::steady_clock::now();
     auto journal_publication =
-        journal_io::publish(path, target->reference(), target_identity, image_size_bytes, patches,
+        journal_io::publish(path, target->journal_identity(), target_identity, image_size_bytes, patches,
                             maximum_journal_bytes_, cancellation, maximum_patch_write_bytes_);
+    device_detail::record_device_journal_publication(target.get(),
+                                                     std::chrono::steady_clock::now() - publication_started);
     if (!journal_publication)
         return std::unexpected{journal_publication.error()};
     JournalQuarantineGuard journal_guard{storage_ready_};
@@ -174,38 +189,42 @@ axk::app::Result<void> axk::app::AlterationJournalStore::apply(
         journal_guard.resolved = true;
         return compared;
     }
+    bool forward_attempted{};
     const auto rollback = [&]() -> Result<void> {
         return journal_io::restore_original_bytes(*target, path, *journal, maximum_patch_write_bytes_, [&] {
             return interruption_hook_ && interruption_hook_("after-rollback-flush", 0U);
         });
     };
     const auto rollback_and_remove = [&](bool remove_marker) -> Result<void> {
-        if (auto restored = rollback(); !restored) {
-            quarantine();
-            return restored;
+        if (forward_attempted) {
+            if (auto restored = rollback(); !restored) {
+                quarantine();
+                return restored;
+            }
         }
-        if (on_rollback_verified)
+        if (remove_marker) {
+            std::error_code error;
+            const auto marker = commit_marker_path(path);
+            if (std::filesystem::exists(marker, error)) {
+                if (auto removed = remove_file(marker, "alteration commit marker"); !removed) {
+                    quarantine();
+                    return removed;
+                }
+            }
+            if (error) {
+                quarantine();
+                return std::unexpected(journal_error("alteration commit marker cannot be inspected", true));
+            }
+        }
+        if (forward_attempted && on_rollback_verified)
             on_rollback_verified();
-        if (auto removed = remove_file(path, "alteration journal"); !removed) {
-            quarantine();
-            return removed;
-        }
-        if (!remove_marker) {
+        if (forward_attempted && retain_completed_journal_) {
             journal_guard.resolved = true;
             return {};
         }
-        const auto marker = commit_marker_path(path);
-        std::error_code error;
-        const auto exists = std::filesystem::exists(marker, error);
-        if (error) {
+        if (auto removed = remove_file(path, "alteration journal"); !removed) {
             quarantine();
-            return std::unexpected(journal_error("alteration commit marker cannot be inspected", true));
-        }
-        if (exists) {
-            if (auto removed = remove_file(marker, "alteration commit marker"); !removed) {
-                quarantine();
-                return removed;
-            }
+            return removed;
         }
         journal_guard.resolved = true;
         return {};
@@ -266,6 +285,21 @@ axk::app::Result<void> axk::app::AlterationJournalStore::apply(
                     return recovered;
                 return std::unexpected(journal_error(read.error().message));
             }
+            if (!forward_attempted) {
+                auto admitted = admit_forward ? admit_forward() : Result<void>{};
+                if (admitted && cancellation.is_cancelled())
+                    admitted =
+                        std::unexpected(Error{"operation_cancelled", "Write cancelled before first forward admission"});
+                if (!admitted) {
+                    frozen = {};
+                    if (auto discarded = rollback_and_remove(false); !discarded)
+                        return discarded;
+                    return admitted;
+                }
+            }
+            // A failed transport write may already have changed media. From
+            // this point rollback authority must not depend on forward consent.
+            forward_attempted = true;
             if (auto written = target->write_exact_at(patch.target_offset + replacement_offset, chunk); !written) {
                 frozen = {};
                 if (auto recovered = rollback_and_remove(false); !recovered)
@@ -332,8 +366,10 @@ axk::app::Result<void> axk::app::AlterationJournalStore::apply(
     }
     const auto marker = commit_marker_path(path);
     const auto &journal_checksum = journal_publication->file_checksum;
+    const auto marker_started = std::chrono::steady_clock::now();
     auto marker_publication =
         publish_file(marker, std::as_bytes(std::span{journal_checksum.data(), journal_checksum.size()}));
+    device_detail::record_device_journal_publication(target.get(), std::chrono::steady_clock::now() - marker_started);
     if (!marker_publication || marker_publication->durability != axk::PublicationDurability::confirmed) {
         if (auto recovered = rollback_and_remove(true); !recovered)
             return recovered;
@@ -343,6 +379,10 @@ axk::app::Result<void> axk::app::AlterationJournalStore::apply(
     }
     if (interruption_hook_ && interruption_hook_("after-commit-marker", patches.size())) {
         quarantine();
+        return {};
+    }
+    if (retain_completed_journal_) {
+        journal_guard.resolved = true;
         return {};
     }
     if (auto removed = remove_completed_journal(path); !removed) {
@@ -381,7 +421,9 @@ axk::app::Result<void> axk::app::AlterationJournalStore::recover(const Sandbox &
         auto committed = journal_io::commit_marker_matches(path, journal->file_checksum);
         if (!committed)
             return std::unexpected(committed.error());
-        auto target = sandbox.open_mutation(journal->target);
+        if (journal->target.kind != MutationSourceKind::file)
+            return std::unexpected(Error{"device_recovery_required", "device recovery requires explicit selection"});
+        auto target = sandbox.open_mutation({journal->target.scope, journal->target.key});
         if (!target)
             return std::unexpected(target.error());
         if ((*target)->size() != journal->image_size_bytes)

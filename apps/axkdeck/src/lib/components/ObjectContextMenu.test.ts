@@ -106,4 +106,31 @@ describe('ObjectContextMenu', () => {
         expect(document.activeElement).toBe(invoker);
         invoker.remove();
     });
+
+    it('invokes ConvertWithMoss export before closing the object context menu', async () => {
+        const order: string[] = [];
+        const onconvertwithmossexport = vi.fn(() => order.push('export'));
+        const onclose = vi.fn(() => order.push('close'));
+        const sfz = { id: 'sfz', label: 'SFZ (.sfz)', group: 'Software & Open' };
+
+        render(ObjectContextMenu, {
+            props: {
+                objectName: 'Sample',
+                left: 20,
+                top: 30,
+                onexportpackage: vi.fn(),
+                convertWithMossExportGroups: [{ group: 'Software & Open', formats: [sfz] }],
+                onconvertwithmossexport,
+                onclose,
+            },
+        });
+
+        await fireEvent.mouseEnter(screen.getByRole('menuitem', { name: 'Export' }));
+        await fireEvent.mouseEnter(await screen.findByRole('menuitem', { name: 'Export via ConvertWithMoss' }));
+        await fireEvent.mouseEnter(await screen.findByRole('menuitem', { name: 'Software & Open' }));
+        await fireEvent.click(await screen.findByRole('menuitem', { name: /SFZ/ }));
+
+        expect(onconvertwithmossexport).toHaveBeenCalledExactlyOnceWith(sfz);
+        expect(order).toEqual(['export', 'close']);
+    });
 });

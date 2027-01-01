@@ -53,6 +53,7 @@ try {
             await page.getByRole('button', { name: 'Show object', exact: true }).focus();
             await page.getByRole('tooltip').waitFor({ state: 'detached' });
             await page.locator('.tree-item-select').click();
+            await page.getByLabel('Capacity scenario', { exact: true }).selectOption('DOES_NOT_FIT');
             await page.getByRole('button', { name: 'Apply change', exact: true }).click();
             await page.getByRole('dialog', { name: 'Sampler load capacity', exact: true }).waitFor();
             await page.keyboard.press('Escape');
@@ -65,11 +66,14 @@ try {
                 const section = inspector.getByRole('button', { name: 'Sampler Capacity', exact: true });
                 if (await section.getAttribute('aria-expanded') === 'false') await section.click();
                 await page.screenshot({ path: resolve(output, `${width}-${zoom}-inspector-${scenario}.png`) });
-                await page.getByLabel('Capacity scenario', { exact: true }).selectOption(scenario === 'ERROR' ? 'FITS' : scenario);
+                await page.getByLabel('Capacity scenario', { exact: true }).selectOption(scenario === 'FITS' ? 'SWITCHABLE' : 'DOES_NOT_FIT');
                 await page.getByRole('button', { name: 'Apply change', exact: true }).click();
                 const dialog = page.getByRole('dialog', { name: 'Sampler load capacity', exact: true });
                 await dialog.waitFor();
-                if (scenario === 'ERROR') {
+                if (scenario === 'FITS') {
+                    await dialog.getByRole('button', { name: 'a3k', exact: true }).click();
+                    await dialog.locator('.capacity-summary').filter({ hasText: 'Fits' }).waitFor();
+                } else if (scenario === 'ERROR') {
                     await page.getByLabel('Capacity scenario', { exact: true }).evaluate(node => {
                         node.value = 'ERROR'; node.dispatchEvent(new Event('change', { bubbles: true }));
                     });

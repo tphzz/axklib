@@ -26,7 +26,8 @@ function fixture(
         readonly = false,
         conflict = '',
         inputError = '',
-    }: { readonly?: boolean; conflict?: string; inputError?: string } = {},
+        initialState,
+    }: { readonly?: boolean; conflict?: string; inputError?: string; initialState?: AuditionState } = {},
 ) {
     const reason = readonly ? 'This image is read-only' : '';
     const document = {
@@ -74,7 +75,7 @@ function fixture(
                 request?.abort();
                 const current = new AbortController();
                 request = current;
-                update({ objectId, status: 'preparing', playheadFrame: 0 });
+                update({ objectId, status: 'preparing', playheadFrame: 0, draft: true });
                 try {
                     await prepare(context, current.signal);
                 } catch (error) {
@@ -99,6 +100,7 @@ function fixture(
     const rendered = render(SampleTransportHarness, {
         document,
         services,
+        initialState,
         onready: (callback) => (update = callback),
     });
     const view = sampleView(document);
@@ -226,5 +228,14 @@ describe('Sample transport cursor lifecycle', () => {
 
         expect(result.seekPrepared).not.toHaveBeenCalled();
         expect(result.getByRole('button', { name: 'Stop draft preview' })).toBeTruthy();
+    });
+
+    it.each<AuditionState>([
+        { objectId: 'sample-1', status: 'preparing', playheadFrame: 0 },
+        { objectId: 'sample-1', status: 'preparing', playheadFrame: 0, mapping: true },
+    ])('does not cancel non-draft list autoplay or mapping audition while preparing: %j', (initialState) => {
+        const result = fixture(false, { initialState });
+        expect(result.audition.stop).not.toHaveBeenCalled();
+        expect(result.getByRole('button', { name: 'Play draft' })).toBeTruthy();
     });
 });

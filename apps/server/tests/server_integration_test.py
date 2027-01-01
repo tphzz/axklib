@@ -16,6 +16,7 @@ import tempfile
 import tarfile
 import time
 import zipfile
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -854,7 +855,7 @@ def exercise_raw_filesystem_jobs(
     copy.write_bytes((root / "fixture.hds").read_bytes())
     status, opened = http_request(
         port, "POST", "/api/v1/images",
-        {"source": {"kind": "FILE", "file": {"rootId": "workspace", "relativePath": copy.name}}},
+        {"sources": [{"kind": "FILE", "file": {"rootId": "workspace", "relativePath": copy.name}}]},
     )
     assert status == 202, opened
     ready = wait_for_job(port, opened["data"]["jobId"], process)
@@ -1103,6 +1104,7 @@ def exercise(server: Path, cli: Path, fixture: Path) -> None:
             ],
             stdout=server_log,
             stderr=subprocess.STDOUT,
+            env={**os.environ, "AXKLIB_SERVER_LOG_LEVEL": "debug"},
         )
         shutdown_requested = False
         try:
@@ -1301,7 +1303,7 @@ def exercise(server: Path, cli: Path, fixture: Path) -> None:
                 },
             )
             assert status == 200, object_inspection
-            assert object_inspection["data"]["mediaSourceKind"] == "AXK_OBJECT_DIRECTORY"
+            assert object_inspection["data"]["mediaSourceKind"] == "DIRECTORY"
             status, ordinary_inspection = http_request(
                 port,
                 "POST",
@@ -1770,13 +1772,13 @@ def exercise(server: Path, cli: Path, fixture: Path) -> None:
                 "POST",
                 "/api/v1/images",
                 {
-                    "source": {
+                    "sources": [{
                         "kind": "FILE",
                         "file": {
                             "rootId": "workspace",
                             "relativePath": session_fixture.name,
                         },
-                    }
+                    }]
                 },
             )
             assert status == 202, opened
@@ -1881,9 +1883,10 @@ def exercise(server: Path, cli: Path, fixture: Path) -> None:
             )
             assert status == 409, in_use
             assert in_use["error"]["code"] == "entry_in_use"
-            assert opened_image["data"]["format"] == "sfs"
+            document_id = opened_image["data"]["documents"][0]["id"]
+            assert opened_image["data"]["documents"][0]["format"] == "sfs"
             assert opened_image["data"]["revision"] == 1
-            assert opened_image["data"]["availableOperations"] == [
+            assert opened_image["data"]["documents"][0]["availableOperations"] == [
                 "images.content",
                 "images.objects",
                 "images.relationships",
@@ -1909,21 +1912,21 @@ def exercise(server: Path, cli: Path, fixture: Path) -> None:
                 "images.program_assignments.cleanup.inspect",
                 "images.program_assignments.cleanup",
             ]
-            assert opened_image["data"]["objectCount"] > 0
+            assert opened_image["data"]["documents"][0]["objectCount"] > 0
             status, missing_system_partition = http_request(
-                port, "GET", f"/api/v1/images/{image_id}/system-program-contexts"
+                port, "GET", f"/api/v1/images/{image_id}/documents/{document_id}/system-program-contexts"
             )
             assert status == 400, missing_system_partition
             status, invalid_system_partition = http_request(
                 port,
                 "GET",
-                f"/api/v1/images/{image_id}/system-program-contexts?partitionIndex=8",
+                f"/api/v1/images/{image_id}/documents/{document_id}/system-program-contexts?partitionIndex=8",
             )
             assert status == 400, invalid_system_partition
             status, system_program_contexts = http_request(
                 port,
                 "GET",
-                f"/api/v1/images/{image_id}/system-program-contexts?partitionIndex=0",
+                f"/api/v1/images/{image_id}/documents/{document_id}/system-program-contexts?partitionIndex=0",
             )
             assert status == 200, system_program_contexts
             assert system_program_contexts["data"] == {
@@ -1946,12 +1949,12 @@ def exercise(server: Path, cli: Path, fixture: Path) -> None:
                 "message": "",
             }
             status, objects = http_request(
-                port, "GET", f"/api/v1/images/{image_id}/objects?limit=100"
+                port, "GET", f"/api/v1/images/{image_id}/documents/{document_id}/objects?limit=100"
             )
             assert status == 200 and objects["data"]["items"], objects
             for invalid_page in ("limit=0", "limit=5001", f"cursor={'x' * 513}"):
                 status, invalid = http_request(
-                    port, "GET", f"/api/v1/images/{image_id}/objects?{invalid_page}"
+                    port, "GET", f"/api/v1/images/{image_id}/documents/{document_id}/objects?{invalid_page}"
                 )
                 assert status == 400, invalid
             assert all(
@@ -1960,12 +1963,12 @@ def exercise(server: Path, cli: Path, fixture: Path) -> None:
             assert all(item["sizeBytes"] > 0 for item in objects["data"]["items"])
             assert root not in json.dumps(objects)
             status, waveforms = http_request(
-                port, "GET", f"/api/v1/images/{image_id}/objects?limit=100&type=SMPL"
+                port, "GET", f"/api/v1/images/{image_id}/documents/{document_id}/objects?limit=100&type=SMPL"
             )
             assert status == 200 and waveforms["data"]["items"], waveforms
             assert all(item["type"] == "SMPL" for item in waveforms["data"]["items"])
             status, missing_objects = http_request(
-                port, "GET", f"/api/v1/images/{image_id}/objects?limit=100&type=MISSING"
+                port, "GET", f"/api/v1/images/{image_id}/documents/{document_id}/objects?limit=100&type=MISSING"
             )
             assert status == 200 and missing_objects["data"]["items"] == [], (
                 missing_objects
@@ -1977,14 +1980,24 @@ def exercise(server: Path, cli: Path, fixture: Path) -> None:
             assert isinstance(
                 waveform["waveform"]["embeddedContainerName"], str
             ), waveform
-            preview_query = urlencode({"objectId": waveform["id"], "bins": 16})
-            status, preview = http_request(
-                port, "GET", f"/api/v1/images/{image_id}/preview?{preview_query}"
+            preview_request = {"imageId": image_id, "documentId": document_id, "objectId": waveform["id"],
+                               "bins": 16, "expectedRevision": revision, "readIntent": "SELECTED"}
+            status, preview_submission = http_request(
+                port, "POST", "/api/v1/image-waveform-previews", preview_request
             )
-            assert status == 200 and "frameCount" not in preview["data"], preview
+            assert status == 202, preview_submission
+            preview_job = wait_for_job(port, str(preview_submission["data"]["jobId"]), process)
+            assert preview_job["state"] == "COMPLETED", preview_job
+            preview = {"data": preview_job["result"]}
+            assert "frameCount" not in preview["data"], preview
+            assert preview["data"]["imageId"] == image_id, preview
+            assert preview["data"]["documentId"] == document_id, preview
+            assert preview["data"]["revision"] == revision, preview
+            assert isinstance(preview["data"]["warnings"], list), preview
             assert len(preview["data"]["lanes"]) == 1, preview
             preview_lane = preview["data"]["lanes"][0]
             assert preview_lane["role"] == "MONO", preview
+            assert preview_lane["nativeBitDepth"] == preview_lane["sampleWidthBytes"] * 8, preview
             assert preview_lane["sampleRate"] == waveform["waveform"]["sampleRate"], preview
             assert (
                 preview_lane["storedFrameCount"]
@@ -2007,18 +2020,46 @@ def exercise(server: Path, cli: Path, fixture: Path) -> None:
                 == waveform["waveform"]["loopLengthFrames"]
             ), preview
             assert len(preview_lane["bins"]) == 16, preview
+            for preview_revision in (None, revision + 1):
+                request = {key: value for key, value in preview_request.items() if key != "expectedRevision"}
+                if preview_revision is not None:
+                    request["expectedRevision"] = preview_revision
+                status, rejected_preview = http_request(
+                    port, "POST", "/api/v1/image-waveform-previews", request,
+                )
+                if preview_revision is None:
+                    assert status == 400, rejected_preview
+                else:
+                    assert status == 202, rejected_preview
+                    stale = wait_for_job(port, str(rejected_preview["data"]["jobId"]), process)
+                    assert stale["state"] == "FAILED" and stale["error"]["code"] == "image_revision_stale", stale
+            status, _ = http_request(port, "GET", f"/api/v1/images/{image_id}/documents/{document_id}/preview")
+            assert status == 404
+            status, rejected_audition = http_request(
+                port, "POST", "/api/v1/auditions",
+                {"documentId": document_id, "imageId": image_id, "objectIds": [waveform["id"]], "readIntent": "PLAYBACK"},
+            )
+            assert status == 400, rejected_audition
             status, submitted = http_request(
                 port,
                 "POST",
                 "/api/v1/auditions",
-                {"imageId": image_id, "objectIds": [waveform["id"]]},
+                {"documentId": document_id, "imageId": image_id, "objectIds": [waveform["id"]],
+                 "expectedRevision": revision, "readIntent": "PLAYBACK"},
             )
             assert status == 202, submitted
             audition_job = wait_for_job(port, str(submitted["data"]["jobId"]), process)
             assert audition_job["state"] == "COMPLETED", audition_job
             audition = audition_job["result"]
+            assert audition["imageId"] == image_id, audition
+            assert audition["documentId"] == document_id, audition
+            assert audition["revision"] == revision, audition
             audition_id = str(audition["auditionId"])
             assert audition["clips"][0]["objectId"] == waveform["id"]
+            assert audition["clips"][0]["direction"] in ("FORWARD", "REVERSE"), audition
+            assert isinstance(audition["clips"][0]["looping"], bool), audition
+            assert "loopMode" not in audition["clips"][0], audition
+            assert "loopModeLabel" not in audition["clips"][0], audition
             assert audition["clips"][0]["lanes"][0]["contentOffsetBytes"] == 0
             assert audition["contentSizeBytes"] == audition["clips"][0]["lanes"][0][
                 "wavSizeBytes"
@@ -2045,7 +2086,7 @@ def exercise(server: Path, cli: Path, fixture: Path) -> None:
             )
             assert status == 404
             status, content_page = http_request(
-                port, "GET", f"/api/v1/images/{image_id}/content?limit=2"
+                port, "GET", f"/api/v1/images/{image_id}/documents/{document_id}/content?limit=2"
             )
             assert status == 200 and content_page["data"]["items"], content_page
             assert content_page["data"]["totalCount"] >= len(
@@ -2062,7 +2103,7 @@ def exercise(server: Path, cli: Path, fixture: Path) -> None:
             parent_id = content_page["data"]["items"][0]["id"]
             child_query = urlencode({"limit": 100, "parentId": parent_id})
             status, child_page = http_request(
-                port, "GET", f"/api/v1/images/{image_id}/content?{child_query}"
+                port, "GET", f"/api/v1/images/{image_id}/documents/{document_id}/content?{child_query}"
             )
             assert status == 200 and child_page["data"]["items"], child_page
             assert child_page["data"]["totalCount"] >= len(
@@ -2072,7 +2113,7 @@ def exercise(server: Path, cli: Path, fixture: Path) -> None:
                 item["parentId"] == parent_id for item in child_page["data"]["items"]
             ), child_page
             status, relationships = http_request(
-                port, "GET", f"/api/v1/images/{image_id}/relationships?limit=2"
+                port, "GET", f"/api/v1/images/{image_id}/documents/{document_id}/relationships?limit=2"
             )
             assert status == 200 and relationships["data"]["items"], relationships
             assert all(
@@ -2090,7 +2131,7 @@ def exercise(server: Path, cli: Path, fixture: Path) -> None:
             status, filtered_relationships = http_request(
                 port,
                 "GET",
-                f"/api/v1/images/{image_id}/relationships?{relationship_query}",
+                f"/api/v1/images/{image_id}/documents/{document_id}/relationships?{relationship_query}",
             )
             assert status == 200 and filtered_relationships["data"]["items"], (
                 filtered_relationships
@@ -2101,7 +2142,7 @@ def exercise(server: Path, cli: Path, fixture: Path) -> None:
                 for item in filtered_relationships["data"]["items"]
             ), filtered_relationships
             status, validation = http_request(
-                port, "GET", f"/api/v1/images/{image_id}/validation/issues?limit=2"
+                port, "GET", f"/api/v1/images/{image_id}/documents/{document_id}/validation/issues?limit=2"
             )
             assert status == 200 and "items" in validation["data"], validation
 
@@ -2110,7 +2151,7 @@ def exercise(server: Path, cli: Path, fixture: Path) -> None:
                 for item in objects["data"]["items"]
             }
             session_alteration = {
-                "imageId": image_id,
+                "documentId": "document-a-series-source-1", "imageId": image_id,
                 "expectedRevision": 1,
                 "manifest": {
                     "inline": {
@@ -2146,7 +2187,7 @@ def exercise(server: Path, cli: Path, fixture: Path) -> None:
             status, refreshed = http_request(port, "GET", f"/api/v1/images/{image_id}")
             assert status == 200 and refreshed["data"]["revision"] == 2, refreshed
             status, refreshed_objects = http_request(
-                port, "GET", f"/api/v1/images/{image_id}/objects?limit=100"
+                port, "GET", f"/api/v1/images/{image_id}/documents/{document_id}/objects?limit=100"
             )
             assert status == 200, refreshed_objects
             assert {
@@ -2158,7 +2199,7 @@ def exercise(server: Path, cli: Path, fixture: Path) -> None:
                 for item in refreshed_objects["data"]["items"]
             ), refreshed_objects
             status, refreshed_roots = http_request(
-                port, "GET", f"/api/v1/images/{image_id}/content?limit=100"
+                port, "GET", f"/api/v1/images/{image_id}/documents/{document_id}/content?limit=100"
             )
             assert status == 200 and refreshed_roots["data"]["items"], refreshed_roots
             refreshed_parent = refreshed_roots["data"]["items"][0]["id"]
@@ -2168,7 +2209,7 @@ def exercise(server: Path, cli: Path, fixture: Path) -> None:
             status, refreshed_children = http_request(
                 port,
                 "GET",
-                f"/api/v1/images/{image_id}/content?{refreshed_child_query}",
+                f"/api/v1/images/{image_id}/documents/{document_id}/content?{refreshed_child_query}",
             )
             assert status == 200, refreshed_children
             assert any(
@@ -2182,7 +2223,7 @@ def exercise(server: Path, cli: Path, fixture: Path) -> None:
                 if item["type"] == "SBNK"
             )
             deletion_request = {
-                "imageId": image_id,
+                "documentId": "document-a-series-source-1", "imageId": image_id,
                 "expectedRevision": 2,
                 "targetObjectIds": [sample["id"]],
                 "referrerObjectIds": [],
@@ -2232,7 +2273,7 @@ def exercise(server: Path, cli: Path, fixture: Path) -> None:
                 deleted_object_ids
             ), deletion_job
             status, after_deletion = http_request(
-                port, "GET", f"/api/v1/images/{image_id}/objects?limit=100"
+                port, "GET", f"/api/v1/images/{image_id}/documents/{document_id}/objects?limit=100"
             )
             assert status == 200, after_deletion
             assert deleted_object_ids.isdisjoint(
@@ -3547,6 +3588,22 @@ def exercise(server: Path, cli: Path, fixture: Path) -> None:
             assert status == 400
             status, _ = http_request(port, "GET", "/api/v1/jobs/unknown")
             assert status == 404
+            with closing(http.client.HTTPConnection("127.0.0.1", port, timeout=10)) as keepalive:
+                keepalive.request("GET", "/api/v1/roots", headers={"Authorization": f"Bearer {TOKEN}"})
+                normal = keepalive.getresponse()
+                assert normal.status == 200
+                normal.read()
+                original_socket = keepalive.sock
+                assert original_socket is not None
+                time.sleep(0.05)
+                keepalive.request("OPTIONS", "/api/v1/images", headers={
+                    "Origin": "https://allowed.example", "Access-Control-Request-Method": "POST",
+                })
+                preflight = keepalive.getresponse()
+                preflight.read()
+                assert preflight.status == 204
+                assert keepalive.sock is original_socket
+                keepalive_preflight_request_id = preflight.getheader("X-Request-Id")
             status, runtime_metrics = http_request(
                 port, "GET", "/api/v1/system/metrics"
             )
@@ -3591,20 +3648,42 @@ def exercise(server: Path, cli: Path, fixture: Path) -> None:
             server_output = server_log_path.read_text(
                 encoding="utf-8", errors="replace"
             )
+            structured_logs = [json.loads(line) for line in server_output.splitlines() if line.startswith("{")]
             request_logs = [
-                json.loads(line)
-                for line in server_output.splitlines()
-                if line.startswith('{"durationMs"') and '"event":"http_request"' in line
+                entry for entry in structured_logs if entry.get("event") == "http_request"
             ]
+            assert all(entry.get("level") in {"error", "warning", "info", "debug", "trace"} for entry in structured_logs)
+            assert not any(entry.get("event") == "invalid_log_record" for entry in structured_logs)
+            for event in ("filesystem_directory_list", "filesystem_media_source_inspect"):
+                diagnostics = [entry for entry in structured_logs if entry.get("event") == event]
+                assert diagnostics, event
+                assert all(
+                    entry["level"] == "debug"
+                    and entry["source"] == "filesystem"
+                    and entry["requestId"]
+                    for entry in diagnostics
+                ), diagnostics
             assert request_logs
             assert any(
                 entry["path"] == "/api/v1/system/metrics" for entry in request_logs
+            )
+            assert all(entry["source"] == "http" for entry in request_logs)
+            assert all(
+                entry["level"]
+                == (
+                    "error" if entry["status"] >= 500
+                    else "warning" if entry["status"] >= 400
+                    else "debug"
+                )
+                for entry in request_logs
             )
             assert all("?" not in entry["path"] for entry in request_logs)
             preflight_logs = [
                 entry for entry in request_logs if entry["method"] == "OPTIONS"
             ]
             assert preflight_logs
+            keepalive_log = next(entry for entry in preflight_logs if entry["requestId"] == keepalive_preflight_request_id)
+            assert keepalive_log["durationMeasured"] is False and keepalive_log["durationMs"] == 0, keepalive_log
             assert all(0 <= entry["durationMs"] < 10_000 for entry in preflight_logs), (
                 preflight_logs
             )
@@ -3625,6 +3704,25 @@ def exercise(server: Path, cli: Path, fixture: Path) -> None:
             assert any(
                 entry["action"] == "file_download" and entry["outcome"] == "allowed"
                 for entry in audit_logs
+            )
+            submitted_jobs = {
+                entry["resourceId"]
+                for entry in audit_logs
+                if entry["action"] == "job_submit"
+            }
+            phase_logs = [
+                json.loads(line)
+                for line in server_output.splitlines()
+                if line.startswith("{") and (
+                    '"event":"image_open_phase"' in line
+                    or '"event":"media_inventory"' in line
+                )
+            ]
+            assert any(entry["source"] == "filesystem" for entry in phase_logs)
+            assert any(entry["source"] == "objects" for entry in phase_logs)
+            assert all(
+                entry["level"] == "debug" and entry["jobId"] in submitted_jobs
+                for entry in phase_logs
             )
             assert TOKEN not in server_output
             assert str(root_path) not in server_output

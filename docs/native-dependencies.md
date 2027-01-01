@@ -28,6 +28,7 @@ architecture matrix.
 | ICU | Unicode-aware natural filename ordering in application storage browsers | ICU |
 | nlohmann/json | Versioned JSON manifests and reports | MIT |
 | FatFs | FAT12 image authoring | BSD-1-Clause |
+| Expat 2.8.5 | Bounded SCSI2SD configuration XML parsing (device builds) | MIT |
 | libsndfile | WAV, AIFF, and FLAC decoding | LGPL-2.1-or-later |
 | libFLAC | FLAC codec used by libsndfile | BSD-3-Clause |
 | libogg | Ogg container support used by libsndfile | BSD-3-Clause |
@@ -36,6 +37,22 @@ architecture matrix.
 | libsoxr | Very-high-quality resampling | LGPL-2.1-or-later |
 | utfcpp 4.1.1 | Internal UTF-8 validation and checked UTF-16 conversion | BSL-1.0 |
 | GoogleTest | Native tests only | BSD-3-Clause |
+
+Device builds embed a private Expat parser from the official 2.8.5 source
+archive. `devices/vendor/expat/README.md` records the source URL and SHA-256;
+the unmodified source and license are retained there so the device library
+also builds standalone. DTDs and external entities are rejected. SDK, CLI and
+server installs include its license under `share/licenses/expat/`.
+The SBOM includes this vendored dependency and its license; pass
+`--without-devices` only when packaging an `AXK_BUILD_DEVICES=OFF` build.
+
+Linux device builds also link the distribution's libdbus-1 (1.10 or newer)
+dynamically, discovered through `pkg-config`. Install `libdbus-1-dev` to build
+on Debian/Ubuntu. Permission fallback uses the system UDisks2 service (2.7.3 or
+newer), polkit and the desktop authentication agent; none is vendored or bundled.
+DEB/RPM packages declare libdbus-1 and UDisks2 runtime dependencies. Builds with
+`AXK_BUILD_DEVICES=OFF` require neither. macOS uses system `authopen` and adds no
+third-party authorization dependency.
 
 The audio quantizer and its PCG32 generator are implemented inside axklib and
 add no runtime dependency. The generator uses the specified PCG-XSH-RR
@@ -77,12 +94,37 @@ The project linkage boundary is fixed across platforms:
 packages that depend on private axklib or codec libraries beside the executable.
 The native library does not link or invoke a scripting runtime.
 
+## CI Python
+
+CI uses the Python already installed on each self-hosted runner: `python3` on
+Linux and macOS, and `python` on Windows. Workflows do not install Python or
+check its version or interpreter architecture. Runners do not need matching
+Python releases; Python 3.13 patch releases and Python 3.14 can coexist across
+the platforms.
+
+The development-tool and documentation projects declare their minimum Python
+requirement in `pyproject.toml` (`>=3.13`). Their normal dependency installation
+and tests enforce compatibility; there is no separate workflow version gate.
+
 ## Local Linux build with Clang 18
 
 The standard `release` preset selects Clang 18 and libc++ on a clean Linux
 configuration, using `x64-linux-axk` or `arm64-linux-axk` for both the native
 project and target dependencies. This matches Linux CI's compiler major version;
 macOS uses Apple Clang. Local validation does not replace the platform builds.
+
+Maintained native sources use headers rather than named C++ modules. The
+monorepo, standalone library and standalone device builds disable automatic
+module dependency scanning, so `clang-scan-deps` is not required. Ordinary
+compiler-generated header dependencies remain enabled.
+
+Linux CI uses Ubuntu 22.04 Jammy for x64 and Ubuntu 24.04 Noble for ARM64.
+Both architectures retain Clang 18, libc++ and the same strict warning policy.
+The full and standalone workflows retain the existing `jammy` self-hosted
+runner-pool label on both architectures; no runner relabeling is required.
+This pool label does not determine the actual Ubuntu release.
+The shared preflight checks the actual Ubuntu codename for the requested
+architecture before probing the compiler, Ninja and C++23 `std::expected`.
 
 Local and workflow Clang builds share the project-target warning policy in
 `library/cmake/AxkWarnings.cmake`, including `-Wshadow` and

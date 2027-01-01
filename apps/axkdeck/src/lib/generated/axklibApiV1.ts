@@ -88,6 +88,140 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    '/companion-source-resolutions': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['images.companionSources.resolve'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/conversion-inspections': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['conversions.inspect'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/conversion-plans': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['conversions.prepare'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/conversion-plans/{planId}': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                planId: string;
+            };
+            cookie?: never;
+        };
+        get: operations['conversions.plan'];
+        put?: never;
+        post?: never;
+        delete: operations['conversions.release'];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/conversion-plans/{planId}/executions': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                planId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['conversions.execute'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/conversion-profiles': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations['conversions.profiles'];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/convert-with-moss/imports': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['convert_with_moss.import'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/convert-with-moss/staged-imports/{stagedImportId}': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                stagedImportId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: operations['convertWithMoss.stagedImports.delete'];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     '/corpus-audits': {
         parameters: {
             query?: never;
@@ -98,6 +232,328 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations['corpus.audit'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/device-backup-inspections': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['devices.backup.inspect'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/device-backups': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['devices.backup.start'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/device-close': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['devices.close'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/device-connections': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['devices.connect'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/device-content-inspections': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['devices.contents.inspect'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/device-image-write-inspections': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['devices.write_image.inspect'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/device-image-write-plans': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['devices.write_image.plan'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/device-image-writes': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['devices.write_image.start'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/device-inspections': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['devices.inspect'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/device-operation-abandonments': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['devices.abandon'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/device-operation-status': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['devices.resolve'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/device-operations': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations['devices.operations'];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/device-recoveries': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['devices.recover'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/device-sfs-format-plans': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['devices.sfs.plan'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/device-sfs-formats': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['devices.sfs.format'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/device-status': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['devices.status'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/device-write-authorizations': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['devices.authorize'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/device-xml-inspections': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['devices.xml.inspect'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/devices': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations['devices.list'];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/diagnostics/capture': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Read runtime capture for the authenticated local sidecar only. */
+        get: operations['diagnostics.capture.get'];
+        /** @description Set cumulative runtime capture. Non-Info levels reset to Info after 30 seconds unless renewed. Console filtering is unchanged. */
+        put: operations['diagnostics.capture.set'];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -148,6 +604,38 @@ export interface paths {
         get: operations['events.websocket'];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/external-tools/convert-with-moss': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations['externalTools.convertWithMoss.get'];
+        put: operations['externalTools.convertWithMoss.update'];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/external-tools/convert-with-moss/refresh': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['externalTools.convertWithMoss.refresh'];
         delete?: never;
         options?: never;
         head?: never;
@@ -844,6 +1332,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    '/image-session-convert-with-moss-exports': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['images.convert_with_moss_export'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     '/image-session-extent-layout-repairs': {
         parameters: {
             query?: never;
@@ -972,22 +1476,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    '/image-session-tx16w-import-inspections': {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations['images.tx16w.inspect'];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     '/image-session-volume-floppy-export-inspections': {
         parameters: {
             query?: never;
@@ -1100,6 +1588,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    '/image-waveform-previews': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations['images.preview'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     '/images': {
         parameters: {
             query?: never;
@@ -1134,11 +1638,11 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    '/images/{imageId}/allocation-map': {
+    '/images/{imageId}/documents': {
         parameters: {
-            query: {
-                expectedRevision: number;
-                partitionIndex: number;
+            query?: {
+                cursor?: components['parameters']['PageCursor'];
+                limit?: components['parameters']['PageLimit'];
             };
             header?: never;
             path: {
@@ -1146,7 +1650,26 @@ export interface paths {
             };
             cookie?: never;
         };
-        get: operations['images.allocationMap'];
+        get: operations['images.documents'];
+        put?: never;
+        post: operations['images.documents.select'];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/images/{imageId}/documents/{documentId}': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                documentId: string;
+                imageId: string;
+            };
+            cookie?: never;
+        };
+        get: operations['images.document'];
         put?: never;
         post?: never;
         delete?: never;
@@ -1155,11 +1678,12 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    '/images/{imageId}/companions': {
+    '/images/{imageId}/documents/{documentId}/companions': {
         parameters: {
             query?: never;
             header?: never;
             path: {
+                documentId: string;
                 imageId: string;
             };
             cookie?: never;
@@ -1173,7 +1697,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    '/images/{imageId}/content': {
+    '/images/{imageId}/documents/{documentId}/content': {
         parameters: {
             query?: {
                 cursor?: components['parameters']['PageCursor'];
@@ -1182,6 +1706,7 @@ export interface paths {
             };
             header?: never;
             path: {
+                documentId: string;
                 imageId: string;
             };
             cookie?: never;
@@ -1195,10 +1720,129 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    '/images/{imageId}/documents/{documentId}/objects': {
+        parameters: {
+            query?: {
+                cursor?: components['parameters']['PageCursor'];
+                limit?: components['parameters']['PageLimit'];
+                /** @description Semantic content node whose contained descendant objects define the query scope. Reference-only descendants are excluded. */
+                scopeId?: string;
+                type?: string;
+            };
+            header?: never;
+            path: {
+                documentId: string;
+                imageId: string;
+            };
+            cookie?: never;
+        };
+        get: operations['images.objects'];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/images/{imageId}/documents/{documentId}/objects/{objectId}': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                documentId: string;
+                imageId: string;
+                objectId: string;
+            };
+            cookie?: never;
+        };
+        get: operations['images.object'];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/images/{imageId}/documents/{documentId}/relationships': {
+        parameters: {
+            query?: {
+                cursor?: components['parameters']['PageCursor'];
+                limit?: components['parameters']['PageLimit'];
+                /** @description Semantic content node whose contained descendant objects define the query scope. Reference-only descendants are excluded. */
+                scopeId?: string;
+                /** @description Session-local source object identifier. */
+                sourceObjectId?: string;
+                /** @description Session-local resolved target object identifier. */
+                targetObjectId?: string;
+                /** @description Exact relationship type. */
+                type?: string;
+            };
+            header?: never;
+            path: {
+                documentId: string;
+                imageId: string;
+            };
+            cookie?: never;
+        };
+        get: operations['images.relationships'];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/images/{imageId}/documents/{documentId}/system-program-contexts': {
+        parameters: {
+            query: {
+                partitionIndex: number;
+            };
+            header?: never;
+            path: {
+                documentId: string;
+                imageId: string;
+            };
+            cookie?: never;
+        };
+        get: operations['images.systemProgramContexts'];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    '/images/{imageId}/documents/{documentId}/validation/issues': {
+        parameters: {
+            query?: {
+                cursor?: components['parameters']['PageCursor'];
+                limit?: components['parameters']['PageLimit'];
+            };
+            header?: never;
+            path: {
+                documentId: string;
+                imageId: string;
+            };
+            cookie?: never;
+        };
+        get: operations['images.validation.issues'];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     '/images/{imageId}/filesystem': {
         parameters: {
             query: {
                 contentScopeId?: string;
+                documentId?: string;
                 entryId?: string;
                 expectedRevision: number;
                 limit?: components['parameters']['PageLimit'];
@@ -1223,132 +1867,20 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    '/images/{imageId}/objects': {
-        parameters: {
-            query?: {
-                cursor?: components['parameters']['PageCursor'];
-                limit?: components['parameters']['PageLimit'];
-                /** @description Semantic content node whose contained descendant objects define the query scope. Reference-only descendants are excluded. */
-                scopeId?: string;
-                type?: string;
-            };
-            header?: never;
-            path: {
-                imageId: string;
-            };
-            cookie?: never;
-        };
-        get: operations['images.objects'];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    '/images/{imageId}/objects/{objectId}': {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                imageId: string;
-                objectId: string;
-            };
-            cookie?: never;
-        };
-        get: operations['images.object'];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    '/images/{imageId}/preview': {
+    '/images/{imageId}/sources/{sourceMemberId}/allocation-map': {
         parameters: {
             query: {
-                bins: number;
-                objectId: string;
-            };
-            header?: never;
-            path: {
-                imageId: string;
-            };
-            cookie?: never;
-        };
-        get: operations['images.preview'];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    '/images/{imageId}/relationships': {
-        parameters: {
-            query?: {
-                cursor?: components['parameters']['PageCursor'];
-                limit?: components['parameters']['PageLimit'];
-                /** @description Semantic content node whose contained descendant objects define the query scope. Reference-only descendants are excluded. */
-                scopeId?: string;
-                /** @description Session-local source object identifier. */
-                sourceObjectId?: string;
-                /** @description Session-local resolved target object identifier. */
-                targetObjectId?: string;
-                /** @description Exact relationship type. */
-                type?: string;
-            };
-            header?: never;
-            path: {
-                imageId: string;
-            };
-            cookie?: never;
-        };
-        get: operations['images.relationships'];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    '/images/{imageId}/system-program-contexts': {
-        parameters: {
-            query: {
+                expectedRevision: number;
                 partitionIndex: number;
             };
             header?: never;
             path: {
                 imageId: string;
+                sourceMemberId: string;
             };
             cookie?: never;
         };
-        get: operations['images.systemProgramContexts'];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    '/images/{imageId}/validation/issues': {
-        parameters: {
-            query?: {
-                cursor?: components['parameters']['PageCursor'];
-                limit?: components['parameters']['PageLimit'];
-            };
-            header?: never;
-            path: {
-                imageId: string;
-            };
-            cookie?: never;
-        };
-        get: operations['images.validation.issues'];
+        get: operations['images.allocationMap'];
         put?: never;
         post?: never;
         delete?: never;
@@ -2001,7 +2533,6 @@ export interface components {
                 | 'RENAME_VOLUME'
                 | 'RENAME_PARTITION'
                 | 'REPAIR_OBJECT_PLACEMENTS'
-                | 'IMPORT_TX16W_DISK_SET'
                 | 'CLEAR_PROGRAM_ASSIGNMENTS'
                 | 'UPDATE_PROGRAM_PARAMETERS'
                 | 'UPDATE_SAMPLE_BANK_PARAMETERS'
@@ -2051,6 +2582,25 @@ export interface components {
         };
         /** @enum {string} */
         ASeriesLoadTarget: 'A3000' | 'A4000_A5000';
+        ASeriesObjectDetail: {
+            editing?:
+                components['schemas']['ASeriesSampleEditor'] | components['schemas']['ASeriesProgramEditor'] | null;
+            formatConversion?: components['schemas']['ObjectFormatConversion'] | null;
+            /** @constant */
+            formatId: 'yamaha.a-series';
+            image: {
+                documentId: string;
+                format: string;
+                imageId: string;
+                revision: number;
+            };
+            object: components['schemas']['ImageObjectDetailObject'];
+            /** @constant */
+            profile: 'a-series';
+            relationships: components['schemas']['ImageObjectDetailRelationship'][];
+            /** @constant */
+            schemaVersion: 1;
+        };
         ASeriesProgramEditor: {
             assignments: {
                 /** @enum {unknown} */
@@ -2305,11 +2855,15 @@ export interface components {
             auditionId: string;
             clips: components['schemas']['AuditionClip'][];
             contentSizeBytes: number;
+            documentId: string;
+            imageId: string;
+            revision: number;
         };
         AuditionClip: {
+            /** @enum {string} */
+            direction: 'FORWARD' | 'REVERSE';
             lanes: components['schemas']['AuditionLane'][];
-            loopMode: number;
-            loopModeLabel: string;
+            looping: boolean;
             objectId: string;
             warnings: string[];
         };
@@ -2326,8 +2880,12 @@ export interface components {
             wavSizeBytes: number;
         };
         AuditionPrepareRequest: {
+            documentId: string;
+            expectedRevision: number;
             imageId: string;
             objectIds: string[];
+            /** @enum {string} */
+            readIntent: 'PLAYBACK' | 'PREFETCH';
             /**
              * @default PLAYBACK
              * @enum {string}
@@ -2338,6 +2896,9 @@ export interface components {
             /** @constant */
             apiVersion: 'v1';
             audioImport?: components['schemas']['AudioImportCapabilities'];
+            convertWithMoss?: components['schemas']['ConvertWithMossCapabilities'];
+            deviceFormattingSupported?: boolean;
+            deviceFormattingUnavailableReason?: string | null;
             limits: components['schemas']['ApiLimits'];
             operations: components['schemas']['OperationCapability'][];
         };
@@ -2355,6 +2916,368 @@ export interface components {
                   /** @constant */
                   kind: 'IMMEDIATE_SIBLINGS';
               };
+        CompanionSourceReference:
+            | {
+                  file: components['schemas']['FileRef'];
+                  /** @constant */
+                  kind: 'FILE';
+              }
+            | {
+                  /** @constant */
+                  kind: 'UPLOAD';
+                  upload: components['schemas']['UploadRef'];
+              }
+            | {
+                  directory: components['schemas']['DirectoryRef'];
+                  /** @constant */
+                  kind: 'DIRECTORY';
+              };
+        CompanionSourceResolution: {
+            members: {
+                name: string;
+                /** @enum {unknown} */
+                origin: 'SELECTED' | 'AUTO_ADDED';
+                source: components['schemas']['CompanionSourceReference'];
+            }[];
+            requirements: {
+                name: string;
+                /** @enum {unknown} */
+                state: 'MISSING' | 'AMBIGUOUS' | 'UNSUPPORTED' | 'INVALID';
+            }[];
+        };
+        CompanionSourceResolutionRequest: {
+            candidates?: components['schemas']['CompanionSourceReference'][];
+            exclusions?: components['schemas']['CompanionSourceReference'][];
+            /** @default yamaha.tx16w */
+            formatId: string;
+            /** @default true */
+            searchNearby: boolean;
+            sources: components['schemas']['CompanionSourceReference'][];
+        };
+        ConversionAction: {
+            action: string;
+            details: {
+                label: string;
+                value: string;
+            }[];
+            kind: string;
+            name: string;
+            sourceObject: string;
+        };
+        ConversionDocumentRef: {
+            documentId: string;
+            expectedRevision: number;
+            imageId: string;
+        };
+        ConversionExecutionRequest: {
+            acknowledgedIssueIds: string[];
+        };
+        ConversionInspection: {
+            documentId: string;
+            items: {
+                id: string;
+                name: string;
+                type: string;
+                volumeName: string | null;
+            }[];
+            offset: number;
+            profileIds: string[];
+            sourceFormat: string;
+            total: number;
+        };
+        ConversionInspectionRequest: {
+            limit?: number;
+            objectType?: string;
+            offset?: number;
+            source: components['schemas']['ConversionSource'];
+            /** @description Required for an explicit disk set. For an open document, its detected format is authoritative. */
+            sourceFormat?: string;
+        };
+        ConversionIssue: {
+            code: string;
+            /** @description An explicit mapping choice; only issues with a decision require acknowledgement. */
+            decision?: string;
+            id: string;
+            /** @enum {string} */
+            impact: 'EXACT' | 'REPRESENTATION' | 'LOSS' | 'UNCERTAINTY' | 'BLOCKER';
+            message: string;
+            sourceObject: string;
+            sourceParameter: string;
+            targetObject: string;
+            targetParameter: string;
+        };
+        ConversionMutationResult: {
+            applied: boolean;
+            cleanupPending: boolean;
+            documentId: string;
+            imageId: string;
+            planId: string;
+            revision: number;
+            warnings: string[];
+        };
+        ConversionNewImageDestination: {
+            file?: components['schemas']['FileRef'];
+            /** @enum {unknown} */
+            kind: 'NEW_IMAGE';
+        };
+        ConversionPlan: {
+            expiresAt: number;
+            jobId: string | null;
+            planId: string;
+            report: components['schemas']['ConversionReport'] | null;
+            /** @enum {string} */
+            state: 'READY' | 'ACCEPTED' | 'EXECUTING' | 'TERMINAL';
+        };
+        ConversionPlanRequest: {
+            capacityPolicy?: components['schemas']['VolumeCapacityPolicy'];
+            destination:
+                | components['schemas']['ConversionNewImageDestination']
+                | {
+                      directory?: components['schemas']['DirectoryRef'];
+                      /** @constant */
+                      kind: 'NEW_IMAGE_SET';
+                  }
+                | components['schemas']['ConversionSessionDestination'];
+            /** @enum {string} */
+            fidelity: 'BEST' | 'STRICT';
+            options: Record<string, never>;
+            profileId: string;
+            source: components['schemas']['ConversionSource'];
+        };
+        ConversionPlanResponse: {
+            data: components['schemas']['ConversionPlan'];
+            meta?: components['schemas']['ResponseMeta'];
+        };
+        ConversionProfile: {
+            destinationFormat: string;
+            id: string;
+            name: string;
+            optionsSchema: Record<string, never>;
+            /** @enum {unknown} */
+            outputKind: 'EXISTING_IMAGE' | 'NEW_IMAGE' | 'NEW_IMAGE_SET';
+            /** @description Interactive route, or null for a profile without an editor contract. Lower priority values sort first. */
+            route: components['schemas']['ConversionRouteDescriptor'] | null;
+            sourceFormat: string;
+        };
+        ConversionProfiles: {
+            profiles: components['schemas']['ConversionProfile'][];
+        };
+        ConversionProfilesResponse: {
+            data: components['schemas']['ConversionProfiles'];
+            meta?: components['schemas']['ResponseMeta'];
+        };
+        ConversionReport: {
+            actionCount: number;
+            actions: components['schemas']['ConversionAction'][];
+            capacity: components['schemas']['VolumeCapacityAdmission'] | null;
+            destination:
+                | components['schemas']['ConversionDocumentRef']
+                | {
+                      file?: components['schemas']['FileRef'];
+                      /** @enum {unknown} */
+                      kind: 'NEW_IMAGE';
+                      sha256: string | null;
+                      sizeBytes: number;
+                  }
+                | {
+                      directory?: components['schemas']['DirectoryRef'];
+                      /** @constant */
+                      kind: 'NEW_IMAGE_SET';
+                      members: {
+                          filename: string;
+                          sha256: string;
+                          sizeBytes: number;
+                      }[];
+                  };
+            executable: boolean;
+            /** @enum {string} */
+            fidelity: 'BEST' | 'STRICT';
+            issueCount: number;
+            issues: components['schemas']['ConversionIssue'][];
+            offset: number;
+            profileId: string;
+            sourceCount?: number;
+            sourceObjects?: {
+                dependencies: string[];
+                id: string;
+                kind: string;
+                location: string;
+                name: string;
+                selectable: boolean;
+            }[];
+        };
+        ConversionResult:
+            | components['schemas']['ConversionMutationResult']
+            | {
+                  file: components['schemas']['FileRef'];
+                  planId: string;
+                  warnings?: components['schemas']['Warning'][];
+              }
+            | {
+                  directory: components['schemas']['DirectoryRef'];
+                  planId: string;
+                  warnings?: components['schemas']['Warning'][];
+              }
+            | {
+                  download: components['schemas']['RetainedDownload'];
+                  planId: string;
+              };
+        ConversionRouteDescriptor: {
+            editorCapabilities: string[];
+            intents: string[];
+            medium: string;
+            priority: number;
+            targetLabel: string;
+        };
+        ConversionSessionDestination: {
+            documentId: string;
+            expectedRevision: number;
+            imageId: string;
+            selection: Record<string, never>;
+        };
+        ConversionSource:
+            | {
+                  documentId: string;
+                  expectedRevision: number;
+                  imageId: string;
+                  /** @constant */
+                  kind: 'DOCUMENT';
+              }
+            | {
+                  /** @constant */
+                  kind: 'SOURCES';
+                  sources: (
+                      | {
+                            file: components['schemas']['FileRef'];
+                            /** @constant */
+                            kind: 'FILE';
+                        }
+                      | {
+                            directory: components['schemas']['DirectoryRef'];
+                            /** @constant */
+                            kind: 'DIRECTORY';
+                        }
+                      | {
+                            /** @constant */
+                            kind: 'UPLOAD';
+                            upload: components['schemas']['UploadRef'];
+                        }
+                  )[];
+              };
+        ConvertWithMossCapabilities: {
+            configurationEditable: boolean;
+            supported: boolean;
+        };
+        /** @enum {unknown} */
+        ConvertWithMossDetectionSource: 'AUTO' | 'CUSTOM' | 'CLI' | 'NONE';
+        ConvertWithMossExportDestination:
+            | {
+                  /** @constant */
+                  kind: 'WORKSPACE';
+                  output: components['schemas']['DirectoryRef'];
+                  overwrite?: boolean;
+              }
+            | {
+                  directoryName: string;
+                  /** @constant */
+                  kind: 'DOWNLOAD';
+              };
+        ConvertWithMossExportRequest: {
+            destination: components['schemas']['ConvertWithMossExportDestination'];
+            destinationFormat: string;
+            documentId: string;
+            expectedRevision: number;
+            imageId: string;
+            roots: components['schemas']['ImageSessionConvertWithMossExportRoot'][];
+        };
+        ConvertWithMossExportResult: {
+            /** @enum {unknown} */
+            destination: 'WORKSPACE' | 'DOWNLOAD';
+            destinationFormat: string;
+            download: components['schemas']['RetainedDownload'] | null;
+            fileCount: number;
+            imageId: string;
+            output: components['schemas']['DirectoryRef'] | null;
+            revision: number;
+            warnings: string[];
+        };
+        ConvertWithMossFormatDescriptor: {
+            group: string;
+            id: string;
+            label: string;
+        };
+        ConvertWithMossImportRequest: {
+            libraryName?: string | null;
+            sampleOutput?: components['schemas']['ConvertWithMossSampleOutput'];
+            source: components['schemas']['ConvertWithMossImportSource'];
+            sourceFormat: string;
+        };
+        ConvertWithMossImportResult: {
+            expiresInSeconds: number;
+            items: components['schemas']['StagedConvertWithMossItem'][];
+            libraryName: string;
+            sourceFormat: string;
+            stagedImportId: string;
+            volumes: components['schemas']['StagedConvertWithMossItem'][];
+            warnings: string[];
+        };
+        ConvertWithMossImportSource:
+            | {
+                  fileRef: components['schemas']['FileRef'];
+                  /** @constant */
+                  kind: 'WORKSPACE_FILE';
+              }
+            | {
+                  directoryRef: components['schemas']['DirectoryRef'];
+                  /** @constant */
+                  kind: 'WORKSPACE_DIRECTORY';
+              }
+            | {
+                  /** @constant */
+                  kind: 'UPLOADS';
+                  uploadRefs: components['schemas']['UploadRef'][];
+              }
+            | {
+                  /** @constant */
+                  kind: 'LOCAL_HOST_PATHS';
+                  localPaths: string[];
+              };
+        /** @enum {unknown} */
+        ConvertWithMossMode: 'AUTO' | 'CUSTOM' | 'DISABLED';
+        /** @enum {unknown} */
+        ConvertWithMossSampleOutput: 'STEREO' | 'EFFECT1';
+        ConvertWithMossSettings: {
+            cliOverrideActive: boolean;
+            configurationEditable: boolean;
+            configurationIssue: string | null;
+            configuredExecutablePath: string | null;
+            configuredStagingDirectory: string | null;
+            detectionSource: components['schemas']['ConvertWithMossDetectionSource'];
+            effectiveStagingDirectory: string | null;
+            exportDestinationFormats: components['schemas']['ConvertWithMossFormatDescriptor'][];
+            importSourceFormats: components['schemas']['ConvertWithMossFormatDescriptor'][];
+            mode: components['schemas']['ConvertWithMossMode'];
+            resolvedExecutablePath: string | null;
+            revision: number;
+            stagingOverriddenByCli: boolean;
+            status: components['schemas']['ConvertWithMossStatus'];
+            statusMessage: string;
+            supportsExport: boolean;
+            supportsImport: boolean;
+            version: string | null;
+        };
+        ConvertWithMossSettingsResponse: {
+            data: components['schemas']['ConvertWithMossSettings'];
+            meta: components['schemas']['ResponseMeta'];
+        };
+        ConvertWithMossSettingsUpdateRequest: {
+            executablePath?: string | null;
+            mode: components['schemas']['ConvertWithMossMode'];
+            revision: number;
+            stagingDirectory?: string | null;
+        };
+        /** @enum {unknown} */
+        ConvertWithMossStatus: 'AVAILABLE' | 'UNAVAILABLE' | 'UNSUPPORTED_VERSION' | 'DISABLED' | 'ERROR';
         CorpusAuditRequest: {
             destination: components['schemas']['DirectoryRef'];
             /** @default false */
@@ -2394,6 +3317,372 @@ export interface components {
                 deleted: boolean;
             };
             meta: components['schemas']['ResponseMeta'];
+        };
+        DeviceAuthorizationRequest: {
+            /** @constant */
+            exclusiveUseAcknowledged: true;
+            sessionId: string;
+            targetId: string;
+        };
+        DeviceAuthorizationResult: {
+            /** @constant */
+            authorized: true;
+        };
+        DeviceBackupInspection: {
+            candidate: components['schemas']['DeviceCandidate'];
+            mountedVolumes: components['schemas']['DeviceHostVolume'][];
+            rawExtent: components['schemas']['DeviceBackupRawExtent'];
+            recommendedScope: components['schemas']['DeviceBackupScope'];
+            sessionId: string;
+            sfsExtent: components['schemas']['DeviceBackupSfsExtent'];
+            target: components['schemas']['DeviceTarget'];
+            targetId: string;
+            warnings: string[];
+        };
+        DeviceBackupInspectRequest: {
+            sessionId: string;
+            targetId: string;
+        };
+        DeviceBackupRawExtent: {
+            sectorCount: number;
+            sectorSize: number;
+            sizeBytes: number;
+        };
+        DeviceBackupResult: {
+            bytesRead: number;
+            destination: components['schemas']['DeviceImageLocation'];
+            durationMs: number;
+            scope: components['schemas']['DeviceBackupScope'];
+            sectorCount: number;
+            sectorSize: number;
+            sessionId: string;
+            sha256?: string;
+            targetId: string;
+        };
+        /** @enum {string} */
+        DeviceBackupScope: 'LOGICAL_SFS' | 'FULL_RAW';
+        DeviceBackupSfsExtent: {
+            available: boolean;
+            partitionCount?: number;
+            reason?: string;
+            sectorCount?: number;
+            sizeBytes?: number;
+            summary?: string;
+            validated: boolean;
+            volumeCount?: number;
+            warning?: string;
+        };
+        DeviceBackupStartRequest: {
+            computeSha256?: boolean;
+            destination: components['schemas']['DeviceImageLocation'];
+            overwrite?: boolean;
+            scope: components['schemas']['DeviceBackupScope'];
+            sessionId: string;
+            targetId: string;
+        };
+        DeviceCandidate: {
+            hostVolumes: components['schemas']['DeviceHostVolume'][];
+            id: string;
+            identity: components['schemas']['DeviceIdentityDetails'];
+            model: string;
+            removable: boolean;
+            sectorSize: number;
+            serial: string;
+            sizeBytes: number;
+        };
+        DeviceCandidateList: {
+            devices: components['schemas']['DeviceCandidate'][];
+            writesSupported: boolean;
+        };
+        DeviceCloseResult: {
+            /** @constant */
+            closed: true;
+        };
+        DeviceConnectRequest: {
+            candidateId: string;
+            /** @enum {string} */
+            layout: 'RAW' | 'SCSI2SD_V6' | 'SCSI2SD_XML';
+            xml?: string;
+        };
+        DeviceContentInspection: {
+            detectedFormat: string;
+            openable: boolean;
+            partitions: components['schemas']['DeviceContentPartition'][];
+            sessionId: string;
+            summary: string;
+            targetId: string;
+            warnings: string[];
+            writable: boolean;
+        };
+        DeviceContentInspectionRequest: {
+            sessionId: string;
+            targetId: string;
+        };
+        DeviceContentPartition: {
+            index: number;
+            name: string;
+            volumeCount: number;
+            volumeNames: string[];
+        };
+        DeviceDetectedContent: {
+            kind: string;
+            label: string;
+            offsetBytes: number;
+            sizeBytes: number;
+            type: string;
+            /** @enum {string} */
+            validation: 'STRUCTURE_VALIDATED' | 'SIGNATURE_ONLY';
+        };
+        DeviceHostVolume: {
+            device: string;
+            filesystem: string;
+            label: string;
+            mounted: boolean;
+            mountPoint: string;
+        };
+        DeviceIdentityDetails: {
+            devicePath: string;
+            usbManufacturer: string;
+            usbProduct: string;
+            usbProductId: string;
+            usbSerial: string;
+            usbVendorId: string;
+        };
+        DeviceImageLocation:
+            | {
+                  file: components['schemas']['FileRef'];
+                  /** @constant */
+                  kind: 'WORKSPACE_FILE';
+              }
+            | {
+                  /** @constant */
+                  kind: 'LOCAL_HOST_PATH';
+                  path: string;
+              };
+        DeviceInspection: {
+            blockedReasons: string[];
+            candidate: components['schemas']['DeviceCandidate'];
+            complete: boolean;
+            confirmationText: string;
+            contents: components['schemas']['DeviceDetectedContent'][];
+            formattedSizeBytes: number;
+            inspectionToken: string;
+            mountedVolumes: components['schemas']['DeviceHostVolume'][];
+            partitionOptions: components['schemas']['HardDiskCreationPartitionOption'][];
+            sessionId: string;
+            target: components['schemas']['DeviceTarget'];
+            unusedSuffixBytes: number;
+            warnings: string[];
+        };
+        DeviceInspectionRequest: {
+            sessionId: string;
+            targetId: string;
+        };
+        DeviceOperation: {
+            bytesWritten?: number;
+            journaled?: boolean;
+            /** @enum {string} */
+            kind: 'EDIT' | 'FORMAT' | 'UNSTARTED' | 'WRITE_IMAGE';
+            model: string;
+            operationId: string;
+            serial: string;
+            /** @enum {string} */
+            state:
+                | 'NO_WRITE'
+                | 'PREPARED'
+                | 'COMMITTED'
+                | 'ROLLED_BACK'
+                | 'RECOVERY_REQUIRED'
+                | 'ABANDONED'
+                | 'WRITING'
+                | 'CANCELLED_PARTIAL'
+                | 'FAILED_PARTIAL';
+            targetLabel: string;
+            targetSize: number;
+        };
+        DeviceOperationAbandonRequest: {
+            /** @constant */
+            dataLossAcknowledged: true;
+            operationId: string;
+        };
+        DeviceOperationList: {
+            operations: components['schemas']['DeviceOperation'][];
+        };
+        DeviceOperationRequest: {
+            operationId: string;
+        };
+        DeviceRecoveryRequest: {
+            allowTornPatchedSectors?: boolean;
+            confirmationText?: string;
+            /** @constant */
+            dataLossAcknowledged?: true;
+            /** @constant */
+            exclusiveUseAcknowledged: true;
+            operationId: string;
+            sessionId: string;
+            targetId: string;
+        };
+        DeviceRecoveryResult: {
+            /** @constant */
+            recovered: true;
+        };
+        DeviceScsiTarget: {
+            /** @enum {string} */
+            deviceType: 'FIXED' | 'REMOVABLE' | 'OPTICAL' | 'FLOPPY' | 'MAGNETO_OPTICAL' | 'SEQUENTIAL';
+            id: number;
+            product: string;
+            revision: string;
+            serial: string;
+            vendor: string;
+        };
+        DeviceSession: {
+            candidate: components['schemas']['DeviceCandidate'];
+            invalidated: boolean;
+            sessionId: string;
+            targets: components['schemas']['DeviceTarget'][];
+            writesAuthorized: boolean;
+            writesSupported: boolean;
+        };
+        DeviceSessionRequest: {
+            sessionId: string;
+        };
+        DeviceSfsFormatPlan: {
+            /** @constant */
+            expiresInSeconds: 900;
+            inspection: components['schemas']['DeviceInspection'];
+            partitionCount: number;
+            planToken: string;
+        };
+        DeviceSfsFormatPlanRequest: {
+            inspectionToken: string;
+            partitionCount: number;
+            sessionId: string;
+        };
+        DeviceSfsFormatRequest: {
+            allowTornPatchedSectors?: boolean;
+            confirmationText: string;
+            /** @constant */
+            dataLossAcknowledged: true;
+            /** @constant */
+            exclusiveUseAcknowledged: true;
+            planToken: string;
+            sessionId: string;
+        };
+        DeviceSfsFormatResult: {
+            operationId: string;
+            partitionCount: number;
+            sessionId: string;
+            sizeBytes: number;
+            targetId: string;
+        };
+        DeviceTarget: {
+            id: string;
+            label: string;
+            notices: string[];
+            offsetBytes: number;
+            readOnly: boolean;
+            recoveryConfirmationText: string;
+            scsi: components['schemas']['DeviceScsiTarget'] | null;
+            sectorSize: number;
+            sizeBytes: number;
+        };
+        DeviceWriteImageInspection: {
+            blockedReasons: string[];
+            candidate: components['schemas']['DeviceCandidate'];
+            complete: boolean;
+            confirmationText: string;
+            contents: components['schemas']['DeviceDetectedContent'][];
+            inspectionToken: string;
+            mountedVolumes: components['schemas']['DeviceHostVolume'][];
+            sessionId: string;
+            sourceImage: components['schemas']['DeviceWriteImageSourceSummary'];
+            target: components['schemas']['DeviceTarget'];
+            unusedTailBytes: number;
+            warnings: string[];
+            writeBytes: number;
+        };
+        DeviceWriteImageInspectRequest: {
+            sessionId: string;
+            source: components['schemas']['DeviceImageLocation'];
+            targetId: string;
+        };
+        DeviceWriteImagePlan: {
+            /** @constant */
+            expiresInSeconds: 900;
+            inspection: components['schemas']['DeviceWriteImageInspection'];
+            /** @constant */
+            nonJournaledWarning: true;
+            planToken: string;
+            verifyReadback: boolean;
+        };
+        DeviceWriteImagePlanRequest: {
+            inspectionToken: string;
+            sessionId: string;
+            verifyReadback?: boolean;
+        };
+        DeviceWriteImageResult: {
+            bytesWritten: number;
+            durationMs: number;
+            operationId: string;
+            sectorCount: number;
+            sectorSize: number;
+            sessionId: string;
+            sha256: string;
+            targetId: string;
+            unusedTailBytes: number;
+            verificationCancelled: boolean;
+            verified: boolean;
+        };
+        DeviceWriteImageSourceSummary: {
+            displayName: string;
+            /** @enum {string} */
+            formatKind: 'VALIDATED_SFS' | 'INCONSISTENT_SFS' | 'RAW_NON_SFS';
+            partitionCount?: number;
+            sectorAligned: boolean;
+            sectorCount: number;
+            sizeBytes: number;
+            summary: string;
+            volumeCount?: number;
+            warning?: string;
+        };
+        DeviceWriteImageStartRequest: {
+            confirmationText: string;
+            /** @constant */
+            dataLossAcknowledged: true;
+            /** @constant */
+            exclusiveUseAcknowledged: true;
+            /** @constant */
+            nonJournaledAcknowledged: true;
+            planToken: string;
+            sessionId: string;
+        };
+        DeviceXmlInspection: {
+            targets: components['schemas']['DeviceXmlTarget'][];
+        };
+        DeviceXmlInspectionRequest: {
+            xml: string;
+        };
+        DeviceXmlTarget: {
+            eligible: boolean;
+            enabled: boolean;
+            id: string;
+            label: string;
+            notices: string[];
+            readOnly: boolean;
+            sectorSize: number;
+            sizeBytes: number;
+        };
+        DiagnosticCaptureRequest: {
+            /** @enum {string} */
+            level: 'ERROR' | 'WARNING' | 'INFO' | 'DEBUG' | 'TRACE';
+        };
+        DiagnosticCaptureResponse: {
+            data: {
+                /** @enum {integer} */
+                leaseSeconds: 0 | 30;
+                /** @enum {string} */
+                level: 'ERROR' | 'WARNING' | 'INFO' | 'DEBUG' | 'TRACE';
+            };
         };
         DirectoryArchiveRequest: {
             directory: components['schemas']['DirectoryRef'];
@@ -2624,7 +3913,7 @@ export interface components {
                 unreadableObject: boolean;
             }[];
             /** @enum {string} */
-            format: 'A_SERIES' | 'SU700' | 'TX16W' | 'UNKNOWN';
+            format: 'A_SERIES' | 'SU700' | 'TX16W' | 'TYPHOON' | 'UNKNOWN';
             inspectionToken: string | null;
             issues: {
                 code: string;
@@ -2969,6 +4258,65 @@ export interface components {
             data: components['schemas']['ImageContentPage'];
             meta: components['schemas']['ResponseMeta'];
         };
+        ImageDocument: {
+            availableOperations: string[];
+            companions: {
+                canAttach: boolean;
+                canSearchNearby: boolean;
+                requirements: {
+                    name: string;
+                    objectId: string | null;
+                    /** @enum {string} */
+                    state: 'MISSING' | 'AMBIGUOUS' | 'UNSUPPORTED' | 'INVALID';
+                }[];
+            };
+            companionSources: components['schemas']['ImageSourceRef'][];
+            /** @enum {string} */
+            completeness: 'COMPLETE' | 'INCOMPLETE' | 'INVALID';
+            floppySet: components['schemas']['ImageFloppySet'] | null;
+            format: string;
+            formatId: string;
+            id: string;
+            name: string;
+            objectCount: number;
+            profile: string;
+            relationshipCount: number;
+            rootCount: number;
+            sourceMemberIds: string[];
+            validation: {
+                errorCount: number;
+                infoCount: number;
+                valid: boolean;
+                warningCount: number;
+            };
+        };
+        ImageDocumentDiscovery: {
+            candidates: {
+                diagnostics: string[];
+                formatId: string;
+                sourceMemberIds: string[];
+                /** @enum {string} */
+                state: 'SUPPORTED' | 'INCOMPLETE' | 'LIMIT_EXCEEDED' | 'INVALID';
+            }[];
+            selectionRequired: boolean;
+        };
+        ImageDocumentPage: {
+            items: components['schemas']['ImageDocument'][];
+            nextCursor: string | null;
+            totalCount: number;
+        };
+        ImageDocumentPageResponse: {
+            data: components['schemas']['ImageDocumentPage'];
+            meta: components['schemas']['ResponseMeta'];
+        };
+        ImageDocumentResponse: {
+            data: components['schemas']['ImageDocument'];
+            meta: components['schemas']['ResponseMeta'];
+        };
+        ImageDocumentSelectionRequest: {
+            expectedRevision: number;
+            selectedFormats: string[];
+        };
         ImageFilesystemAttribute: {
             /** @description Stable native attribute identity, independent of display text. */
             code: string;
@@ -2977,6 +4325,11 @@ export interface components {
             /** @description Compact display text. Empty for storage-only attributes. */
             summary: string;
             value: string;
+        };
+        ImageFilesystemBinding: {
+            contentScopeId: string | null;
+            documentId: string;
+            objectId: string | null;
         };
         ImageFilesystemEdit:
             | {
@@ -3032,8 +4385,8 @@ export interface components {
         ImageFilesystemEntry: {
             ancestorIds: string[];
             attributes: components['schemas']['ImageFilesystemAttribute'][];
+            bindings: components['schemas']['ImageFilesystemBinding'][];
             childCount: number;
-            contentScopeId: string | null;
             filesystemMetadata: boolean;
             id: string;
             interpretation: string;
@@ -3041,12 +4394,12 @@ export interface components {
             /** @enum {string} */
             kind: 'ROOT' | 'PARTITION' | 'DIRECTORY' | 'FILE';
             name: string;
-            objectId: string | null;
             parentId: string | null;
             path: string;
             rawAttributes: string;
             rootId: string;
             sizeBytes: number | null;
+            sourceMemberId: string;
             storage: string;
         };
         ImageFilesystemExportDestination:
@@ -3153,6 +4506,7 @@ export interface components {
             acknowledgeSourceIssues: boolean;
             capacityPolicy?: components['schemas']['VolumeCapacityPolicy'];
             destination: components['schemas']['ImageSessionPackageImportDestination'];
+            documentId: string;
             expectedRevision: number;
             imageId: string;
             inspectionToken: string;
@@ -3241,6 +4595,7 @@ export interface components {
         };
         ImageObjectDeletionRequest: {
             cleanupObjectIds: string[];
+            documentId: string;
             expectedRevision: number;
             imageId: string;
             referrerObjectIds: string[];
@@ -3264,20 +4619,10 @@ export interface components {
             validation: components['schemas']['ImageBuildResult']['validation'];
             warnings: components['schemas']['Issue'][];
         };
-        ImageObjectDetail: {
-            editing?:
-                components['schemas']['ASeriesSampleEditor'] | components['schemas']['ASeriesProgramEditor'] | null;
-            formatConversion?: components['schemas']['ObjectFormatConversion'] | null;
-            image: {
-                format: string;
-                imageId: string;
-                revision: number;
-            };
-            object: components['schemas']['ImageObjectDetailObject'];
-            relationships: components['schemas']['ImageObjectDetailRelationship'][];
-            /** @constant */
-            schemaVersion: 1;
-        };
+        ImageObjectDetail:
+            | components['schemas']['ASeriesObjectDetail']
+            | components['schemas']['Tx16wObjectDetail']
+            | components['schemas']['TyphoonObjectDetail'];
         ImageObjectDetailDescriptor: {
             dataOffsetBytes: number;
             groupLabel: string;
@@ -3398,7 +4743,8 @@ export interface components {
             meta: components['schemas']['ResponseMeta'];
         };
         ImageOpenRequest: {
-            source: components['schemas']['ImageSourceRef'];
+            selectedFormats?: string[];
+            sources: components['schemas']['ImageSourceRef'][];
         };
         ImagePartitionCapacity: {
             allocatedClusters: number;
@@ -3425,6 +4771,7 @@ export interface components {
             scope: components['schemas']['ImagePlacementScope'];
         };
         ImagePlacementInspectionRequest: {
+            documentId: string;
             expectedRevision: number;
             imageId: string;
             recoveryVolumeName?: string;
@@ -3442,6 +4789,7 @@ export interface components {
         };
         ImagePlacementRepairRequest: {
             capacityPolicy?: components['schemas']['VolumeCapacityPolicy'];
+            documentId: string;
             expectedRevision: number;
             imageId: string;
             recoveryVolumeName?: string;
@@ -3463,22 +4811,26 @@ export interface components {
             bins: components['schemas']['ImagePreviewBin'][];
             loopLengthFrames: number;
             loopStartFrame: number;
+            nativeBitDepth: number;
             playbackLengthFrames: number;
             playbackStartFrame: number;
             /** @enum {unknown} */
             role: 'MONO' | 'LEFT' | 'RIGHT';
             sampleRate: number;
+            sampleRateApproximate: boolean;
             /** @enum {integer} */
             sampleWidthBytes: 1 | 2;
             sourceObjectId: string;
             storedFrameCount: number;
         };
-        ImagePreviewResponse: {
-            data: {
-                lanes: components['schemas']['ImagePreviewLane'][];
-                objectId: string;
-            };
-            meta: components['schemas']['ResponseMeta'];
+        ImagePreviewRequest: {
+            bins: number;
+            documentId: string;
+            expectedRevision: number;
+            imageId: string;
+            objectId: string;
+            /** @enum {string} */
+            readIntent: 'SELECTED' | 'REFINEMENT';
         };
         ImageProgramAssignmentCleanupCandidate: {
             assignmentName: string;
@@ -3504,12 +4856,14 @@ export interface components {
         };
         ImageProgramAssignmentCleanupInspectionRequest: {
             contentScopeId: string;
+            documentId: string;
             expectedRevision: number;
             imageId: string;
         };
         ImageProgramAssignmentCleanupRequest: {
             assignments: components['schemas']['ImageProgramAssignmentCleanupSelection'][];
             contentScopeId: string;
+            documentId: string;
             expectedRevision: number;
             imageId: string;
         };
@@ -3552,6 +4906,7 @@ export interface components {
         };
         ImageProgramGenerationInspectionRequest: {
             contentScopeId: string;
+            documentId: string;
             expectedRevision: number;
             imageId: string;
         };
@@ -3563,6 +4918,7 @@ export interface components {
         ImageProgramGenerationRequest: {
             capacityPolicy?: components['schemas']['VolumeCapacityPolicy'];
             contentScopeId: string;
+            documentId: string;
             expectedRevision: number;
             imageId: string;
             programs: components['schemas']['ImageProgramGenerationSelection'][];
@@ -3597,7 +4953,7 @@ export interface components {
             id: string;
             notes: string[];
             /** @enum {string} */
-            quality: 'KNOWN' | 'LIKELY' | 'TENTATIVE' | 'UNKNOWN';
+            quality: 'KNOWN' | 'LIKELY' | 'TENTATIVE' | 'UNKNOWN' | 'RESOLVED' | 'MISSING' | 'AMBIGUOUS';
             receiveChannelDisplay: string;
             sourceObjectId: string;
             targetObjectId: string | null;
@@ -3613,22 +4969,11 @@ export interface components {
             meta: components['schemas']['ResponseMeta'];
         };
         ImageSession: {
-            availableOperations: string[];
-            companionSources: components['schemas']['ImageSourceRef'][];
-            floppySet: components['schemas']['ImageFloppySet'] | null;
-            format: string;
+            discovery: components['schemas']['ImageDocumentDiscovery'];
+            documents: components['schemas']['ImageDocument'][];
             imageId: string;
-            objectCount: number;
-            relationshipCount: number;
             revision: number;
-            rootCount: number;
-            source: components['schemas']['ImageSourceRef'];
-            validation: {
-                errorCount: number;
-                infoCount: number;
-                valid: boolean;
-                warningCount: number;
-            };
+            sources: components['schemas']['ImageSourceMember'][];
         };
         ImageSessionAlterationInspection: {
             capacity: components['schemas']['VolumeCapacityAdmission'];
@@ -3637,6 +4982,7 @@ export interface components {
         };
         ImageSessionAlterationRequest: {
             capacityPolicy?: components['schemas']['VolumeCapacityPolicy'];
+            documentId: string;
             expectedRevision: number;
             imageId: string;
             inputBindings?: components['schemas']['InputBinding'][];
@@ -3682,6 +5028,7 @@ export interface components {
             wavFileCount: number;
         };
         ImageSessionAudioExportInspectionRequest: {
+            documentId: string;
             expectedRevision: number;
             imageId: string;
             roots: components['schemas']['ImageSessionExportRoot'][];
@@ -3689,6 +5036,7 @@ export interface components {
         };
         ImageSessionAudioExportRequest: {
             destination: components['schemas']['ImageSessionAudioExportDestination'];
+            documentId: string;
             expectedRevision: number;
             /** @enum {unknown} */
             format: 'SFZ' | 'WAV';
@@ -3709,6 +5057,17 @@ export interface components {
         };
         /** @enum {string} */
         ImageSessionAudioExportSelectionMode: 'DEPENDENCY_CLOSURE' | 'SELECTED_AUDIO_OBJECTS';
+        ImageSessionConvertWithMossExportRoot:
+            | {
+                  contentId: string;
+                  /** @enum {unknown} */
+                  kind: 'PARTITION' | 'VOLUME';
+              }
+            | {
+                  /** @enum {unknown} */
+                  kind: 'PROGRAM' | 'SBAC' | 'SBNK' | 'SMPL' | 'SEQU';
+                  objectId: string;
+              };
         ImageSessionExportRoot:
             | {
                   contentId: string;
@@ -3722,6 +5081,7 @@ export interface components {
               };
         ImageSessionExtentLayoutRepairRequest: {
             destination: components['schemas']['ImageSessionMediaConversionDestination'];
+            documentId: string;
             expectedRevision: number;
             imageId: string;
         };
@@ -3774,6 +5134,7 @@ export interface components {
         };
         ImageSessionMediaConversionInspectionRequest:
             | {
+                  documentId: string;
                   expectedRevision: number;
                   /** @constant */
                   format: 'ISO9660';
@@ -3782,6 +5143,7 @@ export interface components {
                   partitionIndex: number;
               }
             | {
+                  documentId: string;
                   expectedRevision: number;
                   /** @constant */
                   format: 'FAT12_FLOPPY';
@@ -3792,6 +5154,7 @@ export interface components {
         ImageSessionMediaConversionRequest:
             | {
                   destination: components['schemas']['ImageSessionMediaConversionDestination'];
+                  documentId: string;
                   expectedRevision: number;
                   /** @constant */
                   format: 'ISO9660';
@@ -3801,6 +5164,7 @@ export interface components {
               }
             | {
                   destination: components['schemas']['ImageSessionMediaConversionDestination'];
+                  documentId: string;
                   expectedRevision: number;
                   /** @constant */
                   format: 'FAT12_FLOPPY';
@@ -3852,6 +5216,7 @@ export interface components {
               };
         ImageSessionPackageExportRequest: {
             destination: components['schemas']['ImageSessionPackageExportDestination'];
+            documentId: string;
             expectedRevision: number;
             imageId: string;
             roots: components['schemas']['ImageSessionExportRoot'][];
@@ -3916,6 +5281,7 @@ export interface components {
             allocation: components['schemas']['PackageAllocationEstimate'][];
             capacity: components['schemas']['VolumeCapacityAdmission'];
             conflicts: components['schemas']['PackageImportConflict'][];
+            documentId: string;
             expiresInSeconds: number;
             imageId: string;
             opaqueSequences: components['schemas']['PackageOpaqueSequenceChoice'][];
@@ -3928,6 +5294,7 @@ export interface components {
             /** @constant */
             schemaVersion: '1.0';
             sfsIndexCapacity: components['schemas']['SfsIndexCapacityEstimate'][];
+            sourceMemberId: string;
             /** @enum {unknown} */
             targetKind: 'SFS' | 'FAT12_FLOPPY' | 'ISO9660';
             targetSnapshotId: string;
@@ -3937,11 +5304,12 @@ export interface components {
         ImageSessionPackageImportPlanRequest: {
             capacityPolicy?: components['schemas']['VolumeCapacityPolicy'];
             destination: components['schemas']['ImageSessionPackageImportDestination'];
+            documentId: string;
             expectedRevision: number;
             imageId: string;
             opaqueSequenceDecisions?: components['schemas']['PackageOpaqueSequenceDecision'][];
             /** @description Ordered set of packages retained and planned as one atomic image mutation. */
-            packages: components['schemas']['InputRef'][];
+            packages: components['schemas']['ImageSessionPackageImportSource'][];
             programSlotAssignments?: components['schemas']['PackageProgramSlotAssignment'][];
             renames?: components['schemas']['PackageRename'][];
             replacePlanToken?: string;
@@ -3950,6 +5318,7 @@ export interface components {
             actions: components['schemas']['PackageImportAction'][];
             allocation: components['schemas']['PackageAllocationEstimate'][];
             applied: boolean;
+            documentId: string;
             imageId: string;
             objectCount: number;
             planId: string;
@@ -3958,10 +5327,21 @@ export interface components {
             revision: number;
             /** @constant */
             schemaVersion: '1.0';
+            sourceMemberId: string;
             /** @enum {unknown} */
             targetKind: 'SFS' | 'FAT12_FLOPPY' | 'ISO9660';
             targetSnapshotId: string;
         };
+        ImageSessionPackageImportSource:
+            | {
+                  fileRef: components['schemas']['FileRef'];
+              }
+            | {
+                  uploadRef: components['schemas']['UploadRef'];
+              }
+            | {
+                  stagedConvertWithMossPackage: components['schemas']['StagedConvertWithMossPackageRef'];
+              };
         ImageSessionPackageObjectCounts: {
             programs: number;
             sampleBanks: number;
@@ -3988,6 +5368,7 @@ export interface components {
         };
         ImageSessionSequenceExportRequest: {
             destination: components['schemas']['ImageSessionAudioExportDestination'];
+            documentId: string;
             expectedRevision: number;
             imageId: string;
             objectIds: string[];
@@ -4001,78 +5382,6 @@ export interface components {
             output: components['schemas']['DirectoryRef'] | null;
             revision: number;
             sequenceCount: number;
-        };
-        ImageSessionTx16wImportCounts: {
-            programs: number;
-            sampleBanks: number;
-            samples: number;
-            waveData: number;
-        };
-        ImageSessionTx16wImportInspection: {
-            counts: components['schemas']['ImageSessionTx16wImportCounts'];
-            /** @enum {unknown} */
-            importMode: 'HIERARCHY' | 'WAVE_DATA_ONLY';
-            notices: components['schemas']['ImageSessionTx16wMappingNotice'][];
-            objects: components['schemas']['ImageSessionTx16wImportObjects'];
-            /** @enum {unknown} */
-            profile: 'YAMAHA_NATIVE' | 'YAMAHA_NATIVE_WITH_AUXILIARY';
-            /** @constant */
-            schemaVersion: '1.0';
-            sourceMembers: string[];
-            target: components['schemas']['ImageSessionTx16wImportTarget'];
-            valid: boolean;
-        };
-        ImageSessionTx16wImportInspectionRequest: {
-            expectedRevision: number;
-            imageId: string;
-            /** @enum {unknown} */
-            importMode: 'HIERARCHY' | 'WAVE_DATA_ONLY';
-            sources: components['schemas']['InputRef'][];
-            target: components['schemas']['ImageSessionTx16wImportTarget'];
-        };
-        ImageSessionTx16wImportObjects: {
-            programs: components['schemas']['ImageSessionTx16wProgramPlan'][];
-            sampleBanks: components['schemas']['ImageSessionTx16wSampleBankPlan'][];
-            samples: components['schemas']['ImageSessionTx16wSamplePlan'][];
-            waveData: components['schemas']['ImageSessionTx16wWaveDataPlan'][];
-        };
-        ImageSessionTx16wImportTarget: {
-            partitionIndex: number;
-            volumeName: string;
-        };
-        ImageSessionTx16wMappingNotice: {
-            /** @enum {unknown} */
-            disposition: 'EXACT' | 'APPROXIMATED' | 'DEFAULTED' | 'OMITTED' | 'BLOCKED';
-            message: string;
-            sourceObject: string;
-            sourceParameter: string;
-            targetObject: string;
-            targetParameter: string;
-        };
-        ImageSessionTx16wProgramAssignmentPlan: {
-            /** @enum {unknown} */
-            kind: 'SBAC' | 'SBNK';
-            name: string;
-        };
-        ImageSessionTx16wProgramPlan: {
-            assignments: components['schemas']['ImageSessionTx16wProgramAssignmentPlan'][];
-            name: string;
-            slot: number;
-        };
-        ImageSessionTx16wSampleBankPlan: {
-            name: string;
-            sampleNames: string[];
-        };
-        ImageSessionTx16wSamplePlan: {
-            keyHigh: number;
-            keyLow: number;
-            name: string;
-            rootKey: number;
-            waveDataName: string;
-        };
-        ImageSessionTx16wWaveDataPlan: {
-            name: string;
-            targetSampleRate: number;
         };
         ImageSessionVolumeFloppyExportDestination: components['schemas']['ImageSessionVolumePackageExportDestination'];
         ImageSessionVolumeFloppyExportDisk: {
@@ -4114,12 +5423,14 @@ export interface components {
             volumeDirectoryId: number;
         };
         ImageSessionVolumeFloppyExportInspectionRequest: {
+            documentId: string;
             expectedRevision: number;
             imageId: string;
             scopeId: string;
         };
         ImageSessionVolumeFloppyExportRequest: {
             destination: components['schemas']['ImageSessionVolumeFloppyExportDestination'];
+            documentId: string;
             expectedRevision: number;
             imageId: string;
             scopeId: string;
@@ -4196,12 +5507,14 @@ export interface components {
             volumeDirectoryId: number;
         };
         ImageSessionVolumePackageExportInspectionRequest: {
+            documentId: string;
             expectedRevision: number;
             imageId: string;
             scopeId: string;
         };
         ImageSessionVolumePackageExportRequest: {
             destination: components['schemas']['ImageSessionVolumePackageExportDestination'];
+            documentId: string;
             expectedRevision: number;
             imageId: string;
             scopeId: string;
@@ -4236,6 +5549,19 @@ export interface components {
             status: 'EXPORTED' | 'SKIPPED_EMPTY' | 'FAILED';
             volumeDirectoryId: number;
         };
+        ImageSourceMember: {
+            diagnostics: {
+                code: string;
+                message: string;
+                path: string;
+                /** @enum {string} */
+                severity: 'INFO' | 'WARNING' | 'ERROR';
+            }[];
+            filesystemRootIds: string[];
+            format: string;
+            id: string;
+            source: components['schemas']['ImageSourceRef'];
+        };
         ImageSourceRef:
             | {
                   file: components['schemas']['FileRef'];
@@ -4245,7 +5571,15 @@ export interface components {
             | {
                   directory: components['schemas']['DirectoryRef'];
                   /** @constant */
-                  kind: 'AXK_OBJECT_DIRECTORY';
+                  kind: 'DIRECTORY';
+              }
+            | {
+                  device: {
+                      sessionId: string;
+                      targetId: string;
+                  };
+                  /** @constant */
+                  kind: 'DEVICE';
               };
         ImageValidationItem: {
             code: string;
@@ -4270,6 +5604,7 @@ export interface components {
         };
         ImageVolumeCapacityInspectionRequest: {
             contentScopeId: string;
+            documentId: string;
             expectedRevision: number;
             imageId: string;
         };
@@ -4282,6 +5617,7 @@ export interface components {
             targets: components['schemas']['ImageVolumeDeletionTarget'][];
         };
         ImageVolumeDeletionInspectionRequest: {
+            documentId: string;
             expectedRevision: number;
             imageId: string;
             targets: components['schemas']['ImageVolumeDeletionTarget'][];
@@ -4311,8 +5647,17 @@ export interface components {
         };
         ImageWaveDataOrphanInspectionRequest: {
             contentScopeId: string;
+            documentId: string;
             expectedRevision: number;
             imageId: string;
+        };
+        ImageWaveformPreview: {
+            documentId: string;
+            imageId: string;
+            lanes: components['schemas']['ImagePreviewLane'][];
+            objectId: string;
+            revision: number;
+            warnings: string[];
         };
         InfoRequest: {
             /** @default false */
@@ -4363,6 +5708,7 @@ export interface components {
             jobId: string;
             latestSequence: number;
             operationId: string;
+            output: components['schemas']['JobOutputSnapshot'] | null;
             progress: components['schemas']['JobProgress'] | null;
             result: unknown;
             /** @enum {unknown} */
@@ -4373,6 +5719,7 @@ export interface components {
             jobId: string;
             jobUrl: string;
             operationId: string;
+            outputLines: components['schemas']['JobOutputLine'][];
             progress: components['schemas']['JobProgress'] | null;
             /** @constant */
             schemaVersion: '1';
@@ -4391,6 +5738,18 @@ export interface components {
                 requestId: string;
             };
         };
+        JobOutputLine: {
+            lineNumber: number;
+            stream: components['schemas']['JobOutputStream'];
+            text: string;
+        };
+        JobOutputSnapshot: {
+            lines: components['schemas']['JobOutputLine'][];
+            totalLineCount: number;
+            truncated: boolean;
+        };
+        /** @enum {unknown} */
+        JobOutputStream: 'STDOUT' | 'STDERR';
         JobProgress: {
             completed: number;
             message: string;
@@ -4463,7 +5822,7 @@ export interface components {
         MediaSourceInspectResponse: {
             data: {
                 /** @enum {unknown} */
-                mediaSourceKind: 'AXK_OBJECT_DIRECTORY' | null;
+                mediaSourceKind: 'DIRECTORY' | null;
             };
             meta: components['schemas']['ResponseMeta'];
         };
@@ -4522,6 +5881,13 @@ export interface components {
         };
         MidiInspectionRequest: {
             source: components['schemas']['InputRef'];
+        };
+        NativeSourceLocation: {
+            entryId: string;
+            length: number;
+            memberId: string;
+            offset: number;
+            rootId: string;
         };
         ObjectFormatConversion:
             components['schemas']['SampleObjectFormatConversion'] | components['schemas']['ProgramFormatConversion'];
@@ -5161,6 +6527,38 @@ export interface components {
             totalRecordSlots: number;
             usedRecordSlots: number;
         };
+        StagedConvertWithMossItem: {
+            displayName: string;
+            issues: {
+                code: string;
+                fatal: boolean;
+                message: string;
+            }[];
+            objectCount: number;
+            objectCounts: components['schemas']['StagedConvertWithMossObjectCounts'];
+            /** @enum {unknown} */
+            packageKind: 'VOLUME' | 'PROGRAM' | 'SBAC' | 'SBNK' | 'SMPL' | 'SEQUENCE' | 'BUNDLE';
+            parentVolumeItemId: string | null;
+            /** @enum {unknown} */
+            rootKind: 'VOLUME' | 'PROG' | 'SBAC' | 'SBNK' | 'SMPL' | 'SEQU';
+            sourceFilename: string;
+            sourceImageIndex: number;
+            sourceVolumeName: string;
+            stagedItemId: string;
+            totalPayloadBytes: number;
+            valid: boolean;
+        };
+        StagedConvertWithMossObjectCounts: {
+            programs: number;
+            sampleBanks: number;
+            samples: number;
+            sequences: number;
+            waveData: number;
+        };
+        StagedConvertWithMossPackageRef: {
+            stagedImportId: string;
+            stagedItemIds: string[];
+        };
         Su700ExtraSelection: string[];
         Su700ImportDestination: {
             expectedRevision: number;
@@ -5245,6 +6643,120 @@ export interface components {
             partLabel: string;
             partNumber: number;
             programNumber: number;
+        };
+        Tx16wObjectDetail: {
+            details: components['schemas']['Tx16wObjectDetails'];
+            documentId: string;
+            /** @constant */
+            formatId: 'yamaha.tx16w';
+            imageId: string;
+            locations: components['schemas']['NativeSourceLocation'][];
+            name: string;
+            objectId: string;
+            /** @constant */
+            profile: 'yamaha-native';
+            revision: number;
+            type: string;
+        };
+        Tx16wObjectDetails:
+            | {
+                  attackFrames: number;
+                  looped: boolean;
+                  /** @constant */
+                  nativeBitDepth: 12;
+                  repeatFrames: number;
+                  sampleRate: number;
+                  sampleRateApproximate: boolean;
+                  /** @constant */
+                  type: 'wave';
+              }
+            | {
+                  regions: {
+                      fade: number;
+                      highKey: number;
+                      lowKey: number;
+                      timbreSlot: number;
+                  }[];
+                  slot: number;
+                  /** @constant */
+                  type: 'voice';
+              }
+            | {
+                  rootKey: number;
+                  slot: number;
+                  /** @constant */
+                  type: 'timbre';
+                  waveSlot: number;
+              }
+            | {
+                  slot: number;
+                  /** @constant */
+                  type: 'performance';
+                  voices: {
+                      alternativeGroup: number;
+                      audioOutput: number;
+                      detune: number;
+                      receiveChannel: number;
+                      transpose: number;
+                      voiceSlot: number;
+                      volume: number;
+                  }[];
+              }
+            | {
+                  /** @constant */
+                  type: 'setup';
+                  waves: {
+                      name: string;
+                      slot: number;
+                  }[];
+                  writeProtected: boolean;
+              }
+            | {
+                  kind: string;
+                  /** @constant */
+                  type: 'opaque';
+              };
+        TyphoonItemReference: {
+            diskLabel: string;
+            name: string;
+            targetObjectId: string | null;
+            version: number;
+        };
+        TyphoonObjectDetail: {
+            details: {
+                itemVersion: number;
+                parts?: {
+                    nativeChannel: number;
+                    voice: components['schemas']['TyphoonItemReference'];
+                }[];
+                referenceCount: number;
+                regions?: {
+                    keyHigh: number;
+                    keyLow: number;
+                    velocityHigh: number;
+                    velocityLow: number;
+                    wave: components['schemas']['TyphoonItemReference'];
+                }[];
+                wave?: {
+                    bits: number;
+                    frames: number;
+                    loopEnd: number | null;
+                    loopStart: number | null;
+                    rootKey: number | null;
+                    sampleRate: number;
+                };
+            };
+            documentId: string;
+            /** @constant */
+            formatId: 'nuedge.typhoon';
+            imageId: string;
+            locations: components['schemas']['NativeSourceLocation'][];
+            name: string;
+            objectId: string;
+            /** @constant */
+            profile: 'typhoon-2000';
+            revision: number;
+            type: string;
         };
         Upload: {
             declaredSize: number;
@@ -5867,6 +7379,729 @@ export interface operations {
             };
         };
     };
+    'images.companionSources.resolve': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['CompanionSourceResolutionRequest'];
+            };
+        };
+        responses: {
+            /** @description Job accepted */
+            202: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['JobResponse'];
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'conversions.inspect': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['ConversionInspectionRequest'];
+            };
+        };
+        responses: {
+            /** @description Job accepted */
+            202: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['JobResponse'];
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'conversions.prepare': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['ConversionPlanRequest'];
+            };
+        };
+        responses: {
+            /** @description Job accepted */
+            202: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['JobResponse'];
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'conversions.plan': {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                planId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Owner-scoped retained plan and paged report */
+            200: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ConversionPlanResponse'];
+                };
+            };
+            /** @description Request could not be completed */
+            default: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'conversions.release': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                planId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unsubmitted plan released */
+            200: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': {
+                        data: {
+                            /** @constant */
+                            released: true;
+                        };
+                    };
+                };
+            };
+            /** @description Request could not be completed */
+            default: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'conversions.execute': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                planId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['ConversionExecutionRequest'];
+            };
+        };
+        responses: {
+            /** @description Job accepted */
+            202: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['JobResponse'];
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'conversions.profiles': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Available directional conversion profiles */
+            200: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ConversionProfilesResponse'];
+                };
+            };
+            /** @description Request could not be completed */
+            default: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'convert_with_moss.import': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['ConvertWithMossImportRequest'];
+            };
+        };
+        responses: {
+            /** @description Job accepted */
+            202: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['JobResponse'];
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'convertWithMoss.stagedImports.delete': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                stagedImportId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Staged ConvertWithMoss import released */
+            204: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Staged ConvertWithMoss import does not exist or expired */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request could not be completed */
+            default: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
     'corpus.audit': {
         parameters: {
             query?: never;
@@ -5972,6 +8207,2300 @@ export interface operations {
             };
             /** @description Contained internal failure */
             500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'devices.backup.inspect': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['DeviceBackupInspectRequest'];
+            };
+        };
+        responses: {
+            /** @description Job accepted */
+            202: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['JobResponse'];
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'devices.backup.start': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['DeviceBackupStartRequest'];
+            };
+        };
+        responses: {
+            /** @description Job accepted */
+            202: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['JobResponse'];
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'devices.close': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['DeviceSessionRequest'];
+            };
+        };
+        responses: {
+            /** @description Operation completed */
+            200: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': {
+                        data: components['schemas']['DeviceCloseResult'];
+                        meta: components['schemas']['ResponseMeta'];
+                    };
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'devices.connect': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['DeviceConnectRequest'];
+            };
+        };
+        responses: {
+            /** @description Job accepted */
+            202: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['JobResponse'];
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'devices.contents.inspect': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['DeviceContentInspectionRequest'];
+            };
+        };
+        responses: {
+            /** @description Job accepted */
+            202: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['JobResponse'];
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'devices.write_image.inspect': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['DeviceWriteImageInspectRequest'];
+            };
+        };
+        responses: {
+            /** @description Job accepted */
+            202: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['JobResponse'];
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'devices.write_image.plan': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['DeviceWriteImagePlanRequest'];
+            };
+        };
+        responses: {
+            /** @description Job accepted */
+            202: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['JobResponse'];
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'devices.write_image.start': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['DeviceWriteImageStartRequest'];
+            };
+        };
+        responses: {
+            /** @description Job accepted */
+            202: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['JobResponse'];
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'devices.inspect': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['DeviceInspectionRequest'];
+            };
+        };
+        responses: {
+            /** @description Job accepted */
+            202: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['JobResponse'];
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'devices.abandon': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['DeviceOperationAbandonRequest'];
+            };
+        };
+        responses: {
+            /** @description Operation completed */
+            200: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': {
+                        data: components['schemas']['DeviceOperation'];
+                        meta: components['schemas']['ResponseMeta'];
+                    };
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'devices.resolve': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['DeviceOperationRequest'];
+            };
+        };
+        responses: {
+            /** @description Operation completed */
+            200: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': {
+                        data: components['schemas']['DeviceOperation'];
+                        meta: components['schemas']['ResponseMeta'];
+                    };
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'devices.operations': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Operation completed */
+            200: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': {
+                        data: components['schemas']['DeviceOperationList'];
+                        meta: components['schemas']['ResponseMeta'];
+                    };
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'devices.recover': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['DeviceRecoveryRequest'];
+            };
+        };
+        responses: {
+            /** @description Job accepted */
+            202: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['JobResponse'];
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'devices.sfs.plan': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['DeviceSfsFormatPlanRequest'];
+            };
+        };
+        responses: {
+            /** @description Job accepted */
+            202: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['JobResponse'];
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'devices.sfs.format': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['DeviceSfsFormatRequest'];
+            };
+        };
+        responses: {
+            /** @description Job accepted */
+            202: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['JobResponse'];
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'devices.status': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['DeviceSessionRequest'];
+            };
+        };
+        responses: {
+            /** @description Operation completed */
+            200: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': {
+                        data: components['schemas']['DeviceSession'];
+                        meta: components['schemas']['ResponseMeta'];
+                    };
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'devices.authorize': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['DeviceAuthorizationRequest'];
+            };
+        };
+        responses: {
+            /** @description Job accepted */
+            202: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['JobResponse'];
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'devices.xml.inspect': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['DeviceXmlInspectionRequest'];
+            };
+        };
+        responses: {
+            /** @description Operation completed */
+            200: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': {
+                        data: components['schemas']['DeviceXmlInspection'];
+                        meta: components['schemas']['ResponseMeta'];
+                    };
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'devices.list': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Operation completed */
+            200: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': {
+                        data: components['schemas']['DeviceCandidateList'];
+                        meta: components['schemas']['ResponseMeta'];
+                    };
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'diagnostics.capture.get': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current capture */
+            200: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['DiagnosticCaptureResponse'];
+                };
+            };
+            /** @description Unavailable outside sidecar mode */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request could not be completed */
+            default: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'diagnostics.capture.set': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['DiagnosticCaptureRequest'];
+            };
+        };
+        responses: {
+            /** @description Confirmed capture */
+            200: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['DiagnosticCaptureResponse'];
+                };
+            };
+            /** @description Invalid capture request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unavailable outside sidecar mode */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request could not be completed */
+            default: {
                 headers: {
                     'X-Request-Id': components['headers']['XRequestId'];
                     [name: string]: unknown;
@@ -6149,6 +10678,133 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Request could not be completed */
+            default: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'externalTools.convertWithMoss.get': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current ConvertWithMoss configuration, status, and dynamically discovered formats */
+            200: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ConvertWithMossSettingsResponse'];
+                };
+            };
+            /** @description Request could not be completed */
+            default: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'externalTools.convertWithMoss.update': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['ConvertWithMossSettingsUpdateRequest'];
+            };
+        };
+        responses: {
+            /** @description Updated ConvertWithMoss configuration and discovered format catalog */
+            200: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ConvertWithMossSettingsResponse'];
+                };
+            };
+            /** @description External tool configuration is restricted on non-loopback servers */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description External tool configuration revision conflict */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description External tool configuration is invalid */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request could not be completed */
+            default: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'externalTools.convertWithMoss.refresh': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Refreshed ConvertWithMoss status and discovered formats */
+            200: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ConvertWithMossSettingsResponse'];
+                };
             };
             /** @description Request could not be completed */
             default: {
@@ -10669,6 +15325,121 @@ export interface operations {
             };
         };
     };
+    'images.convert_with_moss_export': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['ConvertWithMossExportRequest'];
+            };
+        };
+        responses: {
+            /** @description Job accepted */
+            202: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['JobResponse'];
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
     'images.extent_layout.repair': {
         parameters: {
             query?: never;
@@ -11598,124 +16369,6 @@ export interface operations {
             };
         };
     };
-    'images.tx16w.inspect': {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                'application/json': components['schemas']['ImageSessionTx16wImportInspectionRequest'];
-            };
-        };
-        responses: {
-            /** @description Operation completed */
-            200: {
-                headers: {
-                    'X-Request-Id': components['headers']['XRequestId'];
-                    [name: string]: unknown;
-                };
-                content: {
-                    'application/json': {
-                        data: components['schemas']['ImageSessionTx16wImportInspection'];
-                        meta: components['schemas']['ResponseMeta'];
-                    };
-                };
-            };
-            /** @description Malformed or schema-invalid request */
-            400: {
-                headers: {
-                    'X-Request-Id': components['headers']['XRequestId'];
-                    [name: string]: unknown;
-                };
-                content: {
-                    'application/json': components['schemas']['ErrorResponse'];
-                };
-            };
-            /** @description Authentication is required */
-            401: {
-                headers: {
-                    'X-Request-Id': components['headers']['XRequestId'];
-                    [name: string]: unknown;
-                };
-                content: {
-                    'application/json': components['schemas']['ErrorResponse'];
-                };
-            };
-            /** @description Authenticated caller is not authorized */
-            403: {
-                headers: {
-                    'X-Request-Id': components['headers']['XRequestId'];
-                    [name: string]: unknown;
-                };
-                content: {
-                    'application/json': components['schemas']['ErrorResponse'];
-                };
-            };
-            /** @description Referenced resource does not exist */
-            404: {
-                headers: {
-                    'X-Request-Id': components['headers']['XRequestId'];
-                    [name: string]: unknown;
-                };
-                content: {
-                    'application/json': components['schemas']['ErrorResponse'];
-                };
-            };
-            /** @description Request conflicts with current state */
-            409: {
-                headers: {
-                    'X-Request-Id': components['headers']['XRequestId'];
-                    [name: string]: unknown;
-                };
-                content: {
-                    'application/json': components['schemas']['ErrorResponse'];
-                };
-            };
-            /** @description Configured request limit exceeded */
-            413: {
-                headers: {
-                    'X-Request-Id': components['headers']['XRequestId'];
-                    [name: string]: unknown;
-                };
-                content: {
-                    'application/json': components['schemas']['ErrorResponse'];
-                };
-            };
-            /** @description Unsupported or invalid domain request */
-            422: {
-                headers: {
-                    'X-Request-Id': components['headers']['XRequestId'];
-                    [name: string]: unknown;
-                };
-                content: {
-                    'application/json': components['schemas']['ErrorResponse'];
-                };
-            };
-            /** @description Transient server capacity exhausted */
-            429: {
-                headers: {
-                    'X-Request-Id': components['headers']['XRequestId'];
-                    [name: string]: unknown;
-                };
-                content: {
-                    'application/json': components['schemas']['ErrorResponse'];
-                };
-            };
-            /** @description Contained internal failure */
-            500: {
-                headers: {
-                    'X-Request-Id': components['headers']['XRequestId'];
-                    [name: string]: unknown;
-                };
-                content: {
-                    'application/json': components['schemas']['ErrorResponse'];
-                };
-            };
-        };
-    };
     'images.volume_floppy_export.inspect': {
         parameters: {
             query?: never;
@@ -12536,6 +17189,121 @@ export interface operations {
             };
         };
     };
+    'images.preview': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['ImagePreviewRequest'];
+            };
+        };
+        responses: {
+            /** @description Job accepted */
+            202: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['JobResponse'];
+                };
+            };
+            /** @description Malformed or schema-invalid request */
+            400: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authentication is required */
+            401: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Authenticated caller is not authorized */
+            403: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Referenced resource does not exist */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request conflicts with current state */
+            409: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Configured request limit exceeded */
+            413: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Unsupported or invalid domain request */
+            422: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Transient server capacity exhausted */
+            429: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Contained internal failure */
+            500: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
     'images.open': {
         parameters: {
             query?: never;
@@ -12717,11 +17485,11 @@ export interface operations {
             };
         };
     };
-    'images.allocationMap': {
+    'images.documents': {
         parameters: {
-            query: {
-                expectedRevision: number;
-                partitionIndex: number;
+            query?: {
+                cursor?: components['parameters']['PageCursor'];
+                limit?: components['parameters']['PageLimit'];
             };
             header?: never;
             path: {
@@ -12731,14 +17499,88 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Revision-pinned SFS partition cluster allocation map */
+            /** @description Current document resource */
             200: {
                 headers: {
                     'X-Request-Id': components['headers']['XRequestId'];
                     [name: string]: unknown;
                 };
                 content: {
-                    'application/json': components['schemas']['ImageAllocationMapResponse'];
+                    'application/json': components['schemas']['ImageDocumentPageResponse'];
+                };
+            };
+            /** @description Request could not be completed */
+            default: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'images.documents.select': {
+        parameters: {
+            query?: {
+                cursor?: components['parameters']['PageCursor'];
+                limit?: components['parameters']['PageLimit'];
+            };
+            header?: never;
+            path: {
+                imageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                'application/json': components['schemas']['ImageDocumentSelectionRequest'];
+            };
+        };
+        responses: {
+            /** @description Current document resource */
+            200: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ImageSessionResponse'];
+                };
+            };
+            /** @description Request could not be completed */
+            default: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'images.document': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                documentId: string;
+                imageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current document resource */
+            200: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ImageDocumentResponse'];
                 };
             };
             /** @description Request could not be completed */
@@ -12758,6 +17600,7 @@ export interface operations {
             query?: never;
             header?: never;
             path: {
+                documentId: string;
                 imageId: string;
             };
             cookie?: never;
@@ -12819,6 +17662,7 @@ export interface operations {
             };
             header?: never;
             path: {
+                documentId: string;
                 imageId: string;
             };
             cookie?: never;
@@ -12847,10 +17691,214 @@ export interface operations {
             };
         };
     };
+    'images.objects': {
+        parameters: {
+            query?: {
+                cursor?: components['parameters']['PageCursor'];
+                limit?: components['parameters']['PageLimit'];
+                /** @description Semantic content node whose contained descendant objects define the query scope. Reference-only descendants are excluded. */
+                scopeId?: string;
+                type?: string;
+            };
+            header?: never;
+            path: {
+                documentId: string;
+                imageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bounded decoded object metadata page */
+            200: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ImageObjectPageResponse'];
+                };
+            };
+            /** @description Request could not be completed */
+            default: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'images.object': {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                documentId: string;
+                imageId: string;
+                objectId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Complete decoded object metadata and direct relationships without content payload bytes */
+            200: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ImageObjectDetailResponse'];
+                };
+            };
+            /** @description Image object not found */
+            404: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+            /** @description Request could not be completed */
+            default: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'images.relationships': {
+        parameters: {
+            query?: {
+                cursor?: components['parameters']['PageCursor'];
+                limit?: components['parameters']['PageLimit'];
+                /** @description Semantic content node whose contained descendant objects define the query scope. Reference-only descendants are excluded. */
+                scopeId?: string;
+                /** @description Session-local source object identifier. */
+                sourceObjectId?: string;
+                /** @description Session-local resolved target object identifier. */
+                targetObjectId?: string;
+                /** @description Exact relationship type. */
+                type?: string;
+            };
+            header?: never;
+            path: {
+                documentId: string;
+                imageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bounded relationship page using session-local object IDs */
+            200: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ImageRelationshipPageResponse'];
+                };
+            };
+            /** @description Request could not be completed */
+            default: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'images.systemProgramContexts': {
+        parameters: {
+            query: {
+                partitionIndex: number;
+            };
+            header?: never;
+            path: {
+                documentId: string;
+                imageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Independent partition-level SYSTEM and SYSTEM2 receive, Program Mode, and Multi Part contexts */
+            200: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['SystemProgramContextsResponse'];
+                };
+            };
+            /** @description Request could not be completed */
+            default: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
+    'images.validation.issues': {
+        parameters: {
+            query?: {
+                cursor?: components['parameters']['PageCursor'];
+                limit?: components['parameters']['PageLimit'];
+            };
+            header?: never;
+            path: {
+                documentId: string;
+                imageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Bounded validation issue page */
+            200: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ImageValidationPageResponse'];
+                };
+            };
+            /** @description Request could not be completed */
+            default: {
+                headers: {
+                    'X-Request-Id': components['headers']['XRequestId'];
+                    [name: string]: unknown;
+                };
+                content: {
+                    'application/json': components['schemas']['ErrorResponse'];
+                };
+            };
+        };
+    };
     'images.filesystem': {
         parameters: {
             query: {
                 contentScopeId?: string;
+                documentId?: string;
                 entryId?: string;
                 expectedRevision: number;
                 limit?: components['parameters']['PageLimit'];
@@ -12895,226 +17943,29 @@ export interface operations {
             };
         };
     };
-    'images.objects': {
-        parameters: {
-            query?: {
-                cursor?: components['parameters']['PageCursor'];
-                limit?: components['parameters']['PageLimit'];
-                /** @description Semantic content node whose contained descendant objects define the query scope. Reference-only descendants are excluded. */
-                scopeId?: string;
-                type?: string;
-            };
-            header?: never;
-            path: {
-                imageId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Bounded decoded object metadata page */
-            200: {
-                headers: {
-                    'X-Request-Id': components['headers']['XRequestId'];
-                    [name: string]: unknown;
-                };
-                content: {
-                    'application/json': components['schemas']['ImageObjectPageResponse'];
-                };
-            };
-            /** @description Request could not be completed */
-            default: {
-                headers: {
-                    'X-Request-Id': components['headers']['XRequestId'];
-                    [name: string]: unknown;
-                };
-                content: {
-                    'application/json': components['schemas']['ErrorResponse'];
-                };
-            };
-        };
-    };
-    'images.object': {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                imageId: string;
-                objectId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Complete decoded object metadata and direct relationships without content payload bytes */
-            200: {
-                headers: {
-                    'X-Request-Id': components['headers']['XRequestId'];
-                    [name: string]: unknown;
-                };
-                content: {
-                    'application/json': components['schemas']['ImageObjectDetailResponse'];
-                };
-            };
-            /** @description Image object not found */
-            404: {
-                headers: {
-                    'X-Request-Id': components['headers']['XRequestId'];
-                    [name: string]: unknown;
-                };
-                content: {
-                    'application/json': components['schemas']['ErrorResponse'];
-                };
-            };
-            /** @description Request could not be completed */
-            default: {
-                headers: {
-                    'X-Request-Id': components['headers']['XRequestId'];
-                    [name: string]: unknown;
-                };
-                content: {
-                    'application/json': components['schemas']['ErrorResponse'];
-                };
-            };
-        };
-    };
-    'images.preview': {
+    'images.allocationMap': {
         parameters: {
             query: {
-                bins: number;
-                objectId: string;
-            };
-            header?: never;
-            path: {
-                imageId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Bounded physical Wave Data or Sample playback-window min/max lanes */
-            200: {
-                headers: {
-                    'X-Request-Id': components['headers']['XRequestId'];
-                    [name: string]: unknown;
-                };
-                content: {
-                    'application/json': components['schemas']['ImagePreviewResponse'];
-                };
-            };
-            /** @description Request could not be completed */
-            default: {
-                headers: {
-                    'X-Request-Id': components['headers']['XRequestId'];
-                    [name: string]: unknown;
-                };
-                content: {
-                    'application/json': components['schemas']['ErrorResponse'];
-                };
-            };
-        };
-    };
-    'images.relationships': {
-        parameters: {
-            query?: {
-                cursor?: components['parameters']['PageCursor'];
-                limit?: components['parameters']['PageLimit'];
-                /** @description Semantic content node whose contained descendant objects define the query scope. Reference-only descendants are excluded. */
-                scopeId?: string;
-                /** @description Session-local source object identifier. */
-                sourceObjectId?: string;
-                /** @description Session-local resolved target object identifier. */
-                targetObjectId?: string;
-                /** @description Exact relationship type. */
-                type?: string;
-            };
-            header?: never;
-            path: {
-                imageId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Bounded relationship page using session-local object IDs */
-            200: {
-                headers: {
-                    'X-Request-Id': components['headers']['XRequestId'];
-                    [name: string]: unknown;
-                };
-                content: {
-                    'application/json': components['schemas']['ImageRelationshipPageResponse'];
-                };
-            };
-            /** @description Request could not be completed */
-            default: {
-                headers: {
-                    'X-Request-Id': components['headers']['XRequestId'];
-                    [name: string]: unknown;
-                };
-                content: {
-                    'application/json': components['schemas']['ErrorResponse'];
-                };
-            };
-        };
-    };
-    'images.systemProgramContexts': {
-        parameters: {
-            query: {
+                expectedRevision: number;
                 partitionIndex: number;
             };
             header?: never;
             path: {
                 imageId: string;
+                sourceMemberId: string;
             };
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Independent partition-level SYSTEM and SYSTEM2 receive, Program Mode, and Multi Part contexts */
+            /** @description Revision-pinned SFS partition cluster allocation map */
             200: {
                 headers: {
                     'X-Request-Id': components['headers']['XRequestId'];
                     [name: string]: unknown;
                 };
                 content: {
-                    'application/json': components['schemas']['SystemProgramContextsResponse'];
-                };
-            };
-            /** @description Request could not be completed */
-            default: {
-                headers: {
-                    'X-Request-Id': components['headers']['XRequestId'];
-                    [name: string]: unknown;
-                };
-                content: {
-                    'application/json': components['schemas']['ErrorResponse'];
-                };
-            };
-        };
-    };
-    'images.validation.issues': {
-        parameters: {
-            query?: {
-                cursor?: components['parameters']['PageCursor'];
-                limit?: components['parameters']['PageLimit'];
-            };
-            header?: never;
-            path: {
-                imageId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Bounded validation issue page */
-            200: {
-                headers: {
-                    'X-Request-Id': components['headers']['XRequestId'];
-                    [name: string]: unknown;
-                };
-                content: {
-                    'application/json': components['schemas']['ImageValidationPageResponse'];
+                    'application/json': components['schemas']['ImageAllocationMapResponse'];
                 };
             };
             /** @description Request could not be completed */

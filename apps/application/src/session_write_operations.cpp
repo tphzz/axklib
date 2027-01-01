@@ -1,3 +1,4 @@
+#include "axklib/application/image_session_contracts.hpp"
 #include "axklib/application/write_operations.hpp"
 
 #include <algorithm>
@@ -43,6 +44,9 @@
 #include <nlohmann/json.hpp>
 
 #include "content_digest.hpp"
+#include "device_read_metrics.hpp"
+#include "operation_diagnostics.hpp"
+#include "prepared_session_commit.hpp"
 
 #include "write_operations_internal.hpp"
 
@@ -58,12 +62,13 @@ axk::app::Result<void> axk::app::bind_session_write_operations(OperationRegistry
     if (auto bound = registry.bind(
             "images.alter.inspect",
             [&sandbox, &uploads, &images](const Json &input, const OperationContext &context) -> Result<Json> {
+                OperationDiagnosticSink diagnostics{context};
                 const auto policy = capacity_policy(input);
                 if (!policy)
                     return std::unexpected{policy.error()};
                 const auto image = input.at("imageId").get<std::string>();
                 const auto revision = input.at("expectedRevision").get<std::uint64_t>();
-                const auto session = images.begin_read(image, context.owner_id, revision);
+                const auto session = images.begin_read(image_document_ref(input), context.owner_id, revision);
                 if (!session)
                     return std::unexpected{session.error()};
                 auto document = load_manifest(input, context, sandbox, uploads);
@@ -81,7 +86,7 @@ axk::app::Result<void> axk::app::bind_session_write_operations(OperationRegistry
                     return std::unexpected{fingerprints.error()};
                 auto prepared = axk::detail::prepare_hds_alteration(
                     session->reader, std::filesystem::path{session->source.relative_path}, *manifest,
-                    context.cancellation, context.progress, *policy);
+                    context.cancellation, context.progress, *policy, &diagnostics);
                 if (!prepared)
                     return std::unexpected{core_error(prepared.error())};
                 if (const auto verified = verify_fingerprints(*fingerprints, context.cancellation); !verified)
@@ -100,18 +105,39 @@ axk::app::Result<void> axk::app::bind_session_write_operations(OperationRegistry
         return bound;
     const auto alter_session = [&sandbox, &uploads, &images,
                                 &journals](const Json &input, const OperationContext &context) -> Result<Json> {
+        OperationDiagnosticSink diagnostics{context};
         const auto operation_started = Clock::now();
+        const RandomAccessReader *measured_reader{};
+        Json previous_reads = Json::object();
         const auto diagnostic = [&](std::string_view phase, Clock::time_point started,
                                     const Json &details = Json::object()) {
-            if (!context.diagnostic)
+            if (!diagnostics.enabled(diagnostic_level::debug))
                 return;
-            auto event = details;
-            event["event"] = "image_mutation_phase";
-            event["requestId"] = context.request_id;
-            event["phase"] = phase;
-            event["durationMs"] = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count();
-            event["strategy"] = "journaled-in-place";
-            context.diagnostic(event);
+            try {
+                auto event = details;
+                event["level"] = "debug";
+                event["source"] = "filesystem";
+                event["event"] = "image_mutation_phase";
+                event["requestId"] = context.request_id;
+                event["phase"] = phase;
+                event["durationMs"] =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count();
+                event["strategy"] = "journaled-in-place";
+                auto reads = measured_reader ? device_detail::device_read_metrics(measured_reader) : previous_reads;
+                if (!reads.empty()) {
+                    auto delta = reads;
+                    if (phase != "total") {
+                        for (auto &[key, value] : delta.items()) {
+                            if (key != "guardSectors")
+                                value = value.get<std::uint64_t>() - previous_reads.value(key, std::uint64_t{});
+                        }
+                    }
+                    event["deviceIo"] = std::move(delta);
+                    previous_reads = std::move(reads);
+                }
+                context.diagnostic(event);
+            } catch (...) {
+            }
         };
 
         std::string image_id;
@@ -124,9 +150,11 @@ axk::app::Result<void> axk::app::bind_session_write_operations(OperationRegistry
         }
 
         const auto admission_started = Clock::now();
-        auto mutation = images.begin_mutation(image_id, context.owner_id, expected_revision);
+        auto mutation =
+            images.begin_mutation(image_document_ref(input), context.owner_id, expected_revision, context.mutation_id);
         if (!mutation)
             return std::unexpected(mutation.error());
+        measured_reader = mutation->target.get();
         bool mutation_finished{};
         struct AbortGuard {
             ImageSessionManager &images;
@@ -152,6 +180,13 @@ axk::app::Result<void> axk::app::bind_session_write_operations(OperationRegistry
         auto manifest = axk::parse_alteration_manifest(document->json.dump());
         if (!manifest)
             return std::unexpected(core_error(manifest.error(), mutation->source.relative_path));
+        if (mutation->source.kind == ImageSourceKind::device &&
+            std::ranges::any_of(manifest->operations, [](const auto &operation) {
+                return std::holds_alternative<RenamePartitionOperation>(operation.data) ||
+                       std::holds_alternative<RepairObjectPlacementsOperation>(operation.data);
+            }))
+            return std::unexpected(operation_error("device_mutation_unsupported",
+                                                   "partition edits and repairs are disabled for physical devices"));
         const auto required_paths = external_paths(*manifest);
         if (auto admitted = require_bound_inputs(required_paths, document->bound_input_paths); !admitted)
             return std::unexpected(admitted.error());
@@ -164,9 +199,9 @@ axk::app::Result<void> axk::app::bind_session_write_operations(OperationRegistry
                     {"inputCount", fingerprints->size()}});
 
         const auto planning_started = Clock::now();
-        auto prepared =
-            axk::detail::prepare_hds_alteration(mutation->target, std::filesystem::path{mutation->source.relative_path},
-                                                *manifest, context.cancellation, context.progress, *policy);
+        auto prepared = axk::detail::prepare_hds_alteration(
+            mutation->target, std::filesystem::path{mutation->source.relative_path}, *manifest, context.cancellation,
+            context.progress, *policy, &diagnostics);
         if (!prepared)
             return std::unexpected(core_error(prepared.error(), mutation->source.relative_path));
         if (const auto admitted = enforce_volume_capacity_admission(prepared->capacity, *policy); !admitted)
@@ -196,51 +231,32 @@ axk::app::Result<void> axk::app::bind_session_write_operations(OperationRegistry
         }
         diagnostic("input-verification", verification_started, {{"imageId", image_id}});
 
-        if (context.progress) {
-            context.progress->report(
-                {axk::ProgressPhase::publishing, 0U, 1U, "Committing image changes", std::nullopt});
-        }
         const auto journal_started = Clock::now();
-        std::optional<PreparedImageSessionCommit> prepared_commit;
-        const auto validate_commit = [&]() -> Result<void> {
-            auto validation =
-                images.prepare_mutation_commit(image_id, context.owner_id, expected_revision, CancellationToken{});
-            if (!validation)
-                return std::unexpected(validation.error());
-            prepared_commit.emplace(std::move(*validation));
-            return {};
-        };
-        const auto admit_frozen = [&](std::shared_ptr<const RandomAccessReader> frozen) -> Result<void> {
-            auto current =
-                inspect_frozen_capacity(std::move(frozen), prepared->capacity, *policy, context.cancellation);
-            if (!current)
-                return std::unexpected{current.error()};
-            if (const auto admitted = enforce_volume_capacity_admission(*current, *policy); !admitted)
-                return std::unexpected{core_error(admitted.error(), mutation->source.relative_path)};
-            return {};
-        };
-        guard.invalidate_session = true;
-        if (auto applied = journals.apply(mutation->target, prepared->image_size_bytes, patches, context.cancellation,
-                                          validate_commit, {}, admit_frozen);
-            !applied) {
-            guard.invalidate_session = !journals.storage_ready();
-            return std::unexpected(applied.error());
-        }
-        if (!prepared_commit)
-            return std::unexpected(
-                operation_error("image_operation_failed", "image mutation validation did not complete"));
-        diagnostic("journal-commit", journal_started,
-                   {{"imageId", image_id},
-                    {"patchCount", patches.size()},
-                    {"patchBytes", patch_bytes},
-                    {"cleanupPending", !journals.storage_ready()}});
-
-        const auto refresh_started = Clock::now();
-        mutation->target.reset();
-        auto summary = images.finalize_mutation_commit(std::move(*prepared_commit));
-        mutation_finished = true;
+        auto refresh_started = journal_started;
+        mutation_finished = true; // The common executor now owns abort and rollback.
+        auto committed =
+            commit_prepared_session(images, journals, *mutation, patches, prepared->capacity, *policy, context, {},
+                                    [&](const SessionCommitObservation &observation) {
+                                        diagnostic("journal-commit", journal_started,
+                                                   {{"imageId", image_id},
+                                                    {"patchCount", patches.size()},
+                                                    {"patchBytes", patch_bytes},
+                                                    {"postWriteReopenTimeUs", observation.post_write_reopen_us},
+                                                    {"cleanupPending", observation.cleanup_pending}});
+                                        refresh_started = Clock::now();
+                                        measured_reader = nullptr;
+                                    });
+        if (!committed)
+            return std::unexpected(committed.error());
+        auto summary = std::move(*committed);
+        const auto selected_document =
+            std::ranges::find(summary.documents, input.at("documentId").get<std::string>(), &ImageDocumentSummary::id);
+        // Removing the last native volume can legitimately leave a Files-only source.
+        const auto object_count = selected_document == summary.documents.end() ? 0U : selected_document->object_count;
+        const auto validation =
+            selected_document == summary.documents.end() ? ImageValidationSummary{} : selected_document->validation;
         diagnostic("session-refresh", refresh_started,
-                   {{"imageId", image_id}, {"revision", summary.revision}, {"objectCount", summary.object_count}});
+                   {{"imageId", image_id}, {"revision", summary.revision}, {"objectCount", object_count}});
         if (context.progress) {
             context.progress->report({axk::ProgressPhase::publishing, 1U, 1U, "Image changes committed", std::nullopt});
         }
@@ -248,8 +264,7 @@ axk::app::Result<void> axk::app::bind_session_write_operations(OperationRegistry
         auto operations = Json::array();
         for (const auto &operation : prepared->operations)
             operations.push_back(operation_report_json(operation, document->logical_input_paths));
-        const auto issue_count =
-            summary.validation.info_count + summary.validation.warning_count + summary.validation.error_count;
+        const auto issue_count = validation.info_count + validation.warning_count + validation.error_count;
         diagnostic("total", operation_started,
                    {{"imageId", image_id},
                     {"revision", summary.revision},
@@ -261,8 +276,8 @@ axk::app::Result<void> axk::app::bind_session_write_operations(OperationRegistry
                     {"imageId", image_id},
                     {"revision", summary.revision},
                     {"summary", alteration_summary(prepared->operations)},
-                    {"objectCount", summary.object_count},
-                    {"validation", {{"valid", summary.validation.valid()}, {"issueCount", issue_count}}},
+                    {"objectCount", object_count},
+                    {"validation", {{"valid", validation.valid()}, {"issueCount", issue_count}}},
                     {"warnings", Json::array()},
                     {"applied", !patches.empty()},
                     {"operations", std::move(operations)}};
@@ -281,7 +296,8 @@ axk::app::Result<void> axk::app::bind_session_write_operations(OperationRegistry
                     const auto targets = input.at("targetObjectIds").get<std::vector<std::string>>();
                     const auto referrers = input.at("referrerObjectIds").get<std::vector<std::string>>();
                     const auto cleanup = input.at("cleanupObjectIds").get<std::vector<std::string>>();
-                    auto plan = images.plan_deletion(image_id, context.owner_id, revision, targets, referrers, cleanup);
+                    auto plan = images.plan_deletion(image_document_ref(input), context.owner_id, revision, targets,
+                                                     referrers, cleanup);
                     if (!plan)
                         return std::unexpected(plan.error());
                     return deletion_inspection_json(plan->inspection);
@@ -302,8 +318,8 @@ axk::app::Result<void> axk::app::bind_session_write_operations(OperationRegistry
                                   const auto image_id = input.at("imageId").get<std::string>();
                                   const auto revision = input.at("expectedRevision").get<std::uint64_t>();
                                   const auto content_scope_id = input.at("contentScopeId").get<std::string>();
-                                  auto inspection = images.inspect_wave_data_orphans(image_id, context.owner_id,
-                                                                                     revision, content_scope_id);
+                                  auto inspection = images.inspect_wave_data_orphans(
+                                      image_document_ref(input), context.owner_id, revision, content_scope_id);
                                   if (!inspection)
                                       return std::unexpected(inspection.error());
                                   return wave_data_orphan_inspection_json(*inspection);
@@ -323,8 +339,8 @@ axk::app::Result<void> axk::app::bind_session_write_operations(OperationRegistry
                                   const auto image_id = input.at("imageId").get<std::string>();
                                   const auto revision = input.at("expectedRevision").get<std::uint64_t>();
                                   const auto content_scope_id = input.at("contentScopeId").get<std::string>();
-                                  auto inspection = images.inspect_program_generation(image_id, context.owner_id,
-                                                                                      revision, content_scope_id);
+                                  auto inspection = images.inspect_program_generation(
+                                      image_document_ref(input), context.owner_id, revision, content_scope_id);
                                   if (!inspection)
                                       return std::unexpected(inspection.error());
                                   return program_generation_inspection_json(*inspection);
@@ -361,11 +377,12 @@ axk::app::Result<void> axk::app::bind_session_write_operations(OperationRegistry
                         "invalid_request",
                         "imageId, expectedRevision, contentScopeId, and valid Program selections are required"));
                 }
-                auto plan =
-                    images.plan_program_generation(image_id, context.owner_id, revision, content_scope_id, selections);
+                auto plan = images.plan_program_generation(image_document_ref(input), context.owner_id, revision,
+                                                           content_scope_id, selections);
                 if (!plan)
                     return std::unexpected(plan.error());
                 Json mutation{{"imageId", image_id},
+                              {"documentId", input.at("documentId")},
                               {"expectedRevision", revision},
                               {"manifest", {{"inline", program_generation_manifest_json(plan->manifest)}}},
                               {"inputBindings", Json::array()}};
@@ -404,7 +421,7 @@ axk::app::Result<void> axk::app::bind_session_write_operations(OperationRegistry
                                   const auto revision = input.at("expectedRevision").get<std::uint64_t>();
                                   const auto content_scope_id = input.at("contentScopeId").get<std::string>();
                                   auto inspection = images.inspect_program_assignment_cleanup(
-                                      image_id, context.owner_id, revision, content_scope_id);
+                                      image_document_ref(input), context.owner_id, revision, content_scope_id);
                                   if (!inspection)
                                       return std::unexpected(inspection.error());
                                   return program_assignment_cleanup_inspection_json(*inspection);
@@ -442,12 +459,13 @@ axk::app::Result<void> axk::app::bind_session_write_operations(OperationRegistry
                         "invalid_request",
                         "imageId, expectedRevision, contentScopeId, and valid assignment selections are required"));
                 }
-                auto plan = images.plan_program_assignment_cleanup(image_id, context.owner_id, revision,
-                                                                   content_scope_id, selections);
+                auto plan = images.plan_program_assignment_cleanup(image_document_ref(input), context.owner_id,
+                                                                   revision, content_scope_id, selections);
                 if (!plan)
                     return std::unexpected(plan.error());
                 auto altered =
                     alter_session({{"imageId", image_id},
+                                   {"documentId", input.at("documentId")},
                                    {"expectedRevision", revision},
                                    {"manifest", {{"inline", program_assignment_cleanup_manifest_json(plan->manifest)}}},
                                    {"inputBindings", Json::array()}},
@@ -495,7 +513,8 @@ axk::app::Result<void> axk::app::bind_session_write_operations(OperationRegistry
                                                            "imageId, expectedRevision, targetObjectIds, "
                                                            "referrerObjectIds, and cleanupObjectIds are required"));
                 }
-                auto plan = images.plan_deletion(image_id, context.owner_id, revision, targets, referrers, cleanup);
+                auto plan = images.plan_deletion(image_document_ref(input), context.owner_id, revision, targets,
+                                                 referrers, cleanup);
                 if (!plan)
                     return std::unexpected(plan.error());
                 if (!plan->inspection.can_apply) {
@@ -504,6 +523,7 @@ axk::app::Result<void> axk::app::bind_session_write_operations(OperationRegistry
                     return std::unexpected(operation_error("deletion_blocked", message));
                 }
                 auto altered = alter_session({{"imageId", image_id},
+                                              {"documentId", input.at("documentId")},
                                               {"expectedRevision", revision},
                                               {"manifest", {{"inline", deletion_manifest_json(plan->manifest)}}},
                                               {"inputBindings", Json::array()}},

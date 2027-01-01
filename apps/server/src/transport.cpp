@@ -1,4 +1,5 @@
 #include "transport.hpp"
+#include "diagnostic_log.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -6,6 +7,7 @@
 #include <iostream>
 #include <mutex>
 #include <ranges>
+#include <utility>
 
 namespace axk::server::detail {
 namespace {
@@ -22,12 +24,6 @@ bool valid_request_id(std::string_view value) {
 }
 
 } // namespace
-
-void write_structured_log(std::string line) {
-    static std::mutex mutex;
-    const std::scoped_lock lock{mutex};
-    std::clog << line << '\n';
-}
 
 std::string request_id(const crow::request &request) {
     const auto supplied = request.get_header_value("X-Request-Id");
@@ -71,23 +67,27 @@ void RequestTelemetryMiddleware::before_handle(crow::request &, crow::response &
 
 void RequestTelemetryMiddleware::after_handle(crow::request &request, crow::response &response,
                                               context &request_context) const {
+    const auto measured = std::exchange(request_context.begun, false);
     if (telemetry == nullptr)
         return;
-    if (!request_context.begun) {
-        request_context.started = std::chrono::steady_clock::now();
-        request_context.begun = true;
+    if (!measured) {
         telemetry->begin_request();
     }
-    const auto duration = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
-                                                                                request_context.started);
+    const auto duration = measured ? std::chrono::duration_cast<std::chrono::milliseconds>(
+                                         std::chrono::steady_clock::now() - request_context.started)
+                                   : std::chrono::milliseconds{0};
     telemetry->complete_request(response.code, duration);
     auto id = response.get_header_value("X-Request-Id");
     if (id.empty()) {
         id = request_id(request);
         response.set_header("X-Request-Id", id);
     }
-    write_structured_log(
-        structured_request_log(id, crow::method_name(request.method), request.url, response.code, duration));
+    const auto level = response.code >= 500   ? diagnostic_level::error
+                       : response.code >= 400 ? diagnostic_level::warning
+                                              : diagnostic_level::debug;
+    if (diagnostics != nullptr && diagnostics->enabled(level) && request.url != "/api/v1/diagnostics/capture")
+        diagnostics->submit_line(structured_request_log(id, crow::method_name(request.method), request.url,
+                                                        response.code, duration, measured));
 }
 
 } // namespace axk::server::detail

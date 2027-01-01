@@ -1,5 +1,7 @@
 import type { AxklibHttpApiClient } from './httpApiClient';
 import type { components } from './generated/axklibApiV1';
+import { imageSourceReference, imageLocation, imageOpenSources } from './httpImageSources';
+import type { DepartingImageSessions } from './departingImageSessions';
 import { AxklibApiError } from './httpErrors';
 import { HttpJobController } from './httpJobController';
 import { HttpCapacityGate } from './httpCapacityGate';
@@ -17,7 +19,16 @@ import {
     mapRelationship,
     validationSummary,
 } from './httpTransportModels';
-import { collectPages } from './pagination';
+import { aSeriesHierarchy, documentCapabilities } from '../features/devices/a-series/openedDocument';
+import {
+    assertNativeDocumentCurrent,
+    documentPath,
+    documentSession,
+    documentTarget,
+    selectedDocument,
+    refreshedDocumentSession,
+} from './httpNativeDocuments';
+import { HttpNativeDocumentReads } from './httpNativeDocumentReads';
 import type { ImageLocation, InputFileLocation } from './storageLocations';
 import type {
     CompanionSelection,
@@ -32,6 +43,7 @@ import type {
     SystemProgramContexts,
     ImageValidationIssue,
     ImageOpenOptions,
+    CloseImageOptions,
     ImageSessionExtentLayoutRepairDestination,
     JobState,
     ObjectDeletionInspection,
@@ -48,9 +60,16 @@ import type {
 import { randomIdempotencyKey, serverInput } from './httpTransportWire';
 import { inspectVolumeCapacity, inspectVolumeDeletion } from './httpVolumeOperations';
 import { startSu700Import } from './httpSu700Import';
-import { inspectFilesystemInputs, inspectFilesystemImage, filesystemEditWire } from './httpFilesystemInputs';
+import {
+    inspectFilesystemInputs,
+    inspectFilesystemImage,
+    inspectFilesystemExportOp,
+    queryFilesystemPage,
+    startFilesystemExportOp,
+    startFilesystemImportInspectionOp,
+    filesystemEditWire,
+} from './httpFilesystemInputs';
 import type { Su700Request } from './su700Import';
-import type { DiskTreeItem } from './types';
 import type { FilesystemEdit, FilesystemPage, FilesystemQuery, FilesystemImportEntry } from './filesystem';
 import type {
     FilesystemExportDestination,
@@ -64,85 +83,68 @@ export class HttpImageSessions {
     startSu700Import(request: Su700Request): Promise<JobState> {
         return startSu700Import(this.client, this.jobs, (id) => this.get(id).remoteId, request);
     }
-    async startFilesystemImportInspection(
+    startFilesystemImportInspection(
         sessionId: number,
         expectedRevision: number,
         parentEntryId: string,
         entries: FilesystemImportEntry[],
     ): Promise<JobState> {
-        if (!entries.length || entries.length > 10000) throw new Error('Choose between 1 and 10000 import entries');
-        const job = await this.client.invoke<never>('images.filesystem.import.inspect', {
-            imageId: this.get(sessionId).remoteId,
+        return startFilesystemImportInspectionOp(
+            this.client,
+            this.jobs,
+            this.get(sessionId).remoteId,
             expectedRevision,
             parentEntryId,
             entries,
-        });
-        if (!this.jobs.isJob(job)) throw new Error('images.filesystem.import.inspect did not return a job');
-        return this.jobs.map(job);
+        );
     }
-    async startFilesystemInputInspection(inputs: InputFileLocation[]): Promise<JobState> {
+    startFilesystemInputInspection(inputs: InputFileLocation[]): Promise<JobState> {
         return inspectFilesystemInputs(this.client, this.jobs, inputs);
     }
-    async startFilesystemImageInspection(source: InputFileLocation): Promise<JobState> {
+    startFilesystemImageInspection(source: InputFileLocation): Promise<JobState> {
         return inspectFilesystemImage(this.client, this.jobs, source);
     }
     async releaseFilesystemImageInspection(inspectionToken: string): Promise<void> {
         await this.client.invoke('filesystem.images.release', { inspectionToken });
     }
-    async inspectFilesystemExport(
+    inspectFilesystemExport(
         sessionId: number,
         expectedRevision: number,
         entryIds: string[],
         layout: FilesystemExportLayout = 'SELECTED_ENTRIES',
     ): Promise<FilesystemExportInspection> {
-        if (!entryIds.length) throw new Error('At least one filesystem entry is required');
-        const session = this.get(sessionId);
-        const result = await this.client.invoke<FilesystemExportInspection>('images.filesystem.export.inspect', {
-            imageId: session.remoteId,
+        return inspectFilesystemExportOp(
+            this.client,
+            this.jobs,
+            this.get(sessionId).remoteId,
             expectedRevision,
             entryIds,
             layout,
-        });
-        if (this.jobs.isJob(result)) throw new Error('images.filesystem.export.inspect unexpectedly returned a job');
-        return result;
+        );
     }
-
-    async startFilesystemExport(
+    startFilesystemExport(
         sessionId: number,
         expectedRevision: number,
         entryIds: string[],
         destination: FilesystemExportDestination,
         layout: FilesystemExportLayout = 'SELECTED_ENTRIES',
     ): Promise<JobState> {
-        if (!entryIds.length) throw new Error('At least one filesystem entry is required');
-        const session = this.get(sessionId);
-        const job = await this.client.invoke<never>(
-            'images.filesystem.export',
-            {
-                imageId: session.remoteId,
-                expectedRevision,
-                entryIds,
-                destination,
-                layout,
-            },
-            { idempotencyKey: randomIdempotencyKey() },
+        return startFilesystemExportOp(
+            this.client,
+            this.jobs,
+            this.get(sessionId).remoteId,
+            expectedRevision,
+            entryIds,
+            destination,
+            layout,
         );
-        if (!this.jobs.isJob(job)) throw new Error('images.filesystem.export did not return a job');
-        return this.jobs.map(job);
     }
-
     async filesystem(sessionId: number, filter: FilesystemQuery = {}): Promise<FilesystemPage> {
         const session = this.get(sessionId);
-        const query = new URLSearchParams({ expectedRevision: String(session.revision), limit: '200' });
-        for (const [key, value] of Object.entries(filter)) {
-            if (value !== undefined) query.set(key, String(value));
-        }
-        const page = await this.client.request<components['schemas']['ImageFilesystemPage']>(
-            'GET',
-            `/images/${encodeURIComponent(session.remoteId)}/filesystem?${query}`,
-        );
-        const kinds = { ROOT: 'root', PARTITION: 'partition', DIRECTORY: 'directory', FILE: 'file' } as const;
-        return { ...page, items: page.items.map((entry) => ({ ...entry, kind: kinds[entry.kind] })) };
+        const docId = filter.objectId || filter.contentScopeId ? documentTarget(session).documentId : undefined;
+        const page = await queryFilesystemPage(this.client, session.remoteId, session.revision, docId, filter);
+        this.assertCurrent(sessionId, session);
+        return page;
     }
     async startFilesystemEdits(
         sessionId: number,
@@ -169,23 +171,22 @@ export class HttpImageSessions {
     private readonly sessions = new Map<number, SessionState>();
     private nextSessionId = 1;
     readonly mutations: HttpCapacityGate;
+    readonly native: HttpNativeDocumentReads;
 
     constructor(
         private readonly client: AxklibHttpApiClient,
         private readonly jobs: HttpJobController,
         mutations?: HttpCapacityGate,
+        private readonly departing?: DepartingImageSessions,
     ) {
         this.mutations = mutations ?? new HttpCapacityGate(client, jobs);
+        this.native = new HttpNativeDocumentReads(client, (id) => this.get(id), jobs);
     }
 
-    async open(location: ImageLocation, options: ImageOpenOptions = {}): Promise<OpenedImage> {
-        if (location.kind !== 'server-file' && location.kind !== 'axk-object-directory') {
-            throw new Error('Opening images requires a server sandbox file selection or AXK object directory');
-        }
-        const wireSource = imageSourceReference(location);
-        const submitted = await this.client.request<components['schemas']['Job']>('POST', '/images', {
-            source: wireSource,
-        });
+    async open(locations: ImageLocation[], options: ImageOpenOptions = {}): Promise<OpenedImage> {
+        const sources = imageOpenSources(locations);
+        await this.departing?.recover();
+        const submitted = await this.client.request<components['schemas']['Job']>('POST', '/images', { sources });
         if (!this.jobs.isJob(submitted)) throw new Error('images.open did not return a job');
         const localJob = this.jobs.map(submitted);
         options.onUpdate?.(localJob);
@@ -207,19 +208,18 @@ export class HttpImageSessions {
         }
         const summary = completed.result as ApiImageSummary;
         const sessionId = this.nextSessionId++;
-        this.sessions.set(sessionId, {
-            remoteId: summary.imageId,
-            revision: summary.revision,
-            source: location,
-            contentCursors: new Map(),
-            contentItems: new Map(),
-            objectCursors: new Map(),
-            relationshipCursors: new Map(),
-        });
+        if (locations[0].kind === 'device') {
+            this.client.deviceWrites.bind(summary.imageId, locations[0]);
+            this.departing?.track(summary.imageId, locations[0].reference.sessionId);
+        } else {
+            this.departing?.track(summary.imageId);
+        }
+        this.sessions.set(sessionId, { ...documentSession(summary), sources: locations, source: locations[0] });
         try {
             return await this.openedImage(sessionId, summary);
         } catch (error) {
-            await this.close(sessionId).catch(() => undefined);
+            const closeOptions = options.preserveDeviceSessionOnFailure ? { releaseDeviceSession: false } : undefined;
+            await this.close(sessionId, closeOptions).catch(() => undefined);
             throw error;
         }
     }
@@ -230,7 +230,8 @@ export class HttpImageSessions {
             'GET',
             `/images/${encodeURIComponent(session.remoteId)}`,
         );
-        this.replaceRevision(session, summary.revision);
+        this.assertCurrent(sessionId, session);
+        this.sessions.set(sessionId, refreshedDocumentSession(summary, session));
         return this.openedImage(sessionId, summary);
     }
 
@@ -240,7 +241,52 @@ export class HttpImageSessions {
             'GET',
             `/images/${encodeURIComponent(session.remoteId)}`,
         );
-        if (summary.revision > session.revision) this.replaceRevision(session, summary.revision);
+        this.assertCurrent(sessionId, session);
+        if (summary.revision > session.revision)
+            this.sessions.set(sessionId, refreshedDocumentSession(summary, session));
+    }
+
+    async selectDocument(
+        sessionId: number,
+        documentId: string | null | undefined,
+        sourceMemberId?: string,
+    ): Promise<OpenedImage> {
+        const previous = this.get(sessionId);
+        const member =
+            sourceMemberId ??
+            (!documentId ||
+            previous.summary.documents
+                .find((item) => item.id === documentId)
+                ?.sourceMemberIds.includes(previous.activeSourceMemberId)
+                ? previous.activeSourceMemberId
+                : undefined);
+        const next = documentSession(previous.summary, documentId, member, previous);
+        this.sessions.set(sessionId, next);
+        try {
+            return await this.openedImage(sessionId, previous.summary);
+        } catch (error) {
+            if (this.get(sessionId) === next)
+                this.sessions.set(
+                    sessionId,
+                    documentSession(previous.summary, previous.documentId, previous.activeSourceMemberId, next),
+                );
+            throw error;
+        }
+    }
+
+    async resolveDocuments(sessionId: number, selectedFormats: string[]): Promise<OpenedImage> {
+        const session = this.get(sessionId);
+        const summary = await this.client.request<ApiImageSummary>(
+            'POST',
+            `/images/${encodeURIComponent(session.remoteId)}/documents`,
+            {
+                expectedRevision: session.revision,
+                selectedFormats,
+            },
+        );
+        this.assertCurrent(sessionId, session);
+        this.sessions.set(sessionId, refreshedDocumentSession(summary, session));
+        return this.openedImage(sessionId, summary);
     }
 
     async attachCompanions(sessionId: number, selection: CompanionSelection): Promise<OpenedImage> {
@@ -249,15 +295,12 @@ export class HttpImageSessions {
             selection.kind === 'sources'
                 ? { kind: 'SOURCES', sources: selection.sources.map(imageSourceReference) }
                 : { kind: 'IMMEDIATE_SIBLINGS' };
-        const summary = await this.client.request<ApiImageSummary>(
-            'POST',
-            `/images/${encodeURIComponent(session.remoteId)}/companions`,
-            {
-                expectedRevision: session.revision,
-                selection: wireSelection,
-            },
-        );
-        this.replaceRevision(session, summary.revision);
+        const summary = await this.client.request<ApiImageSummary>('POST', `${documentPath(session)}/companions`, {
+            expectedRevision: session.revision,
+            selection: wireSelection,
+        });
+        this.assertCurrent(sessionId, session);
+        this.sessions.set(sessionId, refreshedDocumentSession(summary, session));
         return this.openedImage(sessionId, summary);
     }
 
@@ -275,8 +318,9 @@ export class HttpImageSessions {
         if (parentId) query.set('parentId', parentId);
         const page = await this.client.request<ApiPage<ApiContentItem>>(
             'GET',
-            `/images/${encodeURIComponent(session.remoteId)}/content?${query}`,
+            `${documentPath(session)}/content?${query}`,
         );
+        assertNativeDocumentCurrent(this.get(sessionId), session);
         if (page.nextCursor) cursors.set(offset + page.items.length, page.nextCursor);
         const parent = session.contentItems.get(parentId);
         const items = page.items.map((item) => mapContentItem(item, parent));
@@ -293,8 +337,9 @@ export class HttpImageSessions {
             if (cursor) query.set('cursor', cursor);
             const page = await this.client.request<ApiPage<ImageValidationIssue>>(
                 'GET',
-                `/images/${encodeURIComponent(session.remoteId)}/validation/issues?${query}`,
+                `${documentPath(session)}/validation/issues?${query}`,
             );
+            assertNativeDocumentCurrent(this.get(sessionId), session);
             issues.push(...page.items);
             cursor = page.nextCursor;
             if (!cursor) return issues;
@@ -304,7 +349,9 @@ export class HttpImageSessions {
 
     async allocationMapReference(sessionId: number): Promise<AllocationMapReference> {
         const session = this.get(sessionId);
-        return { imageId: session.remoteId, revision: session.revision };
+        const document = selectedDocument(session);
+        if (!document || document.sourceMemberIds.length !== 1) throw new Error('Select one allocation source');
+        return { imageId: session.remoteId, sourceMemberId: document.sourceMemberIds[0], revision: session.revision };
     }
 
     async objectPage(
@@ -328,18 +375,17 @@ export class HttpImageSessions {
         if (filter.scopeId) query.set('scopeId', filter.scopeId);
         const page = await this.client.request<ApiPage<ApiObjectItem>>(
             'GET',
-            `/images/${encodeURIComponent(session.remoteId)}/objects?${query}`,
+            `${documentPath(session)}/objects?${query}`,
         );
+        assertNativeDocumentCurrent(this.get(sessionId), session);
         if (page.nextCursor) cursors.set(offset + page.items.length, page.nextCursor);
         return { objects: page.items.map(mapObject), totalCount: page.totalCount };
     }
 
     async objectDetail(sessionId: number, objectId: string): Promise<ObjectDetail> {
-        const session = this.get(sessionId);
-        return this.client.request<ObjectDetail>(
-            'GET',
-            `/images/${encodeURIComponent(session.remoteId)}/objects/${encodeURIComponent(objectId)}`,
-        );
+        const detail = await this.native.detail(sessionId, objectId);
+        if (detail.formatId !== 'yamaha.a-series') throw new Error('The A-series editor cannot open this document');
+        return detail;
     }
 
     async relationshipPage(
@@ -370,8 +416,9 @@ export class HttpImageSessions {
         if (filter.relationshipType) query.set('type', filter.relationshipType);
         const page = await this.client.request<ApiPage<ApiRelationshipItem>>(
             'GET',
-            `/images/${encodeURIComponent(session.remoteId)}/relationships?${query}`,
+            `${documentPath(session)}/relationships?${query}`,
         );
+        assertNativeDocumentCurrent(this.get(sessionId), session);
         if (page.nextCursor) cursors.set(offset + page.items.length, page.nextCursor);
         return { relationships: page.items.map(mapRelationship), totalCount: page.totalCount };
     }
@@ -379,17 +426,40 @@ export class HttpImageSessions {
     async systemProgramContexts(sessionId: number, partitionIndex: number): Promise<SystemProgramContexts> {
         const session = this.get(sessionId);
         const query = new URLSearchParams({ partitionIndex: String(partitionIndex) });
-        return this.client.request<SystemProgramContexts>(
+        const result = await this.client.request<SystemProgramContexts>(
             'GET',
-            `/images/${encodeURIComponent(session.remoteId)}/system-program-contexts?${query}`,
+            `${documentPath(session)}/system-program-contexts?${query}`,
         );
+        assertNativeDocumentCurrent(this.get(sessionId), session);
+        return result;
     }
 
-    async close(sessionId: number): Promise<void> {
+    async close(sessionId: number, options?: CloseImageOptions): Promise<void> {
         const session = this.sessions.get(sessionId);
         if (!session) return;
-        await this.client.request('DELETE', `/images/${encodeURIComponent(session.remoteId)}`);
+        try {
+            await this.client.request('DELETE', `/images/${encodeURIComponent(session.remoteId)}`);
+        } catch (error) {
+            if (!(error instanceof AxklibApiError && error.code === 'image_not_found')) throw error;
+        }
+        this.departing?.forget(session.remoteId);
+        this.client.deviceWrites.unbind(session.remoteId);
         this.sessions.delete(sessionId);
+        const source = session.source;
+        if (
+            options?.releaseDeviceSession !== false &&
+            source.kind === 'device' &&
+            ![...this.sessions.values()].some(
+                (other) =>
+                    other.source.kind === 'device' && other.source.reference.sessionId === source.reference.sessionId,
+            )
+        ) {
+            try {
+                await this.client.invoke('devices.close', { sessionId: source.reference.sessionId });
+            } catch (error) {
+                if (!(error instanceof AxklibApiError && error.code === 'device_session_missing')) throw error;
+            }
+        }
     }
 
     async inspectVolumeDeletion(
@@ -410,7 +480,7 @@ export class HttpImageSessions {
     ): Promise<PlacementRepairInspection> {
         const session = this.get(sessionId);
         const result = await this.client.invoke<PlacementRepairInspection>('images.placement.inspect', {
-            imageId: session.remoteId,
+            ...documentTarget(session),
             expectedRevision: session.revision,
             scope,
             ...(recoveryVolumeName ? { recoveryVolumeName } : {}),
@@ -426,7 +496,7 @@ export class HttpImageSessions {
     ): Promise<JobState> {
         const session = this.get(sessionId);
         const result = await this.client.invoke<Record<string, unknown>>('images.placement.repair.prepare', {
-            imageId: session.remoteId,
+            ...documentTarget(session),
             expectedRevision: session.revision,
             scope,
             ...(recoveryVolumeName ? { recoveryVolumeName } : {}),
@@ -443,7 +513,7 @@ export class HttpImageSessions {
     ): Promise<ObjectDeletionInspection> {
         const session = this.get(sessionId);
         const result = await this.client.invoke<ApiObjectDeletionInspection>('images.deletion.inspect', {
-            imageId: session.remoteId,
+            ...documentTarget(session),
             expectedRevision: session.revision,
             targetObjectIds,
             referrerObjectIds,
@@ -456,7 +526,7 @@ export class HttpImageSessions {
     async inspectWaveDataOrphans(sessionId: number, contentScopeId: string): Promise<WaveDataOrphanInspection> {
         const session = this.get(sessionId);
         const result = await this.client.invoke<ApiWaveDataOrphanInspection>('images.deletion.orphans.inspect', {
-            imageId: session.remoteId,
+            ...documentTarget(session),
             expectedRevision: session.revision,
             contentScopeId,
         });
@@ -474,7 +544,7 @@ export class HttpImageSessions {
         const result = await this.client.invoke<never>(
             'images.delete',
             {
-                imageId: session.remoteId,
+                ...documentTarget(session),
                 expectedRevision: session.revision,
                 targetObjectIds,
                 referrerObjectIds,
@@ -489,7 +559,7 @@ export class HttpImageSessions {
     async inspectProgramGeneration(sessionId: number, contentScopeId: string): Promise<ProgramGenerationInspection> {
         const session = this.get(sessionId);
         const result = await this.client.invoke<ProgramGenerationInspection>('images.programs.generate.inspect', {
-            imageId: session.remoteId,
+            ...documentTarget(session),
             expectedRevision: session.revision,
             contentScopeId,
         });
@@ -506,7 +576,7 @@ export class HttpImageSessions {
     ): Promise<JobState> {
         const session = this.get(sessionId);
         const result = await this.client.invoke<Record<string, unknown>>('images.programs.generate.prepare', {
-            imageId: session.remoteId,
+            ...documentTarget(session),
             expectedRevision: session.revision,
             contentScopeId,
             programs,
@@ -522,7 +592,7 @@ export class HttpImageSessions {
         const session = this.get(sessionId);
         const result = await this.client.invoke<ProgramAssignmentCleanupInspection>(
             'images.program_assignments.cleanup.inspect',
-            { imageId: session.remoteId, expectedRevision: session.revision, contentScopeId },
+            { ...documentTarget(session), expectedRevision: session.revision, contentScopeId },
         );
         if (this.jobs.isJob(result)) {
             throw new Error('images.program_assignments.cleanup.inspect unexpectedly returned a job');
@@ -538,7 +608,7 @@ export class HttpImageSessions {
         const session = this.get(sessionId);
         const result = await this.client.invoke<never>(
             'images.program_assignments.cleanup',
-            { imageId: session.remoteId, expectedRevision: session.revision, contentScopeId, assignments },
+            { ...documentTarget(session), expectedRevision: session.revision, contentScopeId, assignments },
             { idempotencyKey: randomIdempotencyKey() },
         );
         if (!this.jobs.isJob(result)) {
@@ -555,7 +625,7 @@ export class HttpImageSessions {
         const result = await this.client.invoke<never>(
             'images.extent_layout.repair',
             {
-                imageId: session.remoteId,
+                ...documentTarget(session),
                 expectedRevision: session.revision,
                 destination,
             },
@@ -573,7 +643,7 @@ export class HttpImageSessions {
         if (operations.length === 0) throw new Error('at least one image mutation is required');
         const session = this.get(sessionId);
         return this.mutations.start({
-            imageId: session.remoteId,
+            ...documentTarget(session),
             expectedRevision: expectedRevision ?? session.revision,
             manifest: {
                 inline: {
@@ -593,97 +663,37 @@ export class HttpImageSessions {
 
     private async openedImage(sessionId: number, summary: ApiImageSummary): Promise<OpenedImage> {
         const session = this.get(sessionId);
-        const roots = await this.allContentChildren(sessionId, '');
-        const disk: DiskTreeItem = {
-            id: `session:${sessionId}`,
-            name: session.source.displayName,
-            kind: 'disk',
-            children: roots.items,
-            childCount: roots.totalCount,
-        };
-        const initialVolume = await this.loadVolumeHierarchy(sessionId, roots.items);
+        const document = selectedDocument(session);
+        const source = summary.sources.find((member) => member.id === session.activeSourceMemberId);
+        const hierarchy =
+            document?.formatId === 'yamaha.a-series'
+                ? await aSeriesHierarchy(
+                      sessionId,
+                      source ? imageLocation(source.source).displayName : document.name,
+                      (parent, offset, limit) => this.contentChildren(sessionId, parent, offset, limit),
+                  )
+                : { tree: [], initialVolume: null };
+        this.assertCurrent(sessionId, session);
         return {
             sessionId,
+            activeSourceMemberId: session.activeSourceMemberId,
             revision: summary.revision,
-            companionSources: summary.companionSources.map(imageLocation),
-            floppySet: summary.floppySet,
-            validation: validationSummary(summary),
+            sources: summary.sources,
+            documents: summary.documents,
+            documentId: session.documentId,
+            discovery: summary.discovery,
+            companionSources: document?.companionSources.map(imageLocation) ?? [],
+            floppySet: document?.floppySet ?? null,
+            validation: validationSummary(document),
             objects: [],
             objectTotalCount: 0,
-            initialVolume,
-            volumeMutationsAvailable: (summary.availableOperations ?? []).includes('images.alter.volumes'),
-            partitionMutationsAvailable: (summary.availableOperations ?? []).includes('images.alter.partitions'),
-            objectRenameAvailable: (summary.availableOperations ?? []).includes('images.alter.objects'),
-            objectDeletionAvailable: (summary.availableOperations ?? []).includes('images.alter.objects'),
-            waveDataCleanupAvailable: (summary.availableOperations ?? []).includes('images.deletion.orphans.inspect'),
-            programGenerationAvailable:
-                (summary.availableOperations ?? []).includes('images.programs.generate.inspect') &&
-                (summary.availableOperations ?? []).includes('images.programs.generate'),
-            programAssignmentCleanupAvailable:
-                (summary.availableOperations ?? []).includes('images.program_assignments.cleanup.inspect') &&
-                (summary.availableOperations ?? []).includes('images.program_assignments.cleanup'),
-            packageImportAvailable: (summary.availableOperations ?? []).includes('images.package.import'),
-            packageExportAvailable: (summary.availableOperations ?? []).includes('images.package.export'),
-            volumePackageExportAvailable: (summary.availableOperations ?? []).includes('images.volume_package_export'),
-            volumeFloppyExportAvailable: (summary.availableOperations ?? []).includes('images.volume_floppy_export'),
-            audioExportAvailable: (summary.availableOperations ?? []).includes('images.audio_export'),
-            sequenceExportAvailable: (summary.availableOperations ?? []).includes('images.sequence_export'),
-            mediaConversionAvailable: (summary.availableOperations ?? []).includes('images.media_conversion'),
-            extentLayoutRepairAvailable: (summary.availableOperations ?? []).includes('images.extent_layout.repair'),
-            allocationInspectionAvailable: summary.format === 'sfs',
-            format: summary.format,
-            tree: [disk],
+            format: document?.format,
+            ...documentCapabilities(document),
+            ...hierarchy,
         };
     }
 
-    private async loadVolumeHierarchy(sessionId: number, nodes: DiskTreeItem[]): Promise<DiskTreeItem | null> {
-        let firstVolume: DiskTreeItem | null = null;
-        for (const node of nodes) {
-            if (node.kind === 'volume') {
-                firstVolume ??= node;
-                continue;
-            }
-            if (node.childCount === 0) continue;
-            const children = await this.allContentChildren(sessionId, node.id);
-            node.children = children.items;
-            firstVolume ??= await this.loadVolumeHierarchy(sessionId, children.items);
-        }
-        return firstVolume;
+    private assertCurrent(sessionId: number, session: SessionState): void {
+        if (this.get(sessionId) !== session) throw new Error('Native document or workspace revision changed');
     }
-
-    private async allContentChildren(sessionId: number, parentId: string): Promise<ContentPage> {
-        const items = await collectPages((offset, limit) => this.contentChildren(sessionId, parentId, offset, limit), {
-            key: (item) => item.id,
-        });
-        return { items, totalCount: items.length };
-    }
-
-    private replaceRevision(session: SessionState, revision: number): void {
-        session.revision = revision;
-        session.contentCursors.clear();
-        session.contentItems.clear();
-        session.objectCursors.clear();
-        session.relationshipCursors.clear();
-    }
-}
-
-function imageSourceReference(location: ImageLocation): components['schemas']['ImageSourceRef'] {
-    return location.kind === 'server-file'
-        ? { kind: 'FILE', file: location.reference }
-        : { kind: 'AXK_OBJECT_DIRECTORY', directory: location.reference };
-}
-
-function imageLocation(source: components['schemas']['ImageSourceRef']): ImageLocation {
-    if (source.kind === 'FILE') {
-        return {
-            kind: 'server-file',
-            reference: source.file,
-            displayName: source.file.relativePath || source.file.rootId,
-        };
-    }
-    return {
-        kind: 'axk-object-directory',
-        reference: source.directory,
-        displayName: source.directory.relativePath || source.directory.rootId,
-    };
 }

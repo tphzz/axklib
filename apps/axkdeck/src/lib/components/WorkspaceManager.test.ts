@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import workspaceManagerSource from './WorkspaceManager.svelte?raw';
 
@@ -162,6 +162,61 @@ describe('WorkspaceManager', () => {
         expect((await screen.findByRole('alert')).textContent).toContain('Native dialog unavailable');
     });
 
+    it.each(['local', 'remote'] as const)(
+        'locks every dismissal and editing route during %s registration',
+        async (mode) => {
+            window.__AXKLIB_SERVER__!.mode = mode;
+            let finish!: () => void;
+            const pending = new Promise<void>((resolve) => {
+                finish = resolve;
+            });
+            mocks.invoke.mockImplementation(async (command) => {
+                if (command === 'select_local_workspace')
+                    return { candidateId: 'candidate-1', suggestedName: 'Samples' };
+                await pending;
+            });
+            vi.mocked(fetch).mockImplementation(async (url, options) => {
+                if (String(url).endsWith('/workspaces') && options?.method === 'POST') {
+                    await pending;
+                    return new Response(JSON.stringify({ data: {} }));
+                }
+                if (String(url).includes('/roots'))
+                    return new Response(JSON.stringify({ data: { roots: [{ name: 'Samples', path: '/samples' }] } }));
+                if (String(url).includes('/list'))
+                    return new Response(
+                        JSON.stringify({ data: { path: '/samples', parentPath: null, entries: [], nextCursor: null } }),
+                    );
+                return activeWorkspaceResponse();
+            });
+            const onclose = vi.fn();
+            render(WorkspaceManager, { props: { open: true, onclose } });
+            await screen.findByText('Open image location');
+            await fireEvent.click(screen.getByRole('button', { name: 'Add storage location' }));
+            if (mode === 'remote') {
+                await fireEvent.click(await screen.findByRole('button', { name: /Samples/ }));
+                await fireEvent.click(await screen.findByRole('button', { name: 'Select' }));
+            }
+            const form = within(await screen.findByRole('dialog', { name: 'Add storage location' }));
+            const name = form.getByRole('textbox', { name: 'Location name' }) as HTMLInputElement;
+            expect(name.classList.contains('dialog-field-control')).toBe(true);
+            await fireEvent.click(form.getByRole('button', { name: 'Add storage location' }));
+            expect(name.disabled).toBe(true);
+            expect((form.getByRole('checkbox') as HTMLInputElement).disabled).toBe(true);
+            for (const label of ['Cancel', 'Close']) {
+                const button = form.getByRole('button', { name: label }) as HTMLButtonElement;
+                expect(button.disabled).toBe(true);
+                await fireEvent.click(button);
+            }
+            await fireEvent.keyDown(form.getByRole('button', { name: 'Cancel' }), { key: 'Escape' });
+            await fireEvent.focus(window);
+            expect(screen.getByRole('dialog', { name: 'Add storage location' })).toBeTruthy();
+            expect(form.getByRole('status').textContent).toContain('Adding storage location');
+            expect(onclose).not.toHaveBeenCalled();
+            finish();
+            await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add storage location' })).toBeNull());
+        },
+    );
+
     it('protects only the storage location containing the open image', async () => {
         vi.mocked(fetch).mockResolvedValue(activeWorkspaceResponse());
         render(WorkspaceManager, {
@@ -181,5 +236,43 @@ describe('WorkspaceManager', () => {
             false,
         );
         expect(screen.getByText('In use by open image')).toBeTruthy();
+    });
+
+    it('submits the Add storage location dialog from its form so pressing Enter saves', async () => {
+        mocks.invoke.mockImplementation(async (command) => {
+            if (command === 'select_local_workspace') return { candidateId: 'candidate-1', suggestedName: 'Samples' };
+            return undefined;
+        });
+        render(WorkspaceManager, { props: { open: false, onclose: vi.fn() } });
+
+        await fireEvent.click(await screen.findByRole('button', { name: 'Add storage location' }));
+        const dialog = await screen.findByRole('dialog', { name: 'Add storage location' });
+        const input = within(dialog).getByLabelText('Location name') as HTMLInputElement;
+        const submit = within(dialog).getByRole('button', { name: 'Add storage location' }) as HTMLButtonElement;
+        const cancel = within(dialog).getByRole('button', { name: 'Cancel' }) as HTMLButtonElement;
+        const close = within(dialog).getByRole('button', { name: 'Close' }) as HTMLButtonElement;
+
+        expect(input.form).toBeInstanceOf(HTMLFormElement);
+        expect(submit.form).toBe(input.form);
+        expect(submit.type).toBe('submit');
+        expect(cancel.type).toBe('button');
+        expect(close.type).toBe('button');
+
+        await fireEvent.input(input, { target: { value: '   ' } });
+        expect(await fireEvent.submit(input.form!)).toBe(false);
+        expect(within(dialog).getByRole('alert').textContent).toContain('Enter a storage location name');
+        expect(mocks.invoke).not.toHaveBeenCalledWith('commit_local_workspace', expect.anything());
+
+        await fireEvent.input(input, { target: { value: 'Studio CF' } });
+        expect(await fireEvent.submit(input.form!)).toBe(false);
+
+        await waitFor(() =>
+            expect(mocks.invoke).toHaveBeenCalledWith('commit_local_workspace', {
+                candidateId: 'candidate-1',
+                displayName: 'Studio CF',
+                writable: true,
+                revision: 0,
+            }),
+        );
     });
 });

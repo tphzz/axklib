@@ -11,6 +11,7 @@ const extensions = {
 } as const;
 
 function locationBasename(location: ImageLocation): string {
+    if (location.kind === 'device') return location.displayName.split('/').at(-1)?.trim() ?? 'device';
     const referenceName = location.reference.relativePath.replaceAll('\\', '/').split('/').filter(Boolean).at(-1);
     if (referenceName) return referenceName;
     return location.displayName.replaceAll('\\', '/').split('/').filter(Boolean).at(-1) ?? '';
@@ -20,7 +21,7 @@ function mediaRootName(items: PackageExportSelection[], location: ImageLocation 
     if (items.length !== 1 || items[0]?.kind !== 'VOLUME' || !location) return undefined;
 
     const basename = locationBasename(location);
-    if (location.kind === 'axk-object-directory') return basename || undefined;
+    if (location.kind === 'server-directory') return basename || undefined;
 
     const match = /^(.*)\.(?:ima|img)$/i.exec(basename);
     return match?.[1] || undefined;

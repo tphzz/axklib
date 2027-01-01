@@ -1,5 +1,8 @@
+#include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
+#include <random>
 #include <string>
 #include <string_view>
 
@@ -10,10 +13,11 @@
 namespace {
 
 bool session_operation(std::string_view id) {
-    return id == "images.volume_capacity.inspect" || id == "images.alter.inspect" ||
-           id == "images.filesystem.edit.inspect" || id.ends_with(".prepare") || id == "auditions.prepare" ||
-           id == "files.archive" || id == "images.open" || id == "images.alter" || id == "images.deletion.inspect" ||
-           id == "images.deletion.orphans.inspect" || id == "images.delete" ||
+    return id.starts_with("devices.") || id.starts_with("conversions.") || id == "images.companionSources.resolve" ||
+           id == "images.volume_capacity.inspect" || id == "images.alter.inspect" ||
+           id == "images.filesystem.edit.inspect" || id.ends_with(".prepare") || id == "images.preview" ||
+           id == "auditions.prepare" || id == "files.archive" || id == "images.open" || id == "images.alter" ||
+           id == "images.deletion.inspect" || id == "images.deletion.orphans.inspect" || id == "images.delete" ||
            id == "images.programs.generate.inspect" || id == "images.programs.generate" ||
            id == "images.program_assignments.cleanup.inspect" || id == "images.program_assignments.cleanup" ||
            id == "images.volume_deletion.inspect" || id == "images.placement.inspect" ||
@@ -22,20 +26,28 @@ bool session_operation(std::string_view id) {
            id == "images.package_import" || id == "images.package_export" || id == "images.audio_export.inspect" ||
            id == "images.audio_export" || id == "images.volume_package_export.inspect" ||
            id == "images.volume_package_export" || id == "images.volume_floppy_export.inspect" ||
-           id == "images.volume_floppy_export" || id == "images.sequence_export" || id == "images.tx16w.inspect" ||
+           id == "images.volume_floppy_export" || id == "images.sequence_export" ||
            id == "images.media_conversion.inspect" || id == "images.media_conversion" ||
            id == "images.extent_layout.repair" || id == "images.filesystem.edit" ||
            id == "images.filesystem.export.inspect" || id == "images.filesystem.export" ||
            id == "filesystem.inputs.inspect" || id == "filesystem.images.inspect" ||
            id == "filesystem.images.release" || id == "images.filesystem.import.inspect" ||
-           id == "images.su700.import.inspect" || id == "images.su700.import";
+           id == "images.su700.import.inspect" || id == "images.su700.import" || id == "convert_with_moss.import" ||
+           id == "images.convert_with_moss_export";
+}
+
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
 }
 
 class TemporaryDirectory {
   public:
     TemporaryDirectory() {
-        const auto suffix = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
-        path_ = std::filesystem::temp_directory_path() / ("axklib-application-operations-" + suffix);
+        path_ = unique_temp_path("axklib-application-operations");
         std::filesystem::create_directories(path_);
     }
 

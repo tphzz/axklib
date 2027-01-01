@@ -1,3 +1,5 @@
+import { sameAudioIdentity } from './audio/audioIdentity';
+import { documentTarget } from './httpNativeDocuments';
 import {
     AxklibApiError,
     AxklibHttpApiClient,
@@ -6,7 +8,6 @@ import {
 } from './httpApiClient';
 import type { components } from './generated/axklibApiV1';
 import { loadProgramEditorCatalog } from './httpProgramCatalog';
-import { normalizeWaveformPreview } from './waveformPreview';
 import type { ObjectParameterEdit, SampleDuplicationRequest, ObjectFormatConversionRequest } from './objectEditing';
 import type {
     AudioImportOptions,
@@ -25,6 +26,7 @@ import type {
     ImageSessionPackageExportDestination,
     ImageSessionVolumePackageExportDestination,
     ImageSessionVolumePackageExportInspection,
+    ImageSessionVolumePackageExportTarget,
     ImageSessionVolumeFloppyExportDestination,
     ImageSessionVolumeFloppyExportInspection,
     ImageSessionExportRoot,
@@ -55,12 +57,9 @@ import type {
     PlanSummary,
     PlacementRepairInspection,
     PlacementRepairScope,
-    PreviewEnvelope,
     SequenceImportItem,
     SequenceSystemExclusivePolicy,
     MidiInspection,
-    Tx16wImportInspection,
-    Tx16wImportMode,
     VolumeDeletionInspection,
     VolumeCapacityInspection,
     VolumeDeletionTarget,
@@ -81,12 +80,14 @@ import {
 } from './storageLocations';
 import type { ClientUploadSource } from './clientUploadSource';
 import { downloadServerFile, readDirectoryArchive } from './httpDownloads';
-import { HttpPackageTransport } from './httpPackageTransport';
+import { HttpConversionTransport } from './httpConversionTransport';
+import { DepartingImageSessions } from './departingImageSessions';
 import { HttpImageSessions } from './httpImageSessions';
 import { HttpImportOperations } from './httpImportOperations';
+import type { CapacityImport, CapacityPolicy } from './importCapacity';
 import { HttpCapacityGate, type CapacityReviewHandler } from './httpCapacityGate';
 import { HttpJobController } from './httpJobController';
-import { HttpPackageOperations } from './httpPackageOperations';
+import { createHttpDeviceConnection, type HttpDevices } from './httpDevices';
 import type { ApiAlterationInspection, ApiWritePlan } from './httpTransportModels';
 import { planSummary } from './httpTransportModels';
 import {
@@ -100,17 +101,14 @@ import {
     volumeMutationOperation,
 } from './httpTransportWire';
 type HttpImageTransportConnection = AxklibApiConnection & { mode: Exclude<ConnectionMode, 'unavailable'> };
-export class HttpImageTransport extends HttpPackageTransport implements ImageTransport {
-    inspectImportCapacity(
-        sessionId: number,
-        request: import('./importCapacity').CapacityImport,
-        policy: import('./importCapacity').CapacityPolicy,
-    ) {
+export class HttpImageTransport extends HttpConversionTransport implements ImageTransport {
+    inspectImportCapacity(sessionId: number, request: CapacityImport, policy: CapacityPolicy) {
         return this.imports.inspectCapacity(sessionId, request, policy);
     }
     readonly storageMode = 'server' as const;
     readonly connectionMode: Exclude<ConnectionMode, 'unavailable'>;
     readonly supportsClientUploads = true;
+    readonly devices?: HttpDevices;
     private readonly client: AxklibHttpApiClient;
     private readonly jobs: HttpJobController;
     private readonly imports: HttpImportOperations;
@@ -118,14 +116,23 @@ export class HttpImageTransport extends HttpPackageTransport implements ImageTra
     programEditorCatalog = () => loadProgramEditorCatalog(this.client);
 
     constructor(connection: HttpImageTransportConnection, capacityReviewer?: CapacityReviewHandler) {
-        const client = new AxklibHttpApiClient(connection);
-        const jobs = new HttpJobController(client);
-        const imageSessions = new HttpImageSessions(client, jobs, new HttpCapacityGate(client, jobs, capacityReviewer));
-        super(imageSessions, new HttpPackageOperations(client, jobs, imageSessions));
+        const { client, jobs, devices } = createHttpDeviceConnection(connection);
+        const imageSessions = new HttpImageSessions(
+            client,
+            jobs,
+            new HttpCapacityGate(client, jobs, capacityReviewer),
+            new DepartingImageSessions(
+                connection.baseUrl,
+                (id, keepalive) => client.closeDepartedImage(id, keepalive),
+                (deviceSessionId, keepalive) => client.closeDepartedDevice(deviceSessionId, keepalive),
+            ),
+        );
+        super(client, jobs, imageSessions);
         this.client = client;
         this.jobs = jobs;
         this.imports = new HttpImportOperations(this.client, this.jobs, this.imageSessions);
         this.connectionMode = connection.mode;
+        this.devices = devices;
     }
     sandboxRoots(): Promise<SandboxRoot[]> {
         return this.client.roots();
@@ -133,7 +140,7 @@ export class HttpImageTransport extends HttpPackageTransport implements ImageTra
     sandboxDirectory(directory: DirectoryRef, cursor?: string): Promise<DirectoryListing> {
         return this.client.listDirectory(directory, { cursor });
     }
-    inspectSandboxMediaSource(directory: DirectoryRef): Promise<'AXK_OBJECT_DIRECTORY' | null> {
+    inspectSandboxMediaSource(directory: DirectoryRef): Promise<'DIRECTORY' | null> {
         return this.client.inspectMediaSource(directory);
     }
     async createSandboxDirectory(parent: DirectoryRef, name: string): Promise<void> {
@@ -157,6 +164,7 @@ export class HttpImageTransport extends HttpPackageTransport implements ImageTra
             {
                 filename: file.name,
                 kind,
+                sha256: file.sha256,
                 mediaType: file.type || undefined,
             },
             { onProgress, signal },
@@ -176,49 +184,40 @@ export class HttpImageTransport extends HttpPackageTransport implements ImageTra
     inspectMidi(source: InputFileLocation): Promise<MidiInspection> {
         return this.imports.inspectMidi(source);
     }
-    async inspectTx16wDiskSet(
-        sessionId: number,
-        sources: InputFileLocation[],
-        target: AudioImportTarget,
-        importMode: Tx16wImportMode,
-    ): Promise<Tx16wImportInspection> {
-        return this.imports.inspectTx16wDiskSet(sessionId, sources, target, importMode);
-    }
     startAudioImport(
         sessionId: number,
         target: VolumeImportDestination,
         items: AudioImportItem[],
         options: AudioImportOptions,
-        policy?: import('./importCapacity').CapacityPolicy,
+        policy?: CapacityPolicy,
     ): Promise<JobState> {
         return this.imports.startAudioImport(sessionId, target, items, options, policy);
     }
 
-    startSampleBankCreation(sessionId: number, creation: SampleBankCreation): Promise<JobState> {
-        return this.imports.startSampleBankCreation(sessionId, creation);
+    startSampleBankCreation(
+        sessionId: number,
+        creation: SampleBankCreation,
+        policy?: CapacityPolicy,
+    ): Promise<JobState> {
+        return this.imports.startSampleBankCreation(sessionId, creation, policy);
     }
-    startSampleBankAssignment(sessionId: number, assignment: SampleBankAssignment): Promise<JobState> {
-        return this.imports.startSampleBankAssignment(sessionId, assignment);
+    startSampleBankAssignment(
+        sessionId: number,
+        assignment: SampleBankAssignment,
+        policy?: CapacityPolicy,
+    ): Promise<JobState> {
+        return this.imports.startSampleBankAssignment(sessionId, assignment, policy);
     }
     startSequenceImport(
         sessionId: number,
         target: VolumeImportDestination,
         items: SequenceImportItem[],
         systemExclusivePolicy: SequenceSystemExclusivePolicy,
-        policy?: import('./importCapacity').CapacityPolicy,
+        policy?: CapacityPolicy,
     ): Promise<JobState> {
         return this.imports.startSequenceImport(sessionId, target, items, systemExclusivePolicy, policy);
     }
 
-    startTx16wDiskSetImport(
-        sessionId: number,
-        sources: InputFileLocation[],
-        target: AudioImportTarget,
-        importMode: Tx16wImportMode,
-        policy?: import('./importCapacity').CapacityPolicy,
-    ): Promise<JobState> {
-        return this.imports.startTx16wDiskSetImport(sessionId, sources, target, importMode, policy);
-    }
     async downloadFile(location: FileLocation): Promise<ClientDownload> {
         const source = serverFile(location);
         return downloadServerFile(this.client, source.reference, source.displayName);
@@ -280,10 +279,10 @@ export class HttpImageTransport extends HttpPackageTransport implements ImageTra
     }
     startImageVolumePackageExport(
         sessionId: number,
-        scopeId: string,
+        target: ImageSessionVolumePackageExportTarget,
         destination: ImageSessionVolumePackageExportDestination,
     ): Promise<JobState> {
-        return this.packages.startVolumePackageExport(sessionId, scopeId, destination);
+        return this.packages.startVolumePackageExport(sessionId, target, destination);
     }
     inspectImageVolumeFloppyExport(
         sessionId: number,
@@ -440,29 +439,22 @@ export class HttpImageTransport extends HttpPackageTransport implements ImageTra
         return this.imageSessions.startProgramGeneration(sessionId, contentScopeId, programs);
     }
 
-    async preview(sessionId: number, objectKey: string, binCount: number): Promise<PreviewEnvelope> {
-        const session = this.imageSessions.get(sessionId);
-        const query = new URLSearchParams({ objectId: objectKey, bins: String(binCount) });
-        return normalizeWaveformPreview(
-            await this.client.request('GET', `/images/${encodeURIComponent(session.remoteId)}/preview?${query}`),
-        );
-    }
-
     async prepareAuditionBundle(
         sessionId: number,
         objectKeys: readonly string[],
-        signal?: AbortSignal,
-        storedPcm = false,
+        options: import('./audioReadOptions').AuditionReadOptions,
     ): Promise<AuditionBundleDescriptor> {
         const session = this.imageSessions.get(sessionId);
         const submitted = await this.client.invoke<never>('auditions.prepare', {
-            imageId: session.remoteId,
+            ...documentTarget(session),
+            expectedRevision: session.revision,
             objectIds: objectKeys,
-            ...(storedPcm ? { sourceWindow: 'STORED' } : {}),
+            sourceWindow: options.sourceWindow ?? 'PLAYBACK',
+            readIntent: options.readIntent,
         });
         if (!this.jobs.isJob(submitted)) throw new Error('auditions.prepare did not return a job');
         const localJob = this.jobs.map(submitted);
-        const completed = await this.waitForJob(localJob.jobId, () => undefined, signal);
+        const completed = await this.waitForJob(localJob.jobId, () => undefined, options.signal);
         if (completed.status !== 'completed' || !completed.result) {
             throw new AxklibApiError(
                 completed.errorCode ?? 'audition_prepare_failed',
@@ -472,28 +464,39 @@ export class HttpImageTransport extends HttpPackageTransport implements ImageTra
                 completed.errorContext,
             );
         }
-        return completed.result as AuditionBundleDescriptor;
+        const bundle = completed.result as AuditionBundleDescriptor;
+        if (
+            this.imageSessions.get(sessionId) !== session ||
+            !sameAudioIdentity(bundle, { ...documentTarget(session), revision: session.revision })
+        ) {
+            await this.deleteAudition(bundle.auditionId);
+            throw new Error('Native document changed during audio preparation');
+        }
+        return bundle;
     }
 
     async readAuditionContent(
         auditionId: string,
         contentSizeBytes: number,
-        signal?: AbortSignal,
+        options: import('./audioReadOptions').AuditionContentOptions,
     ): Promise<ArrayBuffer> {
         if (!Number.isSafeInteger(contentSizeBytes) || contentSizeBytes <= 0) {
             throw new Error('Audition content size must be a positive safe integer');
         }
         const limits = await this.client.serverLimits();
-        const rangeLimit = limits.maximumDownloadRangeBytes;
+        const rangeLimit = Math.min(
+            limits.maximumDownloadRangeBytes,
+            options.readIntent === 'PREFETCH' ? 64 * 1024 : limits.maximumDownloadRangeBytes,
+        );
         if (!Number.isSafeInteger(rangeLimit) || rangeLimit <= 0) {
             throw new Error('axklib-server advertised an invalid audition range limit');
         }
 
         const audio = new Uint8Array(contentSizeBytes);
         for (let start = 0; start < contentSizeBytes; start += rangeLimit) {
-            signal?.throwIfAborted();
+            options.signal?.throwIfAborted();
             const end = Math.min(contentSizeBytes, start + rangeLimit) - 1;
-            const response = await this.client.openAuditionContent(auditionId, start, end, signal);
+            const response = await this.client.openAuditionContent(auditionId, start, end, options.signal);
             const bytes = new Uint8Array(await response.arrayBuffer());
             const expectedBytes = end - start + 1;
             if (bytes.byteLength !== expectedBytes) {
@@ -687,11 +690,9 @@ export class HttpImageTransport extends HttpPackageTransport implements ImageTra
     jobStatus(jobId: number): Promise<JobState> {
         return this.jobs.status(jobId);
     }
-
     waitForJob(jobId: number, onUpdate: (job: JobState) => void, signal?: AbortSignal): Promise<JobState> {
         return this.jobs.wait(jobId, onUpdate, signal);
     }
-
     cancelJob(jobId?: number): Promise<void> {
         return this.jobs.cancel(jobId);
     }

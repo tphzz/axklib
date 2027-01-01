@@ -23,9 +23,20 @@ async function setup(
     importEnabled = false,
     imageImport?: FilesystemImageImporter,
 ) {
-    const root = filesystemEntry({ id: 'root', name: 'Disk', path: '', kind: 'root', parentId: null, ancestorIds: [] });
+    const root = filesystemEntry({
+        sourceMemberId: 'source-1',
+        bindings: [],
+        id: 'root',
+        name: 'Disk',
+        path: '',
+        kind: 'root',
+        parentId: null,
+        ancestorIds: [],
+    });
     const folder = filesystemEntry();
     const file = filesystemEntry({
+        sourceMemberId: 'source-1',
+        bindings: [],
         id: 'file',
         kind: 'file',
         name: 'File',
@@ -144,7 +155,7 @@ describe('Files mutation controls', () => {
         const input = (await view.findByRole('textbox', { name: 'Name' })) as HTMLInputElement;
         expect(input.value).toBe('Documents');
         await waitFor(() => expect(document.activeElement).toBe(input));
-        expect(input.selectionStart).toBe(0);
+        expect(input.selectionStart).toBe(input.value.length);
         expect(input.selectionEnd).toBe(input.value.length);
         const rename = view.getByRole('button', { name: 'Rename' }) as HTMLButtonElement;
         expect(rename.disabled).toBe(true);
@@ -225,6 +236,24 @@ describe('Files mutation controls', () => {
         expect(open).not.toHaveBeenCalled();
         await fireEvent.drop(background, { dataTransfer });
         await waitFor(() => expect(open).toHaveBeenCalledOnce());
+    });
+    it('routes .img/.ima drops as plain raw files when imageImport disables drop interception', async () => {
+        const open = vi.fn().mockResolvedValue(true);
+        const { view, imports } = await setup(true, false, true, {
+            label: 'Import floppy...',
+            enabled: true,
+            busy: false,
+            interceptDrops: false,
+            open,
+        });
+        vi.mocked(imports!.upload).mockRejectedValue(new Error('Stop after review'));
+        await fireEvent.drop(view.getByRole('treegrid'), {
+            dataTransfer: { types: ['Files'], items: [], files: [new File(['disk'], 'tx16w_typhoon.img')] },
+        });
+        const dialog = await view.findByRole('dialog', { name: 'Add files' });
+        expect(within(dialog).getByText('Disk')).toBeTruthy();
+        expect(open).not.toHaveBeenCalled();
+        await waitFor(() => expect(imports!.upload).toHaveBeenCalledOnce());
     });
     it.each(['Clear selection', 'Escape', 'toggle'])(
         'creates at root after %s removes the final directory selection',

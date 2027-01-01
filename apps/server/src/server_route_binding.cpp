@@ -19,34 +19,50 @@ namespace axk::server::detail {
 
 void ServerApplication::register_infrastructure_routes() {
     axk::server::detail::register_infrastructure_routes(
-        app_, {.health_ready = [this](const crow::request &request) { return health_ready_response(request); },
-               .capabilities = [this](const crow::request &request) { return capability_response(request); },
-               .metrics = [this](const crow::request &request) { return metrics_response(request); },
-               .shutdown = [this](const crow::request &request) { return shutdown_response(request); },
-               .roots = [this](const crow::request &request) { return roots_response(request); },
-               .workspaces =
-                   [this](const crow::request &request) {
-                       return request.method == crow::HTTPMethod::Get ? workspace_snapshot_response(request)
-                                                                      : workspace_create_response(request);
-                   },
-               .workspace_reset = [this](const crow::request &request) { return workspace_reset_response(request); },
-               .workspace_item =
-                   [this](const crow::request &request, const std::string &workspace_id) {
-                       return workspace_item_response(request, workspace_id);
-                   },
-               .host_directory_roots =
-                   [this](const crow::request &request) { return host_directory_roots_response(request); },
-               .host_directory_list =
-                   [this](const crow::request &request) { return host_directory_listing_response(request); },
-               .openapi = [this](const crow::request &request) { return openapi_response(request); },
-               .program_editor_catalog =
-                   [this](const crow::request &request) {
-                       const auto id = request_id(request);
-                       if (auto denied = guard(request, id))
-                           return std::move(*denied);
-                       static const auto catalog = axk::app::program_editor_catalog();
-                       return json_response(200, {{"data", catalog}}, id);
-                   }});
+        app_,
+        {.health_ready = [this](const crow::request &request) { return health_ready_response(request); },
+         .capabilities = [this](const crow::request &request) { return capability_response(request); },
+         .metrics = [this](const crow::request &request) { return metrics_response(request); },
+         .shutdown = [this](const crow::request &request) { return shutdown_response(request); },
+         .diagnostic_capture = [this](const crow::request &request) { return diagnostic_capture_response(request); },
+         .roots = [this](const crow::request &request) { return roots_response(request); },
+         .workspaces =
+             [this](const crow::request &request) {
+                 return request.method == crow::HTTPMethod::Get ? workspace_snapshot_response(request)
+                                                                : workspace_create_response(request);
+             },
+         .workspace_reset = [this](const crow::request &request) { return workspace_reset_response(request); },
+         .workspace_item =
+             [this](const crow::request &request, const std::string &workspace_id) {
+                 return workspace_item_response(request, workspace_id);
+             },
+         .host_directory_roots =
+             [this](const crow::request &request) { return host_directory_roots_response(request); },
+         .host_directory_list =
+             [this](const crow::request &request) { return host_directory_listing_response(request); },
+         .openapi = [this](const crow::request &request) { return openapi_response(request); },
+         .program_editor_catalog =
+             [this](const crow::request &request) {
+                 const auto id = request_id(request);
+                 if (auto denied = guard(request, id))
+                     return std::move(*denied);
+                 static const auto catalog = axk::app::program_editor_catalog();
+                 return json_response(200, {{"data", catalog}}, id);
+             },
+         .conversion_profiles =
+             [this](const crow::request &request) { return conversion_response(request, {}, false); },
+         .conversion_plan = [this](const crow::request &request,
+                                   std::string id) { return conversion_response(request, id, false); },
+         .conversion_execution = [this](const crow::request &request,
+                                        std::string id) { return conversion_response(request, id, true); },
+         .convert_with_moss_settings =
+             [this](const crow::request &request) { return convert_with_moss_settings_response(request); },
+         .convert_with_moss_refresh =
+             [this](const crow::request &request) { return convert_with_moss_refresh_response(request); },
+         .convert_with_moss_staged_import =
+             [this](const crow::request &request, const std::string &staged_import_id) {
+                 return convert_with_moss_release_staged_response(request, staged_import_id);
+             }});
 
     axk::server::detail::register_file_routes(
         app_,
@@ -75,40 +91,49 @@ void ServerApplication::register_infrastructure_routes() {
              },
          .image = [this](const crow::request &request,
                          const std::string &image_id) { return image_response(request, image_id); },
-         .attach_companions =
-             [this](const crow::request &request, const std::string &image_id) {
-                 return attach_companions_response(request, image_id);
+         .image_documents = [this](const crow::request &request,
+                                   const std::string &image_id) { return image_documents_response(request, image_id); },
+         .image_document =
+             [this](const crow::request &request, const std::string &image_id, const std::string &document_id) {
+                 return image_document_response(request, image_id, document_id);
              },
-         .image_content = [this](const crow::request &request,
-                                 const std::string &image_id) { return image_content_response(request, image_id); },
+         .attach_companions =
+             [this](const crow::request &request, const std::string &image_id, const std::string &document_id) {
+                 return attach_companions_response(request, image_id, document_id);
+             },
+         .image_content =
+             [this](const crow::request &request, const std::string &image_id, const std::string &document_id) {
+                 return image_content_response(request, image_id, document_id);
+             },
          .image_filesystem =
              [this](const crow::request &request, const std::string &image_id) {
                  return image_filesystem_response(request, image_id);
              },
-         .image_objects = [this](const crow::request &request,
-                                 const std::string &image_id) { return image_objects_response(request, image_id); },
+         .image_objects =
+             [this](const crow::request &request, const std::string &image_id, const std::string &document_id) {
+                 return image_objects_response(request, image_id, document_id);
+             },
          .image_object =
-             [this](const crow::request &request, const std::string &image_id, const std::string &object_id) {
-                 return image_object_response(request, image_id, object_id);
+             [this](const crow::request &request, const std::string &image_id, const std::string &document_id,
+                    const std::string &object_id) {
+                 return image_object_response(request, image_id, document_id, object_id);
              },
          .image_relationships =
-             [this](const crow::request &request, const std::string &image_id) {
-                 return image_relationships_response(request, image_id);
+             [this](const crow::request &request, const std::string &image_id, const std::string &document_id) {
+                 return image_relationships_response(request, image_id, document_id);
              },
          .image_system_program_contexts =
-             [this](const crow::request &request, const std::string &image_id) {
-                 return image_system_program_contexts_response(request, image_id);
+             [this](const crow::request &request, const std::string &image_id, const std::string &document_id) {
+                 return image_system_program_contexts_response(request, image_id, document_id);
              },
          .image_allocation_map =
-             [this](const crow::request &request, const std::string &image_id) {
-                 return image_allocation_map_response(request, image_id);
+             [this](const crow::request &request, const std::string &image_id, const std::string &member_id) {
+                 return image_allocation_map_response(request, image_id, member_id);
              },
          .image_validation =
-             [this](const crow::request &request, const std::string &image_id) {
-                 return image_validation_response(request, image_id);
+             [this](const crow::request &request, const std::string &image_id, const std::string &document_id) {
+                 return image_validation_response(request, image_id, document_id);
              },
-         .image_preview = [this](const crow::request &request,
-                                 const std::string &image_id) { return image_preview_response(request, image_id); },
          .audition_content =
              [this](const crow::request &request, const std::string &audition_id) {
                  return audition_content_response(request, audition_id);

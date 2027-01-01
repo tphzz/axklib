@@ -81,13 +81,21 @@ export function readBuildIdentity(versionMetadataPath, packageBasenamePath) {
     };
 }
 
-export function tauriVersionConfig(identity, platform, buildNumber) {
-    if (platform !== 'darwin') return { version: identity.semanticVersion };
-    if (!/^[0-9]+$/.test(buildNumber)) throw new Error('macOS build number must be numeric');
-    return {
-        version: identity.projectVersion,
-        bundle: { macOS: { bundleVersion: buildNumber } },
-    };
+export function tauriVersionConfig(identity, platform, buildNumber, options = {}) {
+    let config;
+    if (platform !== 'darwin') {
+        config = { version: identity.semanticVersion };
+    } else {
+        if (!/^[0-9]+$/.test(buildNumber)) throw new Error('macOS build number must be numeric');
+        config = {
+            version: identity.projectVersion,
+            bundle: { macOS: { bundleVersion: buildNumber } },
+        };
+    }
+    if (options.frontendChecked === true) {
+        config.build = { beforeBuildCommand: 'corepack pnpm build:bundle' };
+    }
+    return config;
 }
 
 export function normalizeTauriArguments(arguments_) {
@@ -125,7 +133,9 @@ function main() {
     );
     const identity = readBuildIdentity(versionMetadataPath, packageBasenamePath);
     const buildNumber = process.env.AXKDECK_BUILD_NUMBER ?? gitCommitCount(repositoryRoot);
-    const config = tauriVersionConfig(identity, process.platform, buildNumber);
+    const config = tauriVersionConfig(identity, process.platform, buildNumber, {
+        frontendChecked: command === 'build' && process.env.AXKDECK_FRONTEND_CHECKED === '1',
+    });
     const tauriCli = resolve(desktopRoot, 'node_modules/@tauri-apps/cli/tauri.js');
     const environment = {
         ...process.env,

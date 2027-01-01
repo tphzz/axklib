@@ -11,8 +11,11 @@ import { userFacingMessage } from '../../lib/userFacingMessage';
 import type { PickerController } from '../dialogs/picker';
 import type { JobController } from '../jobs/actions';
 
+export type VolumeFloppyExportDestinationFlow = 'CHOOSER' | 'DIRECT_COMPUTER';
+
 export interface VolumeFloppyExportRequest {
     scope: DiskTreeItem;
+    destinationFlow: VolumeFloppyExportDestinationFlow;
     inspection: ImageSessionVolumeFloppyExportInspection | null;
     loading: boolean;
     busy: boolean;
@@ -42,12 +45,13 @@ export class VolumeFloppyExportWorkflow {
         this.request = null;
     }
 
-    async open(scope: DiskTreeItem): Promise<void> {
+    async open(scope: DiskTreeItem, destinationFlow: VolumeFloppyExportDestinationFlow = 'CHOOSER'): Promise<void> {
         const sessionId = this.dependencies.sessionId();
         if (sessionId === null || scope.kind !== 'partition') return;
         const generation = ++this.generation;
         this.request = {
             scope,
+            destinationFlow,
             inspection: null,
             loading: true,
             busy: false,

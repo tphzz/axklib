@@ -17,21 +17,6 @@
 
 namespace axk::server::detail {
 
-std::function<void(const Json &)> operation_diagnostic_sink() {
-    static const bool enabled = [] {
-        const auto level = axk::server::detail::environment_variable("AXKLIB_SERVER_LOG_LEVEL");
-        if (!level)
-            return false;
-        auto normalized = *level;
-        std::ranges::transform(normalized, normalized.begin(),
-                               [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
-        return normalized == "debug" || normalized == "trace";
-    }();
-    if (!enabled)
-        return {};
-    return [](const Json &event) { write_structured_log(event.dump()); };
-}
-
 std::string readiness_check_name() {
     std::random_device source;
     constexpr std::string_view digits{"0123456789abcdef"};
@@ -116,6 +101,30 @@ crow::response error_response(int status, const axk::app::Error &error, std::str
 }
 
 int status_for_error(const axk::app::Error &error, int fallback) {
+    if (error.code == "external_tool_configuration_restricted")
+        return 403;
+    if (error.code == "external_tool_unavailable")
+        return 503;
+    if (error.code == "external_tool_timeout")
+        return 504;
+    if (error.code == "external_tool_execution_failed" || error.code == "unsupported_external_format" ||
+        error.code == "invalid_external_tool_config" || error.code == "export_selection_empty")
+        return 422;
+    if (error.code == "export_too_large")
+        return 413;
+    if (error.code == "external_tools_revision_conflict")
+        return 409;
+    if (error.code == "staged_import_not_found")
+        return 404;
+    if (error.code == "staged_import_capacity_exhausted")
+        return 429;
+    if (error.code == "conversion_plan_unavailable")
+        return 404;
+    if (error.code == "conversion_limit_exceeded")
+        return 429;
+    if (error.code == "conversion_plan_stale" || error.code == "conversion_already_submitted" ||
+        error.code == "conversion_review_required")
+        return 409;
     if (error.code == "upload_storage_unavailable" || error.code == "archive_storage_unavailable")
         return 503;
     if (error.code == "request_too_large" || error.code == "json_structure_too_large")

@@ -1,4 +1,9 @@
+#include <atomic>
+#include <cstdint>
 #include <filesystem>
+#include <random>
+#include <string>
+#include <string_view>
 
 #include <gtest/gtest.h>
 
@@ -6,10 +11,18 @@
 
 namespace {
 
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class StateLeaseTest : public testing::Test {
   protected:
     void SetUp() override {
-        root_ = std::filesystem::temp_directory_path() / "axklib-server-state-lease-test";
+        root_ = unique_temp_path("axklib-server-state-lease-test");
         std::error_code error;
         std::filesystem::remove_all(root_, error);
         std::filesystem::create_directories(root_);

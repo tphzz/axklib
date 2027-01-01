@@ -1,11 +1,12 @@
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <format>
 #include <fstream>
 #include <memory>
+#include <random>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -23,6 +24,15 @@
 
 namespace {
 using Json = nlohmann::json;
+
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class Su700Import : public testing::Test {
   protected:
     std::filesystem::path root;
@@ -32,16 +42,17 @@ class Su700Import : public testing::Test {
     axk::app::ImageSessionSummary image;
     std::string root_id;
     void SetUp() override {
-        root = std::filesystem::temp_directory_path() /
-               std::format("axk-su700-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+        root = unique_temp_path("axk-su700");
         std::filesystem::create_directories(root / "workspace");
-        ASSERT_TRUE(axk::write_hds_image({"1.0", 8U * 1024U * 1024U, {{"Disk", {}}}}, root / "workspace/image.hds"));
+        const auto written =
+            axk::write_hds_image({"1.0", 8U * 1024U * 1024U, {{"Disk", {}}}}, root / "workspace/image.hds");
+        ASSERT_TRUE(written) << written.error().message;
         auto created = axk::app::Sandbox::create({{"workspace", "Workspace", root / "workspace", true}});
         ASSERT_TRUE(created);
         sandbox = std::make_unique<axk::app::Sandbox>(std::move(*created));
         sessions = std::make_unique<axk::app::ImageSessionManager>(*sandbox, 32U, 500U, std::chrono::minutes{15},
                                                                    std::chrono::steady_clock::now, &reservations);
-        const auto opened = sessions->open({"workspace", "image.hds"}, "owner");
+        const auto opened = sessions->open({{{"workspace", "image.hds"}}, {}}, "owner");
         ASSERT_TRUE(opened);
         image = *opened;
         const auto bytes = su700_floppy_bytes();
@@ -68,7 +79,7 @@ class Su700Import : public testing::Test {
                 axk::PutFilesystemFile{std::move(path), std::make_shared<axk::MemoryReader>(std::move(*data))});
         }
         axk::app::AlterationJournalStore journals{root / "seed-journals"};
-        const auto seeded = axk::app::apply_filesystem_edits(*sessions, journals, image.image_id, "owner",
+        const auto seeded = axk::app::apply_filesystem_edits(*sessions, journals, {image.image_id, "source-1"}, "owner",
                                                              image.revision, axk::PartitionIndex{0}, edits);
         ASSERT_TRUE(seeded) << seeded.error().message;
         image = *seeded;
@@ -89,6 +100,7 @@ class Su700Import : public testing::Test {
         return {{"source", {{"fileRef", {{"rootId", "workspace"}, {"relativePath", "source.img"}}}}},
                 {"destination",
                  {{"imageId", image.image_id},
+                  {"documentId", "document-a-series-source-1"},
                   {"expectedRevision", image.revision},
                   {"rootEntryId", root_id},
                   {"volumeName", "IMPORTED"}}},
@@ -177,7 +189,7 @@ TEST_F(Su700Import, ReadOnlyTargetsDoNotAdvertiseOrPlanImports) {
     sandbox = std::make_unique<axk::app::Sandbox>(std::move(*readonly));
     sessions = std::make_unique<axk::app::ImageSessionManager>(*sandbox, 32U, 500U, std::chrono::minutes{15},
                                                                std::chrono::steady_clock::now, &reservations);
-    const auto opened = sessions->open({"workspace", "image.hds"}, "owner");
+    const auto opened = sessions->open({{{"workspace", "image.hds"}}, {}}, "owner");
     ASSERT_TRUE(opened);
     image = *opened;
     const auto page = sessions->filesystem(image.image_id, "owner", image.revision);
@@ -223,6 +235,6 @@ TEST_F(Su700Import, RollsBackWhenSourceIdentityChangesDuringCommit) {
     EXPECT_TRUE(changed);
     EXPECT_EQ(result.error().code, "filesystem_input_changed");
     EXPECT_EQ(digest(), before);
-    EXPECT_TRUE(sessions->begin_read(image.image_id, "owner", image.revision));
+    EXPECT_TRUE(sessions->begin_source_read({image.image_id, "source-1"}, "owner", image.revision));
 }
 } // namespace

@@ -55,6 +55,132 @@ void expect_upper_snake_enums(const nlohmann::json &value, std::string_view path
     }
 }
 
+TEST(ServerContract, RequiresExactDeviceTargetMetadataAndRejectsMalformedScsiIdentity) {
+    const axk::server::OpenApiValidator validator;
+    nlohmann::json target{{"id", "2"},
+                          {"label", "CD-ROM"},
+                          {"offsetBytes", 1536000U},
+                          {"sizeBytes", 2048000U},
+                          {"sectorSize", 2048U},
+                          {"readOnly", true},
+                          {"recoveryConfirmationText", "RESTORE /dev/synthetic SCSI 2"},
+                          {"notices", nlohmann::json::array()},
+                          {"scsi",
+                           {{"id", 2U},
+                            {"deviceType", "OPTICAL"},
+                            {"vendor", "codesrc"},
+                            {"product", "CD-ROM"},
+                            {"revision", "6.0"},
+                            {"serial", "target-2"}}}};
+    EXPECT_TRUE(validator.validate("DeviceTarget", target));
+    auto missing = target;
+    missing.erase("offsetBytes");
+    EXPECT_FALSE(validator.validate("DeviceTarget", missing));
+    missing = target;
+    missing.erase("scsi");
+    EXPECT_FALSE(validator.validate("DeviceTarget", missing));
+    missing = target;
+    missing.erase("recoveryConfirmationText");
+    EXPECT_FALSE(validator.validate("DeviceTarget", missing));
+    target["scsi"]["id"] = 8;
+    EXPECT_FALSE(validator.validate("DeviceTarget", target));
+    target["scsi"]["id"] = 2;
+    target["scsi"]["deviceType"] = "UNKNOWN";
+    EXPECT_FALSE(validator.validate("DeviceTarget", target));
+    target["scsi"] = nullptr;
+    EXPECT_TRUE(validator.validate("DeviceTarget", target));
+}
+
+TEST(ServerContract, AcceptsLargePhysicalDeviceTargetsHostVolumesAndContentInspectionContract) {
+    const axk::server::OpenApiValidator validator;
+    nlohmann::json large_target{{"id", "disk"},
+                                {"label", "Whole disk"},
+                                {"offsetBytes", 0U},
+                                {"sizeBytes", 128'320'801'792ULL},
+                                {"sectorSize", 512U},
+                                {"readOnly", false},
+                                {"recoveryConfirmationText", "RESTORE /dev/sdb"},
+                                {"notices", nlohmann::json::array()},
+                                {"scsi", nullptr}};
+    EXPECT_TRUE(validator.validate("DeviceTarget", large_target));
+    large_target["sizeBytes"] = 2'000'400'000'000ULL;
+    EXPECT_TRUE(validator.validate("DeviceTarget", large_target));
+
+    nlohmann::json candidate{{"id", "dev-1"},
+                             {"model", "Samsung Flash Drive FIT"},
+                             {"serial", "AA00000000000489"},
+                             {"sizeBytes", 128'320'801'792ULL},
+                             {"sectorSize", 512U},
+                             {"removable", true},
+                             {"hostVolumes", nlohmann::json::array({{{"device", "/dev/sdb1"},
+                                                                     {"mountPoint", "/media/USB"},
+                                                                     {"filesystem", "exFAT"},
+                                                                     {"label", "USB_BACKUP"},
+                                                                     {"mounted", true}}})},
+                             {"identity",
+                              {{"devicePath", "/dev/sdb"},
+                               {"usbManufacturer", "Samsung"},
+                               {"usbProduct", "Flash Drive FIT"},
+                               {"usbSerial", "AA00000000000489"},
+                               {"usbVendorId", "090c"},
+                               {"usbProductId", "1000"}}}};
+    EXPECT_TRUE(validator.validate("DeviceCandidate", candidate));
+    auto missing_removable = candidate;
+    missing_removable.erase("removable");
+    EXPECT_FALSE(validator.validate("DeviceCandidate", missing_removable));
+    auto missing_mounted = candidate;
+    missing_mounted["hostVolumes"][0].erase("mounted");
+    EXPECT_FALSE(validator.validate("DeviceCandidate", missing_mounted));
+
+    EXPECT_TRUE(validator.validate("DeviceContentInspectionRequest", {{"sessionId", "s1"}, {"targetId", "disk"}}));
+    const nlohmann::json content_inspection{
+        {"sessionId", "s1"},
+        {"targetId", "disk"},
+        {"openable", true},
+        {"writable", true},
+        {"detectedFormat", "Yamaha SFS"},
+        {"summary", "Yamaha SFS · 1 partition: PART A (2 volumes)"},
+        {"partitions",
+         nlohmann::json::array(
+             {{{"index", 0U}, {"name", "PART A"}, {"volumeCount", 2U}, {"volumeNames", {"VOL1", "VOL2"}}}})},
+        {"warnings", nlohmann::json::array()}};
+    EXPECT_TRUE(validator.validate("DeviceContentInspection", content_inspection));
+    auto missing_writable = content_inspection;
+    missing_writable.erase("writable");
+    EXPECT_FALSE(validator.validate("DeviceContentInspection", missing_writable));
+    auto missing_warnings = content_inspection;
+    missing_warnings.erase("warnings");
+    EXPECT_FALSE(validator.validate("DeviceContentInspection", missing_warnings));
+
+    const auto registry = axk::app::make_operation_registry();
+    const auto *inspect_contents = registry.find("devices.contents.inspect");
+    ASSERT_NE(inspect_contents, nullptr);
+    EXPECT_EQ(inspect_contents->operation_class, axk::app::OperationClass::read);
+    EXPECT_EQ(inspect_contents->mode, axk::app::ExecutionMode::job);
+    EXPECT_EQ(inspect_contents->route, "/api/v1/device-content-inspections");
+}
+
+TEST(ServerContract, CompanionResolutionHasOneBoundedReadOnlyContract) {
+    const axk::server::OpenApiValidator validator;
+    const nlohmann::json source{{"kind", "FILE"}, {"file", file_ref("disk.img")}};
+    nlohmann::json request{{"sources", nlohmann::json::array({source})}, {"searchNearby", true}};
+    EXPECT_TRUE(validator.validate("CompanionSourceResolutionRequest", request));
+    request["path"] = "/host/path";
+    EXPECT_FALSE(validator.validate("CompanionSourceResolutionRequest", request));
+    request.erase("path");
+    request["sources"] = nlohmann::json::array();
+    EXPECT_FALSE(validator.validate("CompanionSourceResolutionRequest", request));
+    const nlohmann::json result{
+        {"members", nlohmann::json::array({{{"source", source}, {"name", "disk.img"}, {"origin", "SELECTED"}}})},
+        {"requirements", nlohmann::json::array({{{"name", "TONE.W01"}, {"state", "AMBIGUOUS"}}})}};
+    EXPECT_TRUE(validator.validate("CompanionSourceResolution", result));
+    const auto registry = axk::app::make_operation_registry();
+    const auto *operation = registry.find("images.companionSources.resolve");
+    ASSERT_NE(operation, nullptr);
+    EXPECT_EQ(operation->operation_class, axk::app::OperationClass::read);
+    EXPECT_EQ(operation->mode, axk::app::ExecutionMode::job);
+}
+
 TEST(ServerContract, EmbedsValidOpenApi31WithSandboxReferences) {
     const auto document = nlohmann::json::parse(axk::server::embedded_openapi());
     EXPECT_EQ(document.at("openapi"), "3.1.0");
@@ -65,13 +191,17 @@ TEST(ServerContract, EmbedsValidOpenApi31WithSandboxReferences) {
     EXPECT_TRUE(document.at("paths").contains("/files/media-source/inspect"));
     EXPECT_TRUE(document.at("paths").contains("/filesystem/directories"));
     EXPECT_TRUE(document.at("paths").contains("/filesystem/entries"));
-    EXPECT_TRUE(document.at("paths").contains("/images/{imageId}/companions"));
-    EXPECT_TRUE(document.at("paths").contains("/images/{imageId}/content"));
-    EXPECT_TRUE(document.at("paths").contains("/images/{imageId}/objects"));
-    EXPECT_TRUE(document.at("paths").contains("/images/{imageId}/objects/{objectId}"));
-    EXPECT_TRUE(document.at("paths").contains("/images/{imageId}/relationships"));
-    EXPECT_TRUE(document.at("paths").contains("/images/{imageId}/validation/issues"));
-    EXPECT_TRUE(document.at("paths").contains("/images/{imageId}/preview"));
+    EXPECT_TRUE(document.at("paths").contains("/images/{imageId}/documents/{documentId}/companions"));
+    EXPECT_TRUE(document.at("paths").contains("/images/{imageId}/documents/{documentId}/content"));
+    EXPECT_TRUE(document.at("paths").contains("/images/{imageId}/documents/{documentId}/objects"));
+    EXPECT_TRUE(document.at("paths").contains("/images/{imageId}/documents/{documentId}/objects/{objectId}"));
+    EXPECT_TRUE(document.at("paths").contains("/images/{imageId}/documents/{documentId}/relationships"));
+    EXPECT_TRUE(document.at("paths").contains("/images/{imageId}/documents/{documentId}/validation/issues"));
+    EXPECT_TRUE(
+        axk::server::build_openapi_document(axk::server::embedded_openapi(), axk::app::make_operation_registry())
+            .at("paths")
+            .contains("/image-waveform-previews"));
+    EXPECT_FALSE(document.at("paths").contains("/images/{imageId}/documents/{documentId}/preview"));
     EXPECT_TRUE(document.at("paths").contains("/auditions/{auditionId}"));
     EXPECT_TRUE(document.at("paths").contains("/auditions/{auditionId}/content"));
     EXPECT_TRUE(document.at("paths").contains("/jobs/{jobId}"));
@@ -159,7 +289,8 @@ TEST(ServerContract, GeneratedValidationPlanMatchesTheSchemaCompilerForRepresent
 TEST(ServerContract, ImageObjectScopeUsesAnOpaqueContentNodeIdentifier) {
     const auto document =
         axk::server::build_openapi_document(axk::server::embedded_openapi(), axk::app::make_operation_registry());
-    const auto &parameters = document.at("paths").at("/images/{imageId}/objects").at("parameters");
+    const auto &parameters =
+        document.at("paths").at("/images/{imageId}/documents/{documentId}/objects").at("parameters");
     const auto scope = std::ranges::find_if(parameters, [](const auto &parameter) {
         return parameter.is_object() && parameter.value("name", "") == "scopeId";
     });
@@ -169,7 +300,7 @@ TEST(ServerContract, ImageObjectScopeUsesAnOpaqueContentNodeIdentifier) {
     EXPECT_EQ(scope->at("schema").at("type"), "string");
 
     const auto &content_response = document.at("paths")
-                                       .at("/images/{imageId}/content")
+                                       .at("/images/{imageId}/documents/{documentId}/content")
                                        .at("get")
                                        .at("responses")
                                        .at("200")
@@ -218,7 +349,7 @@ TEST(ServerContract, DirectoryListingsSeparateMediaSourceInspection) {
     EXPECT_FALSE(entry.at("properties").contains("mediaSourceKind"));
     const auto &inspection =
         schemas.at("MediaSourceInspectResponse").at("properties").at("data").at("properties").at("mediaSourceKind");
-    EXPECT_EQ(inspection.at("enum"), nlohmann::json::array({"AXK_OBJECT_DIRECTORY", nullptr}));
+    EXPECT_EQ(inspection.at("enum"), nlohmann::json::array({"DIRECTORY", nullptr}));
 }
 
 TEST(ServerContract, AlterationJobReportsCoverEveryNativeOperation) {
@@ -266,7 +397,7 @@ TEST(ServerContract, AlterationJobReportsCoverEveryNativeOperation) {
 TEST(ServerContract, ImageRelationshipsExposeBoundedFiltersAndAssignmentChannelMetadata) {
     const auto document =
         axk::server::build_openapi_document(axk::server::embedded_openapi(), axk::app::make_operation_registry());
-    const auto &path = document.at("paths").at("/images/{imageId}/relationships");
+    const auto &path = document.at("paths").at("/images/{imageId}/documents/{documentId}/relationships");
     const auto &parameters = path.at("parameters");
     for (const auto name : {"scopeId", "sourceObjectId", "targetObjectId", "type"}) {
         const auto parameter = std::ranges::find_if(parameters, [name](const auto &candidate) {
@@ -288,7 +419,7 @@ TEST(ServerContract, ImageRelationshipsExposeBoundedFiltersAndAssignmentChannelM
 
 TEST(ServerContract, SystemProgramContextsArePartitionScopedAndIndependentlyAvailable) {
     const auto document = nlohmann::json::parse(axk::server::embedded_openapi());
-    const auto &path = document.at("paths").at("/images/{imageId}/system-program-contexts");
+    const auto &path = document.at("paths").at("/images/{imageId}/documents/{documentId}/system-program-contexts");
     EXPECT_EQ(path.at("get").at("operationId"), "images.systemProgramContexts");
     const auto &parameters = path.at("parameters");
     const auto partition = std::ranges::find_if(parameters, [](const auto &candidate) {
@@ -325,7 +456,8 @@ TEST(ServerContract, SystemProgramContextsArePartitionScopedAndIndependentlyAvai
 TEST(ServerContract, RegistryIsTheOnlyDomainOperationRouteInventory) {
     const auto registry = axk::app::make_operation_registry();
     const auto entries = registry.entries();
-    EXPECT_EQ(entries.size(), 77U);
+    EXPECT_EQ(entries.size(), 102U);
+    ASSERT_NE(registry.find("conversions.inspect"), nullptr);
     EXPECT_EQ(entries.front().descriptor.id, "system.version");
     EXPECT_EQ(entries.front().descriptor.route, "/api/v1/system/version");
 }
@@ -394,6 +526,10 @@ TEST(ServerContract, InfrastructureJsonOperationsDeclareConcreteRequestAndRespon
         Expectation{"/workspaces", "post", "WorkspaceCreateRequest", "201", "WorkspaceResponse"},
         Expectation{"/workspaces/{workspaceId}", "patch", "WorkspaceUpdateRequest", "200", "WorkspaceResponse"},
         Expectation{"/workspaces/recovery/reset", "post", "", "200", "WorkspaceResetResponse"},
+        Expectation{"/external-tools/convert-with-moss", "get", "", "200", "ConvertWithMossSettingsResponse"},
+        Expectation{"/external-tools/convert-with-moss", "put", "ConvertWithMossSettingsUpdateRequest", "200",
+                    "ConvertWithMossSettingsResponse"},
+        Expectation{"/external-tools/convert-with-moss/refresh", "post", "", "200", "ConvertWithMossSettingsResponse"},
         Expectation{"/host-directories/roots", "get", "", "200", "HostDirectoryRootsResponse"},
         Expectation{"/host-directories/list", "post", "HostDirectoryListRequest", "200", "HostDirectoryListResponse"},
         Expectation{"/files/list", "post", "DirectoryListRequest", "200", "DirectoryListResponse"},
@@ -404,13 +540,17 @@ TEST(ServerContract, InfrastructureJsonOperationsDeclareConcreteRequestAndRespon
         Expectation{"/filesystem/entries", "patch", "RenameEntryRequest", "200", "EntryMetadataResponse"},
         Expectation{"/images/{imageId}", "get", "", "200", "ImageSessionResponse"},
         Expectation{"/images/{imageId}", "delete", "", "200", "ImageCloseResponse"},
-        Expectation{"/images/{imageId}/companions", "post", "ImageCompanionsRequest", "200", "ImageSessionResponse"},
-        Expectation{"/images/{imageId}/content", "get", "", "200", "ImageContentPageResponse"},
-        Expectation{"/images/{imageId}/objects", "get", "", "200", "ImageObjectPageResponse"},
-        Expectation{"/images/{imageId}/objects/{objectId}", "get", "", "200", "ImageObjectDetailResponse"},
-        Expectation{"/images/{imageId}/relationships", "get", "", "200", "ImageRelationshipPageResponse"},
-        Expectation{"/images/{imageId}/validation/issues", "get", "", "200", "ImageValidationPageResponse"},
-        Expectation{"/images/{imageId}/preview", "get", "", "200", "ImagePreviewResponse"},
+        Expectation{"/images/{imageId}/documents/{documentId}/companions", "post", "ImageCompanionsRequest", "200",
+                    "ImageSessionResponse"},
+        Expectation{"/images/{imageId}/documents/{documentId}/content", "get", "", "200", "ImageContentPageResponse"},
+        Expectation{"/images/{imageId}/documents/{documentId}/objects", "get", "", "200", "ImageObjectPageResponse"},
+        Expectation{"/images/{imageId}/documents/{documentId}/objects/{objectId}", "get", "", "200",
+                    "ImageObjectDetailResponse"},
+        Expectation{"/images/{imageId}/documents/{documentId}/relationships", "get", "", "200",
+                    "ImageRelationshipPageResponse"},
+        Expectation{"/images/{imageId}/documents/{documentId}/validation/issues", "get", "", "200",
+                    "ImageValidationPageResponse"},
+        Expectation{"/image-waveform-previews", "post", "ImagePreviewRequest", "202", "JobResponse"},
         Expectation{"/uploads", "post", "UploadCreateRequest", "201", "UploadResponse"},
         Expectation{"/uploads/{uploadId}", "get", "", "200", "UploadResponse"},
         Expectation{"/uploads/{uploadId}", "put", "", "200", "UploadResponse"},
@@ -486,6 +626,28 @@ TEST(ServerContract, EveryOpenApiOperationIdIsUnique) {
     EXPECT_TRUE(std::ranges::contains(operation_ids, "operations.dispatch.image.builds"));
 }
 
+TEST(ServerContract, AuditionRequestsRequireAnExplicitRevision) {
+    const auto document =
+        axk::server::build_openapi_document(axk::server::embedded_openapi(), axk::app::make_operation_registry());
+    auto request = nlohmann::json{{"imageId", "image-1"},
+                                  {"documentId", "document-1"},
+                                  {"objectIds", nlohmann::json::array({"wave-1"})},
+                                  {"expectedRevision", 2U},
+                                  {"readIntent", "PLAYBACK"}};
+    EXPECT_TRUE(axk::server::validate_openapi_value(document, "AuditionPrepareRequest", request));
+    request.erase("expectedRevision");
+    EXPECT_FALSE(axk::server::validate_openapi_value(document, "AuditionPrepareRequest", request));
+    request["expectedRevision"] = 0U;
+    EXPECT_FALSE(axk::server::validate_openapi_value(document, "AuditionPrepareRequest", request));
+    request["expectedRevision"] = 2U;
+    request["readIntent"] = "PREFETCH";
+    EXPECT_TRUE(axk::server::validate_openapi_value(document, "AuditionPrepareRequest", request));
+    request["readIntent"] = "SELECTED";
+    EXPECT_FALSE(axk::server::validate_openapi_value(document, "AuditionPrepareRequest", request));
+    request.erase("readIntent");
+    EXPECT_FALSE(axk::server::validate_openapi_value(document, "AuditionPrepareRequest", request));
+}
+
 TEST(ServerContract, EveryHttpResponseCarriesRequestIdAndPaginationIsBounded) {
     const auto document =
         axk::server::build_openapi_document(axk::server::embedded_openapi(), axk::app::make_operation_registry());
@@ -505,12 +667,9 @@ TEST(ServerContract, EveryHttpResponseCarriesRequestIdAndPaginationIsBounded) {
     EXPECT_EQ(parameters.at("PageCursor").at("schema").at("minLength"), 1);
     EXPECT_EQ(parameters.at("PageCursor").at("schema").at("maxLength"), 512);
 
-    const auto &preview_parameters = document.at("paths").at("/images/{imageId}/preview").at("parameters");
-    const auto bins = std::ranges::find_if(preview_parameters, [](const auto &parameter) {
-        return parameter.is_object() && parameter.value("name", "") == "bins";
-    });
-    ASSERT_NE(bins, preview_parameters.end());
-    EXPECT_EQ(bins->at("schema").at("maximum"), 4096);
+    const auto &preview_request = document.at("components").at("schemas").at("ImagePreviewRequest");
+    EXPECT_EQ(preview_request.at("properties").at("bins").at("maximum"), 4096);
+    EXPECT_TRUE(std::ranges::contains(preview_request.at("required"), "readIntent"));
 
     const auto &limits = document.at("components").at("schemas").at("ApiLimits");
     EXPECT_EQ(limits.at("properties").at("maximumAlterationJournalBytes").at("maximum"),
@@ -664,6 +823,47 @@ TEST(ServerContract, ProgramAssignmentAdjustmentsValidateForPlansAndImportResult
     EXPECT_EQ(wire_plan.at("warnings").at(0).at("origin"), "TARGET");
     EXPECT_EQ(wire_plan.at("opaqueSequences").at(0).at("action"), "PRESERVE_UNCHANGED");
 
+    auto session_plan = application_plan;
+    session_plan["imageId"] = "image-1";
+    session_plan["documentId"] = "document-a-series-source-1";
+    session_plan["sourceMemberId"] = "source-1";
+    session_plan["revision"] = 1U;
+    session_plan["packages"] = nlohmann::json::array({{
+        {"packageIndex", 0U},
+        {"packageId", "package-1"},
+        {"sourceVolumeName", "Original"},
+        {"destinationVolumeName", "Imported"},
+        {"objectCount", 1U},
+        {"payloadBytes", 912U},
+        {"objectCounts", {{"programs", 1U}, {"sampleBanks", 0U}, {"samples", 0U}, {"waveData", 0U}, {"sequences", 0U}}},
+    }});
+    const axk::server::OracleOpenApiValidator oracle{document};
+    for (const bool valid : {true, false}) {
+        SCOPED_TRACE(valid);
+        session_plan["valid"] = valid;
+        const auto wire = validator.wire_value("ImageSessionPackageImportPlan", session_plan);
+        EXPECT_TRUE(validator.validate("ImageSessionPackageImportPlan", wire)) << wire.dump();
+        EXPECT_TRUE(oracle.validate("ImageSessionPackageImportPlan", wire)) << wire.dump();
+        EXPECT_EQ(wire.at("documentId"), session_plan.at("documentId"));
+        EXPECT_EQ(wire.at("sourceMemberId"), session_plan.at("sourceMemberId"));
+        for (const auto *field : {"documentId", "sourceMemberId"}) {
+            auto missing = wire;
+            missing.erase(field);
+            EXPECT_FALSE(validator.validate("ImageSessionPackageImportPlan", missing));
+            EXPECT_FALSE(oracle.validate("ImageSessionPackageImportPlan", missing));
+            for (const auto &value : {nlohmann::json(""), nlohmann::json(nullptr), nlohmann::json(3)}) {
+                auto invalid = wire;
+                invalid[field] = value;
+                EXPECT_FALSE(validator.validate("ImageSessionPackageImportPlan", invalid));
+                EXPECT_FALSE(oracle.validate("ImageSessionPackageImportPlan", invalid));
+            }
+        }
+        auto unknown = wire;
+        unknown["unexpected"] = true;
+        EXPECT_FALSE(validator.validate("ImageSessionPackageImportPlan", unknown));
+        EXPECT_FALSE(oracle.validate("ImageSessionPackageImportPlan", unknown));
+    }
+
     const auto application_result = nlohmann::json{
         {"schemaVersion", "1.0"},
         {"planId", "plan-1"},
@@ -686,6 +886,8 @@ TEST(ServerContract, ProgramAssignmentAdjustmentsValidateForPlansAndImportResult
     application_session_result.erase("sfsIndexCapacity");
     application_session_result.erase("capacity");
     application_session_result["imageId"] = "image-1";
+    application_session_result["documentId"] = "document-1";
+    application_session_result["sourceMemberId"] = "source-1";
     application_session_result["revision"] = 2U;
     application_session_result["objectCount"] = 4U;
     application_session_result["applied"] = true;
@@ -710,8 +912,7 @@ TEST(ServerContract, CanonicalReportRequestSchemasMatchApplicationInputs) {
                                      {"includeDefaultPrograms", true}};
     EXPECT_TRUE(axk::server::validate_openapi_value(document, "InfoRequest", info));
     auto directory_info = info;
-    directory_info["sources"] =
-        nlohmann::json::array({{{"kind", "AXK_OBJECT_DIRECTORY"}, {"directory", directory_ref()}}});
+    directory_info["sources"] = nlohmann::json::array({{{"kind", "DIRECTORY"}, {"directory", directory_ref()}}});
     EXPECT_TRUE(axk::server::validate_openapi_value(document, "InfoRequest", directory_info));
     auto obsolete_info = info;
     obsolete_info["sources"] = nlohmann::json::array({file_ref()});
@@ -752,6 +953,7 @@ TEST(ServerContract, ObjectDeletionUsesBoundedBatchSelectionsAndReportsPartialAp
     const auto document =
         axk::server::build_openapi_document(axk::server::embedded_openapi(), axk::app::make_operation_registry());
     const auto request = nlohmann::json{{"imageId", "image-1"},
+                                        {"documentId", "document-1"},
                                         {"expectedRevision", 4U},
                                         {"targetObjectIds", nlohmann::json::array({"program-1", "sample-1"})},
                                         {"referrerObjectIds", nlohmann::json::array()},
@@ -817,8 +1019,8 @@ TEST(ServerContract, VolumeDeletionAndScopedPlacementRepairUseSeparateRevisionBo
         axk::server::build_openapi_document(axk::server::embedded_openapi(), axk::app::make_operation_registry());
     const auto targets = nlohmann::json::array(
         {{{"partitionIndex", 0U}, {"volumeName", "Samples"}}, {{"partitionIndex", 2U}, {"volumeName", "Programs"}}});
-    const auto deletion_request =
-        nlohmann::json{{"imageId", "image-1"}, {"expectedRevision", 4U}, {"targets", targets}};
+    const auto deletion_request = nlohmann::json{
+        {"imageId", "image-1"}, {"documentId", "document-1"}, {"expectedRevision", 4U}, {"targets", targets}};
     EXPECT_TRUE(
         axk::server::validate_openapi_value(document, "ImageVolumeDeletionInspectionRequest", deletion_request));
     auto invalid_partition = deletion_request;
@@ -844,14 +1046,15 @@ TEST(ServerContract, VolumeDeletionAndScopedPlacementRepairUseSeparateRevisionBo
     const auto partition_scope = nlohmann::json{{"kind", "PARTITION"}, {"partitionIndex", 0U}};
     const auto volume_scope = nlohmann::json{{"kind", "VOLUME"}, {"partitionIndex", 0U}, {"volumeName", "Samples"}};
     for (const auto &scope : {partition_scope, volume_scope}) {
-        const auto request = nlohmann::json{{"imageId", "image-1"}, {"expectedRevision", 4U}, {"scope", scope}};
+        const auto request = nlohmann::json{
+            {"imageId", "image-1"}, {"documentId", "document-1"}, {"expectedRevision", 4U}, {"scope", scope}};
         EXPECT_TRUE(axk::server::validate_openapi_value(document, "ImagePlacementInspectionRequest", request));
         EXPECT_TRUE(axk::server::validate_openapi_value(document, "ImagePlacementRepairRequest", request));
     }
     auto invalid_scope = partition_scope;
     invalid_scope["volumeName"] = "Samples";
-    const auto invalid_request =
-        nlohmann::json{{"imageId", "image-1"}, {"expectedRevision", 4U}, {"scope", invalid_scope}};
+    const auto invalid_request = nlohmann::json{
+        {"imageId", "image-1"}, {"documentId", "document-1"}, {"expectedRevision", 4U}, {"scope", invalid_scope}};
     EXPECT_FALSE(axk::server::validate_openapi_value(document, "ImagePlacementInspectionRequest", invalid_request));
 
     const auto placement_inspection =
@@ -873,8 +1076,10 @@ TEST(ServerContract, VolumeDeletionAndScopedPlacementRepairUseSeparateRevisionBo
 TEST(ServerContract, WaveDataOrphanInspectionIsVolumeScopedAndResponseBounded) {
     const auto document =
         axk::server::build_openapi_document(axk::server::embedded_openapi(), axk::app::make_operation_registry());
-    const auto request =
-        nlohmann::json{{"imageId", "image-1"}, {"expectedRevision", 4U}, {"contentScopeId", "content-volume-1"}};
+    const auto request = nlohmann::json{{"imageId", "image-1"},
+                                        {"documentId", "document-1"},
+                                        {"expectedRevision", 4U},
+                                        {"contentScopeId", "content-volume-1"}};
     EXPECT_TRUE(axk::server::validate_openapi_value(document, "ImageWaveDataOrphanInspectionRequest", request));
     auto missing_scope = request;
     missing_scope.erase("contentScopeId");
@@ -902,8 +1107,10 @@ TEST(ServerContract, WaveDataOrphanInspectionIsVolumeScopedAndResponseBounded) {
 TEST(ServerContract, ProgramGenerationInspectionAndJobUseReviewedSelections) {
     const auto document =
         axk::server::build_openapi_document(axk::server::embedded_openapi(), axk::app::make_operation_registry());
-    const auto inspection_request =
-        nlohmann::json{{"imageId", "image-1"}, {"expectedRevision", 4U}, {"contentScopeId", "content-volume-1"}};
+    const auto inspection_request = nlohmann::json{{"imageId", "image-1"},
+                                                   {"documentId", "document-1"},
+                                                   {"expectedRevision", 4U},
+                                                   {"contentScopeId", "content-volume-1"}};
     EXPECT_TRUE(
         axk::server::validate_openapi_value(document, "ImageProgramGenerationInspectionRequest", inspection_request));
 
@@ -931,6 +1138,7 @@ TEST(ServerContract, ProgramGenerationInspectionAndJobUseReviewedSelections) {
 
     const auto request = nlohmann::json{
         {"imageId", "image-1"},
+        {"documentId", "document-1"},
         {"expectedRevision", 4U},
         {"contentScopeId", "content-volume-1"},
         {"programs", nlohmann::json::array(
@@ -944,8 +1152,10 @@ TEST(ServerContract, ProgramGenerationInspectionAndJobUseReviewedSelections) {
 TEST(ServerContract, ProgramAssignmentCleanupInspectionAndJobUseReviewedSelections) {
     const auto document =
         axk::server::build_openapi_document(axk::server::embedded_openapi(), axk::app::make_operation_registry());
-    const auto inspection_request =
-        nlohmann::json{{"imageId", "image-1"}, {"expectedRevision", 4U}, {"contentScopeId", "content-volume-1"}};
+    const auto inspection_request = nlohmann::json{{"imageId", "image-1"},
+                                                   {"documentId", "document-1"},
+                                                   {"expectedRevision", 4U},
+                                                   {"contentScopeId", "content-volume-1"}};
     EXPECT_TRUE(axk::server::validate_openapi_value(document, "ImageProgramAssignmentCleanupInspectionRequest",
                                                     inspection_request));
 
@@ -979,6 +1189,7 @@ TEST(ServerContract, ProgramAssignmentCleanupInspectionAndJobUseReviewedSelectio
 
     const auto selection = nlohmann::json{{"programObjectId", "program-7"}, {"assignmentOrdinal", 3U}};
     const auto request = nlohmann::json{{"imageId", "image-1"},
+                                        {"documentId", "document-1"},
                                         {"expectedRevision", 4U},
                                         {"contentScopeId", "content-volume-1"},
                                         {"assignments", nlohmann::json::array({selection})}};
@@ -1075,11 +1286,9 @@ TEST(ServerContract, HardDiskCreationPlansAcceptExpandedProfileIdsAndBoundPartit
 
 TEST(ServerContract, MediaConversionRequestsAndTerminalResultsMatchTheirSchemas) {
     axk::server::OpenApiValidator validator;
-    const auto inspection_request = nlohmann::json{{"imageId", "image-one"},
-                                                   {"expectedRevision", 3U},
-                                                   {"format", "FAT12_FLOPPY"},
-                                                   {"partitionIndex", 0U},
-                                                   {"volumeDirectoryId", 17U}};
+    const auto inspection_request =
+        nlohmann::json{{"imageId", "image-one"},   {"documentId", "document-1"}, {"expectedRevision", 3U},
+                       {"format", "FAT12_FLOPPY"}, {"partitionIndex", 0U},       {"volumeDirectoryId", 17U}};
     EXPECT_TRUE(validator.validate("ImageSessionMediaConversionInspectionRequest", inspection_request));
     auto invalid_request = inspection_request;
     invalid_request.erase("volumeDirectoryId");
@@ -1369,6 +1578,7 @@ TEST(ServerContract, ImageSessionVolumeSelectorsUseExactContentIdentity) {
 
     const auto request = nlohmann::json{
         {"imageId", "image-1"},
+        {"documentId", "document-1"},
         {"expectedRevision", 1U},
         {"scopeId", "content-partition-1"},
         {"destination", {{"kind", "WORKSPACE"}, {"output", {{"rootId", "workspace"}, {"relativePath", "packages"}}}}}};
@@ -1404,6 +1614,7 @@ TEST(ServerContract, SharedRouteSchemaAdmitsOnlyDeclaredOperationDiscriminators)
 TEST(ServerContract, EveryDomainOperationCarriesSchemaValidExamplesAndMediaTypes) {
     const auto registry = axk::app::make_operation_registry();
     const auto document = axk::server::build_openapi_document(axk::server::embedded_openapi(), registry);
+    const axk::server::OracleOpenApiValidator oracle{document};
     for (const auto &entry : registry.entries()) {
         const auto path = entry.descriptor.route.substr(std::string_view{"/api/v1"}.size());
         const auto method = entry.descriptor.method == axk::app::HttpMethod::get ? "get" : "post";
@@ -1411,22 +1622,20 @@ TEST(ServerContract, EveryDomainOperationCarriesSchemaValidExamplesAndMediaTypes
         if (entry.descriptor.method == axk::app::HttpMethod::post) {
             const auto &content = operation.at("requestBody").at("content").at("application/json");
             const auto &example = content.at("examples").at("default").at("value");
-            EXPECT_TRUE(axk::server::validate_openapi_schema(document, content.at("schema"), example))
-                << entry.descriptor.id << " request";
+            EXPECT_TRUE(oracle.validate_schema(content.at("schema"), example)) << entry.descriptor.id << " request";
         }
 
         const auto success_status = entry.descriptor.mode == axk::app::ExecutionMode::job ? "202" : "200";
         const auto &success = operation.at("responses").at(success_status).at("content").at("application/json");
         for (const auto example_name : {"success", "warning"}) {
             const auto &example = success.at("examples").at(example_name).at("value");
-            EXPECT_TRUE(axk::server::validate_openapi_schema(document, success.at("schema"), example))
+            EXPECT_TRUE(oracle.validate_schema(success.at("schema"), example))
                 << entry.descriptor.id << ' ' << example_name;
         }
         for (const auto status : {"400", "401", "403", "404", "409", "413", "422", "429", "500"}) {
             const auto &error = operation.at("responses").at(status).at("content").at("application/json");
             const auto &example = error.at("examples").at("default").at("value");
-            EXPECT_TRUE(axk::server::validate_openapi_schema(document, error.at("schema"), example))
-                << entry.descriptor.id << ' ' << status;
+            EXPECT_TRUE(oracle.validate_schema(error.at("schema"), example)) << entry.descriptor.id << ' ' << status;
         }
     }
 }

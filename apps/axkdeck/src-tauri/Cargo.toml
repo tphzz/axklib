@@ -5,7 +5,7 @@ description = "A Yamaha A-series disk and sample workspace"
 authors = ["axkdeck contributors"]
 edition = "2024"
 license = "MIT OR Apache-2.0"
-rust-version = "1.85"
+rust-version = "1.94"
 
 [lib]
 name = "axkdeck_lib"
@@ -14,7 +14,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [build-dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
 fs2 = "0.4.3"
@@ -25,10 +25,11 @@ reqwest = { version = "0.13.4", default-features = false, features = ["blocking"
 rustls = { version = "0.23.42", default-features = false, features = ["ring", "std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tauri = { version = "2.11.5", features = [] }
-tauri-plugin-dialog = "2"
-tauri-plugin-fs = "2.5.1"
-tauri-plugin-log = "2"
+tauri = { version = "2.13.1", features = [] }
+sha2 = "0.10.9"
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-fs = "2.8.0"
+tauri-plugin-log = "2.10.2"
 time = { version = "=0.3.45", features = ["parsing", "macros"] }
 url = "2.5.7"
 
@@ -36,13 +37,13 @@ url = "2.5.7"
 rustix = { version = "1", features = ["fs", "process"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gtk = "0.18.2"
+gtk = "0.19"
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
-drag = "2.1.1"
+drag = "2.2.0"
 
 [target.'cfg(windows)'.dependencies]
-webview2-com = "0.38.2"
+webview2-com = "0.39"
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",
@@ -52,13 +53,13 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [profile.release]
-codegen-units = 1
-lto = true
+codegen-units = 4
+lto = "thin"
 opt-level = "s"
 panic = "abort"
 strip = true
 
-# Rust 1.85's Mach-O stripping can make host proc-macro dylibs unloadable on macOS 27.
+# Rust 1.94's Mach-O stripping can make host proc-macro dylibs unloadable on macOS 27.
 # Keep shipped application stripping above; this applies only to build-time crates.
 # https://github.com/rust-lang/rust/issues/157750
 [profile.release.build-override]

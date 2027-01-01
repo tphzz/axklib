@@ -109,6 +109,7 @@ nav:
       - Report Schemas: axklib/report-schemas.md
       - A-Series Sequence Transfer & MIDI: axklib/sequence-midi.md
       - TX16W Disk Import: axklib/tx16w-import.md
+      - Directional Conversion: axklib/conversion.md
       - CLI JSON Schemas: axklib/cli-json-schemas.md
       - A-Series Sample Parameter Authoring: axklib/sample-parameters.md
       - A-Series Program Parameters: axklib/program-parameters.md
@@ -121,4 +122,6 @@ nav:
       - REST And WebSocket Server: axklib/server.md
       - OpenAPI Reference: axklib/openapi.md
       - Native Dependencies: native-dependencies.md
+      - Windows Device Reconnection: windows-device-validation.md
+      - Remote macOS Device Check: macos-device-validation.md
   - Yamaha Glossary: axklib/glossary.md

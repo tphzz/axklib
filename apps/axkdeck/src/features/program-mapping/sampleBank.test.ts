@@ -67,6 +67,57 @@ describe('Sample and Bank mapping contexts', () => {
         expect(b.draft.values.key_low).toBe(0);
         expect(a.draft.canUndo).toBe(false);
     });
+    it('undoes and redoes member edits across multiple zones in chronological order', async () => {
+        const { a, b, members, send } = await setup();
+        await send(members, {
+            kind: 'range',
+            selectionId: 0,
+            boundaries: ['low'],
+            range: { ...members.state.limits!, low: 24 },
+        });
+        await send(members, { kind: 'select', selectionId: 1 });
+        expect(members.state.canUndo).toBe(true);
+        await send(members, {
+            kind: 'range',
+            selectionId: 1,
+            boundaries: ['high'],
+            range: { ...members.state.limits!, high: 96 },
+        });
+        await send(members, { kind: 'select', selectionId: 0 });
+        await send(members, {
+            kind: 'range',
+            selectionId: 0,
+            boundaries: ['low'],
+            range: { ...members.state.limits!, low: 36 },
+        });
+        await send(members, { kind: 'select', selectionId: 1 });
+        expect(a.draft.values.key_low).toBe(36);
+        expect(b.draft.values.key_high).toBe(96);
+
+        await send(members, { kind: 'undo' });
+        expect(a.draft.values.key_low).toBe(24);
+        expect(b.draft.values.key_high).toBe(96);
+        expect(members.state.canUndo).toBe(true);
+        expect(members.state.canRedo).toBe(true);
+
+        await send(members, { kind: 'undo' });
+        expect(b.draft.values.key_high).toBe(127);
+        expect(a.draft.values.key_low).toBe(24);
+        expect(members.state.canUndo).toBe(true);
+
+        await send(members, { kind: 'undo' });
+        expect(a.draft.values.key_low).toBe(0);
+        expect(members.state.canUndo).toBe(false);
+        expect(members.state.canRedo).toBe(true);
+
+        await send(members, { kind: 'redo' });
+        expect(a.draft.values.key_low).toBe(24);
+        await send(members, { kind: 'redo' });
+        expect(b.draft.values.key_high).toBe(96);
+        await send(members, { kind: 'redo' });
+        expect(a.draft.values.key_low).toBe(36);
+        expect(members.state.canRedo).toBe(false);
+    });
     it('edits only a Sample root, preserving Orig sentinels and an independent undo action', async () => {
         const { workflow, a, send, bankWindow, members } = await setup();
         a.draft.accept({ ...a.draft.values, key_low: 255, key_high: 128 });

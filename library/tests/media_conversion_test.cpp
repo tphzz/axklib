@@ -1311,6 +1311,35 @@ TEST(MediaConversion, RejectsResplittingACompletedContinuationToCarryAnotherObje
               "generated multi-floppy sets require a complete terminal Wave Data object at every rollover");
 }
 
+TEST(MediaConversion, DefersTrailingSamplesAfterSharedWaveDataAcrossMultiFloppyBoundary) {
+    axk::detail::PreparedMediaImage image;
+    // Two large Wave Data objects fill Disk 1 near capacity, leaving only 3 clusters free.
+    // Four trailing Samples share a third Wave Data object so the fourth overflows Disk 1 after an SBNK.
+    image.objects.emplace_back(axk::ObjectType::sbnk, "Lead Sample A", std::vector<std::byte>(356U));
+    image.objects.emplace_back(axk::ObjectType::smpl, "Lead Wave A", sparse_smpl(722'000U));
+    image.objects.emplace_back(axk::ObjectType::sbnk, "Lead Sample B", std::vector<std::byte>(356U));
+    image.objects.emplace_back(axk::ObjectType::smpl, "Lead Wave B", sparse_smpl(722'000U));
+    for (int i = 0; i < 4; ++i)
+        image.objects.emplace_back(axk::ObjectType::sbnk, "Slice " + std::to_string(i), std::vector<std::byte>(356U));
+    image.objects.emplace_back(axk::ObjectType::smpl, "Shared Tail Wave", sparse_smpl(176'920U));
+    image.sample_wave_dependencies = {{0U, 1U}, {2U, 3U}, {4U, 8U}, {5U, 8U}, {6U, 8U}, {7U, 8U}};
+
+    const auto plan = axk::detail::plan_floppy_disk_set(image, "VOL_EDIT", {});
+    ASSERT_TRUE(plan) << plan.error().message;
+    ASSERT_EQ(plan->disks.size(), 2U);
+    // Disk 1 must end on the split Lead Wave B carrier, with the deferred Slice samples moved onto Disk 2.
+    ASSERT_FALSE(plan->disks[0].segments.empty());
+    EXPECT_EQ(plan->disks[0].segments.back().object_index, 3U);
+    EXPECT_TRUE(plan->disks[0].segments.back().split);
+    ASSERT_GE(plan->disks[1].segments.size(), 6U);
+    EXPECT_EQ(plan->disks[1].segments[0].object_index, 3U);
+    EXPECT_TRUE(plan->disks[1].segments[0].split);
+    EXPECT_EQ(plan->disks[1].segments[0].catalog_segment_ordinal, 2U);
+    EXPECT_EQ(plan->disks[1].segments[1].object_index, 4U);
+    EXPECT_EQ(plan->disks[1].segments[4].object_index, 7U);
+    EXPECT_EQ(plan->disks[1].segments[5].object_index, 8U);
+}
+
 TEST(MediaConversion, PropagatesCancellationWhilePlanningAFloppyDiskSet) {
     axk::detail::PreparedMediaImage image;
     image.objects.emplace_back(axk::ObjectType::prog, "Program", std::vector<std::byte>(512U));

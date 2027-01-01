@@ -1,15 +1,16 @@
 #include <algorithm>
 #include <array>
-#include <chrono>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <format>
 #include <fstream>
 #include <memory>
+#include <random>
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <vector>
 
@@ -24,12 +25,19 @@
 
 namespace {
 
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class SystemFileWrite : public testing::Test {
   protected:
     std::filesystem::path folder;
     void SetUp() override {
-        folder = std::filesystem::temp_directory_path() /
-                 std::format("axk-system-write-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+        folder = unique_temp_path("axk-system-write");
         std::filesystem::create_directory(folder);
     }
     void TearDown() override {

@@ -135,6 +135,7 @@
             );
             target?.focus({ preventScroll: true });
             target?.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
+            controller.consumeReveal(sequence);
         });
     });
     onDestroy(() => clearTimeout(timer));
@@ -148,7 +149,11 @@
             if (!element || element.closest('[role="dialog"], [role="menu"]')) return;
             if (
                 !scroller.contains(element) &&
-                !(imageImport?.enabled && scroller.closest('[data-workspace-mode]')?.contains(element))
+                !(
+                    imageImport?.enabled &&
+                    imageImport.interceptDrops !== false &&
+                    scroller.closest('[data-workspace-mode]')?.contains(element)
+                )
             )
                 return;
             const target = targetAt(element);
@@ -161,6 +166,7 @@
         const outside = (event: DragEvent) => {
             if (
                 !imageImport?.enabled ||
+                imageImport.interceptDrops === false ||
                 !(event.target instanceof Element) ||
                 scroller.contains(event.target) ||
                 event.target.closest('[role="dialog"], [role="menu"]') ||
@@ -543,8 +549,9 @@
         cursor: default;
     }
     .file-row.selected {
-        background: #263f50;
-        outline: 1px solid #497590;
+        color: #e8edf1;
+        background: var(--state-selected-row-surface);
+        outline: 1px solid var(--state-active-border);
         border-radius: 4px;
     }
     .file-row.drop-target,
@@ -562,8 +569,8 @@
         text-overflow: ellipsis;
         white-space: nowrap;
     }
-    .file-row:hover {
-        background-color: rgb(104 151 187 / 10%);
+    .file-row:hover:not(.selected):not(.drop-target) {
+        background-color: var(--state-hover-surface);
     }
     .file-row > span {
         font-size: 10px;
@@ -611,7 +618,7 @@
     }
     .files-error {
         padding: 8px;
-        color: #e0b765;
+        color: var(--color-warning);
         display: flex;
         justify-content: space-between;
     }

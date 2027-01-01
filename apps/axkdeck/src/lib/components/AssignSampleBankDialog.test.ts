@@ -475,4 +475,324 @@ describe('AssignSampleBankDialog', () => {
         );
         expect(onsubmit).not.toHaveBeenCalled();
     });
+
+    it('shows quiet inline capacity summary without duplicate generation toggles when fitting, and reveals target switcher on demand or refusal', async () => {
+        const oninspectcapacity = vi.fn();
+        const fitsAdmission = {
+            target: 'A4000_A5000' as const,
+            allowed: true,
+            reports: [
+                {
+                    partitionIndex: 0,
+                    volumeDirectoryId: 2,
+                    volumeName: 'test',
+                    baseline: 'FRESH_POWER_ON_WIPE_VOLUME_LOAD' as const,
+                    objectCounts: [{ type: 'SBNK' as const, count: 6 }],
+                    profiles: [
+                        {
+                            target: 'A4000_A5000' as const,
+                            status: 'FITS' as const,
+                            parameterByteLimit: 786432,
+                            sharedObjectSlotLimit: 2048,
+                            baselineBytes: 111280,
+                            baselineSlots: 130,
+                            minimumResidentBytes: 114688,
+                            minimumResidentSlots: 149,
+                            residentBytes: 114688,
+                            peakBytes: 114688,
+                            peakSlots: 149,
+                            reasons: [],
+                        },
+                    ],
+                },
+            ],
+        };
+        const { rerender } = render(AssignSampleBankDialog, {
+            props: {
+                volumeName: 'test',
+                sampleCount: 6,
+                assignedSampleCount: 0,
+                initialSampleFormat: 'A4000_A5000_224',
+                options,
+                blockers: [],
+                busy: false,
+                error: '',
+                capacityAvailable: true,
+                capacityTarget: 'A4000_A5000',
+                capacityStatus: 'ready',
+                capacityAdmission: fitsAdmission,
+                capacityError: '',
+                oninspectcapacity,
+                oncancel: vi.fn(),
+                onsubmit: vi.fn(),
+            },
+        });
+
+        // Only ONE a3k/a4k/a5k segmented control exists when fitting (Sample Bank format only).
+        expect(screen.queryByRole('group', { name: 'Sampler load target' })).toBeNull();
+        expect(screen.getByText(/test: Fits · 112 KiB peak \/ 768 KiB · 149 \/ 2048 shared slots/)).toBeTruthy();
+
+        await fireEvent.input(screen.getByRole('textbox', { name: 'Sample Bank name' }), { target: { value: 'foo' } });
+        expect((screen.getByRole('button', { name: 'Assign to Sample Bank' }) as HTMLButtonElement).disabled).toBe(
+            false,
+        );
+
+        // Clicking Change target reveals the inline target switcher.
+        await fireEvent.click(screen.getByRole('button', { name: 'Change target' }));
+        const targetGroup = screen.getByRole('group', { name: 'Sampler load target' });
+        await fireEvent.click(within(targetGroup).getByRole('button', { name: 'a3k' }));
+        expect(oninspectcapacity).toHaveBeenLastCalledWith({ mode: 'new', sampleFormat: 'A4000_A5000_224' }, 'A3000');
+
+        // Refusal disables submit and displays alert reason.
+        await rerender({
+            volumeName: 'test',
+            sampleCount: 6,
+            assignedSampleCount: 0,
+            initialSampleFormat: 'A4000_A5000_224',
+            options,
+            blockers: [],
+            busy: false,
+            error: '',
+            capacityAvailable: true,
+            capacityTarget: 'A3000',
+            capacityStatus: 'ready',
+            capacityAdmission: {
+                target: 'A3000',
+                allowed: false,
+                reports: [
+                    {
+                        ...fitsAdmission.reports[0]!,
+                        profiles: [
+                            {
+                                ...fitsAdmission.reports[0]!.profiles[0]!,
+                                target: 'A3000',
+                                status: 'DOES_NOT_FIT',
+                                parameterByteLimit: 524288,
+                                sharedObjectSlotLimit: 1024,
+                                reasons: [{ code: 'LOAD_ALLOCATION_FAILED', message: 'Parameter memory exceeded.' }],
+                            },
+                        ],
+                    },
+                ],
+            },
+            capacityError: '',
+            oninspectcapacity,
+            oncancel: vi.fn(),
+            onsubmit: vi.fn(),
+        });
+        expect((screen.getByRole('button', { name: 'Assign to Sample Bank' }) as HTMLButtonElement).disabled).toBe(
+            true,
+        );
+        expect(screen.getByRole('alert').textContent).toContain('Parameter memory exceeded.');
+    });
+
+    it('shows inline Retry and blocks submit when capacity inspection fails', async () => {
+        const oninspectcapacity = vi.fn();
+        render(AssignSampleBankDialog, {
+            props: {
+                volumeName: 'test',
+                sampleCount: 2,
+                assignedSampleCount: 0,
+                initialSampleFormat: 'A4000_A5000_224',
+                options,
+                blockers: [],
+                busy: false,
+                error: '',
+                capacityAvailable: true,
+                capacityTarget: 'A4000_A5000',
+                capacityStatus: 'error',
+                capacityAdmission: null,
+                capacityError: 'Server disconnected',
+                oninspectcapacity,
+                oncancel: vi.fn(),
+                onsubmit: vi.fn(),
+            },
+        });
+
+        await fireEvent.input(screen.getByRole('textbox', { name: 'Sample Bank name' }), { target: { value: 'foo' } });
+        expect((screen.getByRole('button', { name: 'Assign to Sample Bank' }) as HTMLButtonElement).disabled).toBe(
+            true,
+        );
+        expect(screen.getByRole('alert').textContent).toContain('Server disconnected');
+        await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+        expect(oninspectcapacity).toHaveBeenLastCalledWith(
+            { mode: 'new', sampleFormat: 'A4000_A5000_224' },
+            'A4000_A5000',
+            { force: true },
+        );
+    });
+
+    it('blocks submission for idle, checking, target-mismatched, and stale-key admissions without showing stale Fits', async () => {
+        const fitsA4k = { target: 'A4000_A5000' as const, allowed: true, reports: [] };
+        const baseProps = {
+            volumeName: 'test',
+            sampleCount: 2,
+            assignedSampleCount: 0,
+            initialSampleFormat: 'A4000_A5000_224' as const,
+            options,
+            blockers: [],
+            busy: false,
+            error: '',
+            capacityAvailable: true,
+            capacityTarget: 'A4000_A5000' as const,
+            capacityStatus: 'idle' as const,
+            capacityAdmission: null,
+            capacityError: '',
+            capacityKey: '',
+            oninspectcapacity: vi.fn(),
+            oncancel: vi.fn(),
+            onsubmit: vi.fn(),
+        };
+        const { rerender } = render(AssignSampleBankDialog, { props: baseProps });
+        await fireEvent.input(screen.getByRole('textbox', { name: 'Sample Bank name' }), { target: { value: 'foo' } });
+        const submit = () => screen.getByRole('button', { name: 'Assign to Sample Bank' }) as HTMLButtonElement;
+
+        // Idle (unchecked) blocks submission.
+        expect(submit().disabled).toBe(true);
+
+        // Matching key + target enables submission.
+        await rerender({
+            ...baseProps,
+            capacityStatus: 'ready',
+            capacityAdmission: fitsA4k,
+            capacityKey: 'new:A4000_A5000_224:A4000_A5000',
+        });
+        expect(submit().disabled).toBe(false);
+
+        // Stale capacityKey (e.g. from another format) hides Fits and disables submission.
+        await rerender({
+            ...baseProps,
+            capacityStatus: 'ready',
+            capacityAdmission: fitsA4k,
+            capacityKey: 'new:A3000_188:A4000_A5000',
+        });
+        expect(submit().disabled).toBe(true);
+        expect(screen.queryByText(/Fits/)).toBeNull();
+        expect(screen.getByText(/Checking a4k\/a5k load capacity/)).toBeTruthy();
+
+        // Target mismatch disables submission.
+        await rerender({
+            ...baseProps,
+            capacityTarget: 'A3000',
+            capacityStatus: 'ready',
+            capacityAdmission: fitsA4k,
+            capacityKey: 'new:A4000_A5000_224:A3000',
+        });
+        expect(submit().disabled).toBe(true);
+    });
+
+    it('keeps Retry reachable after Change target, latches switcher during refusal re-check, and preserves keyboard focus', async () => {
+        const oninspectcapacity = vi.fn();
+        const baseProps = {
+            volumeName: 'test',
+            sampleCount: 2,
+            assignedSampleCount: 0,
+            initialSampleFormat: 'A4000_A5000_224' as const,
+            options,
+            blockers: [],
+            busy: false,
+            error: '',
+            capacityAvailable: true,
+            capacityTarget: 'A3000' as const,
+            capacityStatus: 'ready' as const,
+            capacityAdmission: { target: 'A3000' as const, allowed: false, reports: [] },
+            capacityError: '',
+            capacityKey: 'new:A4000_A5000_224:A3000',
+            oninspectcapacity,
+            oncancel: vi.fn(),
+            onsubmit: vi.fn(),
+        };
+        const { rerender } = render(AssignSampleBankDialog, { props: baseProps });
+
+        // Auto-revealed switcher stays mounted while re-checking after clicking alternate target.
+        const targetGroup = screen.getByRole('group', { name: 'Sampler load target' });
+        await fireEvent.click(within(targetGroup).getByRole('button', { name: 'a4k/a5k' }));
+        await rerender({
+            ...baseProps,
+            capacityTarget: 'A4000_A5000',
+            capacityStatus: 'checking',
+            capacityAdmission: null,
+            capacityKey: 'new:A4000_A5000_224:A4000_A5000',
+        });
+        expect(screen.getByRole('group', { name: 'Sampler load target' })).toBeTruthy();
+
+        // If target switch fails with an error, Retry is still rendered alongside the switcher.
+        await rerender({
+            ...baseProps,
+            capacityTarget: 'A4000_A5000',
+            capacityStatus: 'error',
+            capacityAdmission: null,
+            capacityError: 'Connection dropped',
+            capacityKey: 'new:A4000_A5000_224:A4000_A5000',
+        });
+        expect(screen.getByRole('group', { name: 'Sampler load target' })).toBeTruthy();
+        const retry = screen.getByRole('button', { name: 'Retry' });
+        await fireEvent.click(retry);
+        expect(oninspectcapacity).toHaveBeenLastCalledWith(
+            { mode: 'new', sampleFormat: 'A4000_A5000_224' },
+            'A4000_A5000',
+            { force: true },
+        );
+
+        // After settling, focus is never dropped to document.body.
+        (document.activeElement as HTMLElement | null)?.blur?.();
+        await rerender({
+            ...baseProps,
+            capacityTarget: 'A4000_A5000',
+            capacityStatus: 'ready',
+            capacityAdmission: { target: 'A4000_A5000', allowed: true, reports: [] },
+            capacityKey: 'new:A4000_A5000_224:A4000_A5000',
+        });
+        await Promise.resolve();
+        expect(document.activeElement).toBe(
+            within(screen.getByRole('group', { name: 'Sampler load target' })).getByRole('button', { name: 'a4k/a5k' }),
+        );
+    });
+
+    it('transfers keyboard focus into target switcher when clicking Change target and handles Existing capacity transitions', async () => {
+        const oninspectcapacity = vi.fn();
+        const baseProps = {
+            volumeName: 'test',
+            sampleCount: 2,
+            assignedSampleCount: 0,
+            initialSampleFormat: 'A4000_A5000_224' as const,
+            options,
+            blockers: [],
+            busy: false,
+            error: '',
+            capacityAvailable: true,
+            capacityTarget: 'A4000_A5000' as const,
+            capacityStatus: 'ready' as const,
+            capacityAdmission: { target: 'A4000_A5000' as const, allowed: true, reports: [] },
+            capacityError: '',
+            capacityKey: 'new:A4000_A5000_224:A4000_A5000',
+            oninspectcapacity,
+            oncancel: vi.fn(),
+            onsubmit: vi.fn(),
+        };
+        const { rerender } = render(AssignSampleBankDialog, { props: baseProps });
+
+        await fireEvent.click(screen.getByRole('button', { name: 'Change target' }));
+        await Promise.resolve();
+        expect(document.activeElement).toBe(
+            within(screen.getByRole('group', { name: 'Sampler load target' })).getByRole('button', { name: 'a4k/a5k' }),
+        );
+
+        // Switch to Existing mode: prompts to select a bank before checking capacity.
+        await fireEvent.click(screen.getByRole('button', { name: 'Existing' }));
+        expect(screen.getByText('Select a Sample Bank to check a4k/a5k load capacity.')).toBeTruthy();
+
+        const combobox = screen.getByRole('combobox', { name: 'Sample Bank' });
+        await fireEvent.click(combobox);
+        await fireEvent.click(screen.getByRole('option', { name: /Bank 2/ }));
+        expect(oninspectcapacity).toHaveBeenLastCalledWith({ mode: 'existing', bankObjectId: 'bank-2' });
+
+        await rerender({
+            ...baseProps,
+            capacityKey: 'existing:bank-2:A4000_A5000',
+        });
+        expect((screen.getByRole('button', { name: 'Assign to Sample Bank' }) as HTMLButtonElement).disabled).toBe(
+            false,
+        );
+    });
 });

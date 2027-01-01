@@ -1,4 +1,8 @@
+#include "diagnostic_log.hpp"
+#include "native_companion_inspector.hpp"
+#include <exception>
 #include <iostream>
+#include <string_view>
 
 #include "axklib/server/config.hpp"
 #include "axklib/server/server.hpp"
@@ -6,9 +10,12 @@
 
 int main(int argc, char **argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--inspect-native-companions") {
+            return axk::server::inspect_native_companions();
+        }
         const auto command_line = axk::server::parse_command_line(argc, argv);
         if (!command_line) {
-            std::cerr << "error: " << command_line.error().message << '\n';
+            axk::server::detail::write_startup_error(command_line.error().code, command_line.error().message);
             return 2;
         }
         if (command_line->print_help) {
@@ -22,15 +29,15 @@ int main(int argc, char **argv) {
         }
         const auto result = axk::server::run(command_line->config);
         if (!result) {
-            std::cerr << "error: " << result.error().code << ": " << result.error().message << '\n';
+            axk::server::detail::write_startup_error(result.error().code, result.error().message);
             return 2;
         }
         return *result;
     } catch (const std::exception &error) {
-        std::cerr << "error: server_start_failed: unhandled server failure: " << error.what() << '\n';
+        axk::server::detail::write_startup_error("server_start_failed", error.what());
         return 2;
     } catch (...) {
-        std::cerr << "error: server_start_failed: unhandled server failure\n";
+        axk::server::detail::write_startup_error("server_start_failed", "unhandled server failure");
         return 2;
     }
 }

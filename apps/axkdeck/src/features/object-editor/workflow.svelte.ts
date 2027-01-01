@@ -10,7 +10,8 @@ import { objectEditorAdapter } from './registry';
 import { AxklibApiError } from '../../lib/httpErrors';
 import { CapacityWriteRejected } from '../../lib/httpCapacityGate';
 import { userFacingMessage } from '../../lib/userFacingMessage';
-import { reportDiagnostic } from '../../lib/diagnostics';
+import { measureDiagnostic, reportDiagnostic } from '../../lib/diagnostics';
+import { readTrace, readContext, finishReadTrace } from '../../lib/readDiagnostics';
 import type { ImageTransport, ObjectDetail, JobState } from '../../lib/transport';
 import type { ObjectStorageFormat, ObjectFormatConversionRequest } from '../../lib/objectEditing';
 import { conversionFormat, conversionRequest, sameConversionIdentity } from './formatConversion';
@@ -27,6 +28,7 @@ export class ObjectEditorDocument {
     phase = $state<'editable' | 'saving' | 'unconfirmed' | 'refresh-failed'>('editable');
     inputErrors = $state<Record<string, string>>({});
     jobId: number | null = null;
+    serverJobId: string | undefined;
     writeKind: 'save' | 'conversion' = 'save';
     conversionTarget: ObjectStorageFormat | null = null;
     constructor(
@@ -96,9 +98,11 @@ type Dependencies = {
     stopPlayback: () => void;
     status: (message: string) => void;
     audition?: (document: ObjectEditorDocument, note: number) => Promise<void>;
+    readStarted?: (sessionId: number, objectId: string) => () => void;
 };
 
 export class ObjectEditorWorkflow {
+    beforeClear: (() => void) | undefined;
     visible = $state(false);
     documents = $state.raw<ObjectEditorDocument[]>([]);
     conversionDocument = $state.raw<ObjectEditorDocument | null>(null);
@@ -158,12 +162,21 @@ export class ObjectEditorWorkflow {
     find(sessionId: number, objectId: string): ObjectEditorDocument | undefined {
         return this.documents.find((item) => item.sessionId === sessionId && item.detail?.object.id === objectId);
     }
-    async load(sessionId: number, objectId: string): Promise<ObjectEditorDocument | null> {
+    load(sessionId: number, objectId: string): Promise<ObjectEditorDocument | null> {
+        const completed = this.dependencies.readStarted?.(sessionId, objectId);
+        const pending = this.loadDocument(sessionId, objectId);
+        return completed ? pending.finally(completed) : pending;
+    }
+    private async loadDocument(sessionId: number, objectId: string): Promise<ObjectEditorDocument | null> {
+        const trace = readTrace('editor-load', { sessionId, objectId }, readContext(sessionId, objectId));
         const existing = this.find(sessionId, objectId);
-        if (existing) return existing;
+        if (existing) {
+            trace?.finish('cache-hit');
+            return existing;
+        }
         const key = `${sessionId}:${objectId}`;
         const pending = this.loading.get(key);
-        if (pending) return pending;
+        if (pending) return finishReadTrace(trace, () => pending);
         const generation = this.generation;
         const task = this.dependencies.transport
             .objectDetail(sessionId, objectId)
@@ -187,15 +200,20 @@ export class ObjectEditorWorkflow {
                 if (this.loading.get(key) === task) this.loading.delete(key);
             });
         this.loading.set(key, task);
-        return task;
+        return finishReadTrace(trace, () => task);
     }
-    async check(document: ObjectEditorDocument): Promise<boolean> {
+    async check(
+        document: ObjectEditorDocument,
+        options?: { allowCleanReload?: boolean; stopPlayback?: boolean },
+    ): Promise<boolean> {
         const old = document.detail!,
             phase = document.phase,
             generation = this.generation;
         const request = (this.checks.get(document) ?? 0) + 1;
         this.checks.set(document, request);
-        const current = await this.dependencies.transport.objectDetail(document.sessionId, document.detail!.object.id);
+        const current = await this.measure(document, 'preflight', () =>
+            this.dependencies.transport.objectDetail(document.sessionId, document.detail!.object.id),
+        );
         if (
             generation !== this.generation ||
             request !== this.checks.get(document) ||
@@ -203,8 +221,9 @@ export class ObjectEditorWorkflow {
             document.detail !== old
         )
             return false;
+        const editable = Boolean(objectEditorAdapter(current) || current.formatConversion);
         if (
-            (!objectEditorAdapter(current) && !current.formatConversion) ||
+            !editable ||
             current.object.key !== old.object.key ||
             current.object.type !== old.object.type ||
             current.editing?.payloadSha256 !== old.editing?.payloadSha256 ||
@@ -214,6 +233,19 @@ export class ObjectEditorWorkflow {
             current.formatConversion?.volumeName !== old.formatConversion?.volumeName ||
             current.object.name !== old.object.name
         ) {
+            if (
+                options?.allowCleanReload &&
+                !document.draft.dirty &&
+                document.phase === 'editable' &&
+                this.conversionDocument !== document
+            ) {
+                if (editable) {
+                    this.acceptReload(document, current, false, options.stopPlayback ?? false);
+                    return true;
+                }
+                this.documents = this.documents.filter((item) => item !== document);
+                return false;
+            }
             document.conflict = `This ${document.noun} changed outside the editor. ${old.object.type !== 'SBNK' ? 'Close and reopen conversion to reload it.' : 'Discard the draft to reload it.'}`;
             return false;
         }
@@ -227,10 +259,20 @@ export class ObjectEditorWorkflow {
             if (document.phase !== 'editable') continue;
             const detail = document.detail;
             try {
-                await this.check(document);
+                await this.check(document, { allowCleanReload: true, stopPlayback: false });
             } catch (error) {
-                if (document.phase === 'editable' && document.detail === detail && this.documents.includes(document))
-                    document.conflict = userFacingMessage(error);
+                if (document.phase === 'editable' && document.detail === detail && this.documents.includes(document)) {
+                    if (
+                        !document.draft.dirty &&
+                        this.conversionDocument !== document &&
+                        error instanceof AxklibApiError &&
+                        error.status === 404
+                    ) {
+                        this.documents = this.documents.filter((item) => item !== document);
+                    } else {
+                        document.conflict = userFacingMessage(error);
+                    }
+                }
             }
         }
     }
@@ -241,7 +283,12 @@ export class ObjectEditorWorkflow {
         if (generation !== this.generation || document.phase !== 'editable') return;
         this.acceptReload(document, detail);
     }
-    private acceptReload(document: ObjectEditorDocument, detail: ObjectDetail, committed = false): void {
+    private acceptReload(
+        document: ObjectEditorDocument,
+        detail: ObjectDetail,
+        committed = false,
+        stopPlayback = true,
+    ): void {
         const adapter = objectEditorAdapter(detail);
         if (!adapter && !detail.formatConversion) throw new Error('This object is no longer available');
         document.detail = detail;
@@ -262,7 +309,7 @@ export class ObjectEditorWorkflow {
         document.inputErrors = {};
         document.conflict = '';
         document.status = '';
-        this.dependencies.stopPlayback();
+        if (stopPlayback) this.dependencies.stopPlayback();
     }
     confirmStructuralChange: () => Promise<boolean> = async () => !this.dirtyCount && !this.locked;
     async discardAll(): Promise<boolean> {
@@ -385,9 +432,19 @@ export class ObjectEditorWorkflow {
         try {
             document.status =
                 document.writeKind === 'conversion' ? `Converting ${document.noun}` : `Saving ${document.noun}`;
-            const job = await start();
-            document.jobId = job.jobId;
-            await this.accept(document, await this.dependencies.transport.waitForJob(job.jobId, () => undefined));
+            document.serverJobId = undefined;
+            const job = await this.measure(document, 'submit', async () => {
+                const value = await start();
+                document.jobId = value.jobId;
+                document.serverJobId = value.serverJobId;
+                return value;
+            });
+            await this.accept(
+                document,
+                await this.measure(document, 'job-wait', () =>
+                    this.dependencies.transport.waitForJob(job.jobId, () => undefined),
+                ),
+            );
         } catch (error) {
             if (
                 document.jobId === null &&
@@ -421,6 +478,7 @@ export class ObjectEditorWorkflow {
         }
     }
     clear(): void {
+        this.beforeClear?.();
         this.members.clear();
         this.generation++;
         this.conversionOpenRequest++;
@@ -458,7 +516,8 @@ export class ObjectEditorWorkflow {
             {
                 sessionId: document.sessionId,
                 objectId: document.detail?.object.id,
-                jobId: document.jobId,
+                jobId: document.serverJobId,
+                clientJobId: document.jobId,
                 operation: document.writeKind,
                 target: document.conversionTarget,
                 stage,
@@ -469,17 +528,30 @@ export class ObjectEditorWorkflow {
             'warn',
         );
     }
+    private measure<T>(document: ObjectEditorDocument, phase: string, action: () => Promise<T>): Promise<T> {
+        return measureDiagnostic(
+            'object_editor_phase',
+            phase,
+            () => ({
+                sessionId: document.sessionId,
+                objectId: document.detail?.object.id,
+                jobId: phase === 'preflight' ? undefined : document.serverJobId,
+                clientJobId: phase === 'preflight' ? undefined : document.jobId,
+                operation: document.writeKind,
+            }),
+            action,
+        );
+    }
     private async finish(document: ObjectEditorDocument): Promise<void> {
         document.phase = 'saving';
         const completed = document.writeKind === 'conversion' ? `${document.noun} converted` : `${document.noun} saved`;
         document.status = `${completed}; refreshing workspace`;
         let stage = 'workspace refresh';
         try {
-            await this.dependencies.refresh();
+            await this.measure(document, 'workspace-refresh', () => this.dependencies.refresh());
             stage = 'object verification';
-            const detail = await this.dependencies.transport.objectDetail(
-                document.sessionId,
-                document.detail!.object.id,
+            const detail = await this.measure(document, 'object-verification', () =>
+                this.dependencies.transport.objectDetail(document.sessionId, document.detail!.object.id),
             );
             const adapter = objectEditorAdapter(detail);
             if (!adapter && !detail.formatConversion) throw new Error('Saved object is not available');

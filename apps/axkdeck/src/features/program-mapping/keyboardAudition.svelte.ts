@@ -8,6 +8,7 @@ export function mappingKeyboard(document: () => ObjectEditorDocument, role: () =
     const audio = editorAudio()?.mapping;
     const state = $state({ velocity: 100 });
     let token = '';
+    let lastRequest = '';
     const release = () => {
         if (token) audio?.release(token);
         token = '';
@@ -18,6 +19,7 @@ export function mappingKeyboard(document: () => ObjectEditorDocument, role: () =
               const owner = document(),
                   identity = crypto.randomUUID();
               token = identity;
+              lastRequest = identity;
               if (
                   owner.phase !== 'editable' ||
                   owner.conflict ||
@@ -27,9 +29,9 @@ export function mappingKeyboard(document: () => ObjectEditorDocument, role: () =
                   return;
               }
               void audio.play(owner, role(), identity, note, state.velocity).catch((error) => {
-                  if (token === identity) {
+                  if (lastRequest === identity) {
                       owner.status = userFacingMessage(error);
-                      release();
+                      if (token === identity) release();
                   }
               });
           }
@@ -38,6 +40,7 @@ export function mappingKeyboard(document: () => ObjectEditorDocument, role: () =
         document().detail;
         document().phase;
         document().draft.revision;
+        lastRequest = '';
         release();
     });
     onDestroy(release);

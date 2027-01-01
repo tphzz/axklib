@@ -363,12 +363,11 @@ fn validate_frontend_metrics(metrics: &FrontendStartupMetrics) -> Result<(), Str
             return Err("desktop startup setup metric is invalid".to_owned());
         }
     }
-    if let Some(server) = metrics.server_connection_complete_ms {
-        if !server.is_finite()
-            || !(metrics.module_evaluated_ms..=metrics.app_mounted_ms).contains(&server)
-        {
-            return Err("desktop startup server metric is invalid".to_owned());
-        }
+    if let Some(server) = metrics.server_connection_complete_ms
+        && (!server.is_finite()
+            || !(metrics.module_evaluated_ms..=metrics.app_mounted_ms).contains(&server))
+    {
+        return Err("desktop startup server metric is invalid".to_owned());
     }
     for optional in [
         metrics.navigation_duration_ms,

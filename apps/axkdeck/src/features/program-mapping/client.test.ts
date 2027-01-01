@@ -119,4 +119,24 @@ describe('mapping selection feedback', () => {
             client.release();
         }
     });
+    it('surfaces an async audition error even after a quick key release', () => {
+        const controller = new MappingController({ locked: false, save: vi.fn(), discard: vi.fn(), recover: vi.fn() });
+        controller.refresh(programEditorFixture().document);
+        const commands: MappingCommand[] = [];
+        const client = new MappingClient('program', {
+            listen: vi.fn(),
+            send: async (command) => {
+                commands.push(command);
+            },
+        });
+        client.receive({ state: controller.state });
+        client.press(60, 100);
+        client.release();
+        client.receive({
+            state: controller.state,
+            requestId: commands[0]!.requestId,
+            error: 'Audio output could not start.',
+        });
+        expect(client.status).toBe('Audio output could not start.');
+    });
 });

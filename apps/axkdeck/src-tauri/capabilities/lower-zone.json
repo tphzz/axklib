@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "lower-zone",
+  "description": "Detached lower-zone Editor window display, title, and scaling; edits and audio are relayed through the main workspace.",
+  "windows": ["lower-zone"],
+  "permissions": [
+    "core:default",
+    "core:webview:allow-set-webview-zoom",
+    "core:window:allow-set-min-size",
+    "core:window:allow-set-size",
+    "core:window:allow-show",
+    "core:window:allow-set-title",
+    "log:default"
+  ]
+}

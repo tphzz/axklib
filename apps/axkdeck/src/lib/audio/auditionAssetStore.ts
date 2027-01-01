@@ -4,7 +4,9 @@ import type {
     AuditionLaneDescriptor,
     ImageTransport,
 } from '../transport';
+import { audioIdentityKey, sameAudioIdentity } from './audioIdentity';
 import { isReversePlayback } from './playbackTimeline';
+import { readContext, readTrace } from '../readDiagnostics';
 import type {
     AuditionAssetEventSink,
     AuditionControllerOptions,
@@ -70,7 +72,7 @@ export class AuditionAssetStore {
     }
 
     key(sessionId: number, objectId: string): string {
-        return `${sessionId}:${objectId}`;
+        return `${sessionId}:${audioIdentityKey(this.transport.audioIdentity(sessionId))}:${objectId}`;
     }
 
     beginRequest(key: string): void {
@@ -95,8 +97,19 @@ export class AuditionAssetStore {
 
     cancelSpeculativeExcept(key: string): void {
         for (const [pendingKey, pending] of this.pending) {
-            if (pendingKey !== key && pending.speculative) pending.abort.abort();
+            if (pendingKey !== key && pending.speculative) {
+                pending.abort.abort();
+                this.pending.delete(pendingKey);
+            }
         }
+    }
+
+    cancelSpeculative(): void {
+        for (const [key, pending] of this.pending)
+            if (pending.speculative) {
+                pending.abort.abort();
+                this.pending.delete(key);
+            }
     }
 
     cancelActiveRequest(replacementKey?: string): void {
@@ -123,6 +136,11 @@ export class AuditionAssetStore {
         const key = this.key(sessionId, objectId);
         const cached = this.cache.get(key);
         if (cached) {
+            readTrace(
+                'audio-cache',
+                { sessionId, objectId, speculative, decodedBytes: cached.weightBytes },
+                readContext(sessionId, objectId),
+            )?.finish('hit');
             this.cache.delete(key);
             this.cache.set(key, cached);
             if (run) this.emit(run, 'audio_cache_hit', { decodedBytes: cached.weightBytes });
@@ -130,8 +148,13 @@ export class AuditionAssetStore {
         }
 
         const existing = this.pending.get(key);
-        if (existing) {
-            if (!speculative) existing.speculative = false;
+        if (existing && !speculative && existing.speculative) {
+            existing.abort.abort();
+            this.pending.delete(key);
+        } else if (existing) {
+            readTrace('audio-cache', { sessionId, objectId, speculative }, readContext(sessionId, objectId))?.finish(
+                'pending',
+            );
             if (run) this.emit(run, 'audio_cache_wait', { speculative: existing.speculative });
             return existing.promise;
         }
@@ -164,7 +187,9 @@ export class AuditionAssetStore {
         objectIds: readonly string[],
         context: BaseAudioContext,
         run: PlaybackRun,
+        sequenceLabel = 'Sample Bank',
     ): Promise<CachedAudition[]> {
+        const overflowMessage = `${sequenceLabel} audio is too large to audition safely`;
         const byId = new Map<string, CachedAudition>();
         const missing: string[] = [];
         for (const objectId of objectIds) {
@@ -178,9 +203,9 @@ export class AuditionAssetStore {
             }
             if (!missing.includes(objectId)) missing.push(objectId);
         }
-        const retainedDecodedBytes = [...byId.values()].reduce((total, entry) => total + entry.weightBytes, 0);
+        let retainedDecodedBytes = [...byId.values()].reduce((total, entry) => total + entry.weightBytes, 0);
         if (retainedDecodedBytes > this.maximumSequenceWorkingSetBytes) {
-            throw new Error('Sample Bank audio is too large to audition safely');
+            throw new Error(overflowMessage);
         }
         if (missing.length > 0) {
             const abort = new AbortController();
@@ -190,18 +215,25 @@ export class AuditionAssetStore {
                 requestedCount: objectIds.length,
                 missingCount: missing.length,
             });
-            const decoded = await this.fetchAndDecodeBundle(sessionId, missing, context, abort.signal, false, run, {
-                retainedDecodedBytes,
-                maximumBytes: this.maximumSequenceWorkingSetBytes,
-                overflowMessage: 'Sample Bank audio is too large to audition safely',
-            });
-            for (const [objectId, entry] of decoded) byId.set(objectId, entry);
+            const chunkLimit = 128;
+            for (let offset = 0; offset < missing.length; offset += chunkLimit) {
+                const chunk = missing.slice(offset, offset + chunkLimit);
+                const decoded = await this.fetchAndDecodeBundle(sessionId, chunk, context, abort.signal, false, run, {
+                    retainedDecodedBytes,
+                    maximumBytes: this.maximumSequenceWorkingSetBytes,
+                    overflowMessage,
+                });
+                for (const [objectId, entry] of decoded) {
+                    byId.set(objectId, entry);
+                    retainedDecodedBytes += entry.weightBytes;
+                }
+            }
         } else {
             this.emit(run, 'audio_bundle_cache_hit', { requestedCount: objectIds.length });
         }
         return objectIds.map((objectId) => {
             const entry = byId.get(objectId);
-            if (!entry) throw new Error(`Sample Bank member ${objectId} could not be decoded`);
+            if (!entry) throw new Error(`${sequenceLabel} member ${objectId} could not be decoded`);
             return entry;
         });
     }
@@ -237,13 +269,36 @@ export class AuditionAssetStore {
         run?: PlaybackRun,
         workingSetPolicy?: WorkingSetPolicy,
     ): Promise<Map<string, CachedAudition>> {
+        const trace = readTrace(
+            speculative ? 'audio-prefetch' : 'audio-playback',
+            {
+                sessionId,
+                objectId: objectIds[0],
+                objectCount: objectIds.length,
+                speculative,
+            },
+            readContext(sessionId, objectIds[0] ?? ''),
+        );
+        const identity = this.transport.audioIdentity(sessionId);
+        const checkIdentity = () => {
+            if (signal.aborted) throw abortError();
+            try {
+                if (sameAudioIdentity(identity, this.transport.audioIdentity(sessionId))) return;
+            } catch {
+                /* A closed session invalidates pending audio too. */
+            }
+            throw abortError();
+        };
         let auditionId: string | undefined;
         try {
             const prepareStarted = monotonicNow();
-            const bundle = await this.transport.prepareAuditionBundle(sessionId, objectIds, signal);
+            const readIntent = speculative ? 'PREFETCH' : 'PLAYBACK';
+            const bundle = await this.transport.prepareAuditionBundle(sessionId, objectIds, { signal, readIntent });
             auditionId = bundle.auditionId;
-            if (signal.aborted) throw abortError();
+            checkIdentity();
+            if (!sameAudioIdentity(identity, bundle)) throw abortError();
             this.validateBundle(bundle, objectIds);
+            trace?.mark('prepared', { auditionId: bundle.auditionId, contentSizeBytes: bundle.contentSizeBytes });
             if (run) {
                 this.emit(run, 'audition_bundle_prepared', {
                     preparationDurationMs: Math.round(monotonicNow() - prepareStarted),
@@ -270,6 +325,7 @@ export class AuditionAssetStore {
                 throw new Error(workingSetPolicy?.overflowMessage ?? 'Audio is too large to audition safely');
             }
             if (speculative && estimatedBytes > this.cacheBudgetBytes) {
+                trace?.finish('skipped-budget');
                 if (run) this.emit(run, 'audio_prefetch_skipped', { estimatedDecodedBytes: estimatedBytes });
                 return new Map();
             }
@@ -284,18 +340,18 @@ export class AuditionAssetStore {
             const decoder = context ?? new OfflineAudioContext(maximumChannels, decoderFrameCount, decoderSampleRate);
 
             const fetchStarted = monotonicNow();
-            const content = await this.transport.readAuditionContent(
-                bundle.auditionId,
-                bundle.contentSizeBytes,
+            const content = await this.transport.readAuditionContent(bundle.auditionId, bundle.contentSizeBytes, {
                 signal,
-            );
-            if (signal.aborted) throw abortError();
+                readIntent,
+            });
+            checkIdentity();
             if (run) {
                 this.emit(run, 'audio_bundle_fetch_completed', {
                     byteCount: content.byteLength,
                     fetchDurationMs: Math.round(monotonicNow() - fetchStarted),
                 });
             }
+            trace?.mark('fetched', { byteCount: content.byteLength });
 
             const decodeStarted = monotonicNow();
             const entries = new Map<string, CachedAudition>();
@@ -322,7 +378,7 @@ export class AuditionAssetStore {
                         return decoded;
                     }),
                 );
-                if (signal.aborted) throw abortError();
+                checkIdentity();
                 const frameCount = Math.max(...laneBuffers.map((buffer) => buffer.length));
                 const buffer =
                     laneBuffers.length === 1
@@ -341,8 +397,8 @@ export class AuditionAssetStore {
                     sampleWidthBytes: Math.max(...clip.lanes.map((lane) => lane.sampleWidthBytes)),
                     frameCount: firstLane.frameCount,
                     wavSizeBytes: clip.lanes.reduce((total, lane) => total + lane.wavSizeBytes, 0),
-                    loopMode: clip.loopMode,
-                    loopModeLabel: clip.loopModeLabel,
+                    direction: clip.direction,
+                    looping: clip.looping,
                     loopStartFrame: firstLane.loopStartFrame,
                     loopLengthFrames: firstLane.loopLengthFrames,
                     warnings: clip.warnings,
@@ -354,7 +410,7 @@ export class AuditionAssetStore {
                 }
                 const weightBytes = buffer.length * buffer.numberOfChannels * Float32Array.BYTES_PER_ELEMENT;
                 const entry: CachedAudition = {
-                    key: this.key(sessionId, clip.objectId),
+                    key: `${sessionId}:${audioIdentityKey(identity)}:${clip.objectId}`,
                     sessionId,
                     objectId: clip.objectId,
                     descriptor,
@@ -362,7 +418,6 @@ export class AuditionAssetStore {
                     weightBytes,
                     transient: weightBytes > this.cacheBudgetBytes || this.maximumCacheEntries === 0,
                 };
-                if (!entry.transient) this.addCacheEntry(entry);
                 entries.set(clip.objectId, entry);
             }
             if (run) {
@@ -372,8 +427,15 @@ export class AuditionAssetStore {
                     decodedBytes: [...entries.values()].reduce((total, entry) => total + entry.weightBytes, 0),
                 });
             }
+            trace?.mark('decoded', { decodedClips: entries.size });
+            await this.transport.deleteAudition(auditionId).catch(() => undefined);
+            auditionId = undefined;
+            checkIdentity();
+            for (const entry of entries.values()) if (!entry.transient) this.addCacheEntry(entry);
+            trace?.finish('success');
             return entries;
         } finally {
+            trace?.finish(signal.aborted ? 'cancelled' : 'failed');
             if (auditionId) await this.transport.deleteAudition(auditionId).catch(() => undefined);
         }
     }

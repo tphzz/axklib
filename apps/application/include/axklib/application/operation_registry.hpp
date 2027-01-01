@@ -1,7 +1,10 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
+#include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -11,13 +14,16 @@
 
 #include "axklib/application/contracts.hpp"
 #include "axklib/application/path_reservations.hpp"
+#include "axklib/application/read_job_scheduling.hpp"
 #include "axklib/io.hpp"
+#include "axklib/sdk/diagnostics.hpp"
 
 namespace axk::app {
 
 enum class HttpMethod : std::uint8_t { get, post };
 enum class ExecutionMode : std::uint8_t { request, job };
 enum class OperationClass : std::uint8_t { read, write };
+enum class JobOutputStream : std::uint8_t { stdout_stream, stderr_stream };
 
 struct OperationDescriptor {
     std::string id;
@@ -31,6 +37,7 @@ struct OperationDescriptor {
     OperationClass operation_class{OperationClass::read};
     bool requires_idempotency{};
     bool cli_parity{true};
+    bool routine_read{false};
 };
 
 struct OperationContext {
@@ -40,6 +47,9 @@ struct OperationContext {
     ProgressSink *progress{};
     std::function<std::string(const FileRef &)> display_path;
     std::function<void(const nlohmann::json &)> diagnostic{};
+    std::string mutation_id{};
+    std::function<bool(diagnostic_level)> diagnostic_enabled{};
+    std::function<void(JobOutputStream, std::string_view)> output{};
 };
 
 struct OperationEntry {
@@ -53,10 +63,19 @@ class OperationRegistry {
     using Json = nlohmann::json;
     using Handler = std::function<Result<Json>(const Json &, const OperationContext &)>;
     using PathAccessResolver = std::function<Result<std::vector<PathAccess>>(const Json &, const OperationContext &)>;
+    using ReadSchedulingResolver =
+        std::function<Result<std::optional<ReadJobScheduling>>(const Json &, const OperationContext &)>;
+    using JobAdmission = std::function<Result<std::shared_ptr<void>>(const Json &, const OperationContext &)>;
 
     Result<void> declare(OperationDescriptor descriptor);
     Result<void> bind(std::string_view operation_id, Handler handler);
     Result<void> bind_path_accesses(std::string_view operation_id, PathAccessResolver resolver);
+    Result<void> bind_read_scheduling(std::string_view operation_id, ReadSchedulingResolver resolver);
+    Result<void> bind_job_admission(std::string_view operation_id, JobAdmission admission);
+    [[nodiscard]] Result<std::shared_ptr<void>> admit_job(std::string_view operation_id, const Json &input,
+                                                          const OperationContext &context) const;
+    [[nodiscard]] Result<std::optional<ReadJobScheduling>>
+    read_scheduling(std::string_view operation_id, const Json &input, const OperationContext &context) const;
 
     template <typename Request, typename Response, typename Callable>
     Result<void> bind_typed(std::string_view operation_id, Callable callable) {
@@ -90,6 +109,8 @@ class OperationRegistry {
         Handler handler;
         PathAccessResolver path_access_resolver;
         std::size_t handler_type_hash{};
+        ReadSchedulingResolver read_scheduling_resolver{};
+        JobAdmission job_admission{};
     };
 
     std::vector<RegisteredOperation> operations_;

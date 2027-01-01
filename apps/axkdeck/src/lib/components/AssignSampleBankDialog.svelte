@@ -6,9 +6,16 @@
     import Icon from './Icon.svelte';
     import { untrack } from 'svelte';
     import SampleFormatControl from './SampleFormatControl.svelte';
+    import SampleBankCapacityCard from './SampleBankCapacityCard.svelte';
     import SampleFormatBadge from '../../features/object-editor/SampleFormatBadge.svelte';
-    import type { KnownSampleFormat } from '../aSeriesPreferences.svelte';
-    import type { SampleBankAssignmentTarget } from '../../features/mutation/sampleBankAssignmentWorkflow.svelte';
+    import type { ASeriesGeneration, KnownSampleFormat } from '../aSeriesPreferences.svelte';
+    import type { CapacityAdmission } from '../importCapacity';
+    import {
+        sampleBankCapacityKey,
+        type SampleBankAssignmentTarget,
+        type SampleBankCapacityCheck,
+        type SampleBankCapacityStatus,
+    } from '../../features/mutation/sampleBankAssignmentWorkflow.svelte';
 
     interface Props {
         initialSampleFormat?: KnownSampleFormat;
@@ -19,6 +26,17 @@
         blockers: SampleBankAssignmentBlocker[];
         busy: boolean;
         error: string;
+        capacityAvailable?: boolean;
+        capacityTarget?: ASeriesGeneration;
+        capacityStatus?: SampleBankCapacityStatus;
+        capacityAdmission?: CapacityAdmission | null;
+        capacityError?: string;
+        capacityKey?: string;
+        oninspectcapacity?: (
+            check: SampleBankCapacityCheck,
+            target?: ASeriesGeneration,
+            options?: { force?: boolean },
+        ) => void;
         oncancel: () => void;
         onsubmit: (target: SampleBankAssignmentTarget) => void;
     }
@@ -36,6 +54,13 @@
         blockers,
         busy,
         error,
+        capacityAvailable = false,
+        capacityTarget = 'A3000',
+        capacityStatus = 'idle',
+        capacityAdmission = null,
+        capacityError = '',
+        capacityKey,
+        oninspectcapacity,
         oncancel,
         onsubmit,
         initialSampleFormat = 'A3000_188',
@@ -102,13 +127,68 @@
               : `A new Sample Bank will be created in ${volumeName}`,
     );
     const existingStatusText = $derived(existingStatusSegments.map((segment) => segment.text).join(' · '));
+    const currentCapacityCheck = $derived<SampleBankCapacityCheck>(
+        mode === 'new' ? { mode: 'new', sampleFormat } : { mode: 'existing', bankObjectId: selectedObjectId },
+    );
+    const targetLabel = $derived(capacityTarget === 'A3000' ? 'a3k' : 'a4k/a5k');
+    const existingSelectionEligible = $derived(
+        mode === 'new' || (selected !== undefined && selected.movedSampleCount > 0 && selected.finalMemberCount <= 127),
+    );
+    const expectedCapacityKey = $derived(sampleBankCapacityKey(currentCapacityCheck, capacityTarget));
+    const capacityTargetMatches = $derived(capacityKey === undefined || capacityKey === expectedCapacityKey);
+    const capacityMatches = $derived(
+        existingSelectionEligible &&
+            capacityStatus === 'ready' &&
+            capacityAdmission !== null &&
+            capacityAdmission.target === capacityTarget &&
+            capacityTargetMatches,
+    );
+    const capacityErrorMatches = $derived(
+        existingSelectionEligible && capacityStatus === 'error' && capacityTargetMatches,
+    );
+    const capacityChecking = $derived(
+        capacityAvailable &&
+            !assignmentBlocked &&
+            existingSelectionEligible &&
+            (capacityStatus === 'checking' || (capacityStatus === 'ready' && !capacityMatches)),
+    );
+    const capacityRejected = $derived(capacityAvailable && capacityMatches && !capacityAdmission!.allowed);
+    const capacityBlocked = $derived(capacityAvailable && (!capacityMatches || !capacityAdmission!.allowed));
+    const footerStatus = $derived(
+        busy
+            ? 'Assigning Samples…'
+            : !capacityAvailable || assignmentBlocked
+              ? ''
+              : capacityChecking
+                ? 'Checking load capacity…'
+                : capacityRejected
+                  ? `Does not fit ${targetLabel} load target`
+                  : capacityErrorMatches
+                    ? 'Capacity check required'
+                    : '',
+    );
     const canSubmit = $derived(
         !busy &&
             !assignmentBlocked &&
+            !capacityBlocked &&
             (mode === 'new'
                 ? validSamplerName(trimmedNewName) && !duplicateName
                 : selected !== undefined && selected.movedSampleCount > 0 && selected.finalMemberCount <= 127),
     );
+
+    $effect(() => {
+        if (!capacityAvailable || assignmentBlocked || busy) return;
+        const check = currentCapacityCheck;
+        untrack(() => oninspectcapacity?.(check));
+    });
+
+    function selectCapacityTarget(next: ASeriesGeneration): void {
+        oninspectcapacity?.(currentCapacityCheck, next);
+    }
+
+    function retryCapacity(): void {
+        oninspectcapacity?.(currentCapacityCheck, capacityTarget, { force: true });
+    }
 
     function setMode(next: 'existing' | 'new'): void {
         if (busy || next === mode || (next === 'existing' && options.length === 0)) return;
@@ -352,10 +432,30 @@
                         <span>{selected ? 'Unknown' : 'No Sample Bank selected'}</span>
                     {/if}
                 </div>
+                {#if capacityAvailable && !assignmentBlocked}
+                    <SampleBankCapacityCard
+                        {volumeName}
+                        {mode}
+                        {selected}
+                        disabled={selectionDisabled}
+                        {capacityTarget}
+                        {capacityStatus}
+                        {capacityAdmission}
+                        {capacityError}
+                        {capacityMatches}
+                        {capacityErrorMatches}
+                        {capacityChecking}
+                        {capacityRejected}
+                        onselecttarget={selectCapacityTarget}
+                        onretry={retryCapacity}
+                    />
+                {/if}
                 {#if error}<p class="dialog-error" role="alert">{error}</p>{/if}
             </div>
             <footer class="dialog-footer">
-                <span class="dialog-footer-status" aria-live="polite">{busy ? 'Assigning Samples...' : ''}</span>
+                <span class="dialog-footer-status" aria-live={busy ? 'polite' : 'off'} title={footerStatus || undefined}
+                    >{footerStatus}</span
+                >
                 <div class="dialog-footer-actions">
                     <button class="secondary-button" type="button" disabled={busy} onclick={cancel}>Cancel</button>
                     <button class="primary-button" type="submit" disabled={!canSubmit}>Assign to Sample Bank</button>
@@ -379,16 +479,28 @@
     .assign-sample-bank-dialog {
         width: min(560px, calc(100vw - 32px));
     }
-
+    .assign-sample-bank-dialog .dialog-footer {
+        flex-wrap: wrap;
+    }
+    .assign-sample-bank-dialog .dialog-footer-status:not(:empty) {
+        flex-basis: 180px;
+    }
     .assign-sample-bank-form {
         display: grid;
+        flex: 1 1 auto;
         min-height: 0;
+        grid-template-rows: auto minmax(0, 1fr) auto;
     }
-
     .assign-sample-bank-content {
         display: grid;
+        align-content: start;
         gap: 12px;
         padding: 16px 18px 18px;
+        min-height: 0;
+        overflow-y: auto;
+    }
+    .dialog-popovers-visible .assign-sample-bank-content {
+        overflow: visible;
     }
 
     .assign-sample-bank-content > p,

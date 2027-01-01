@@ -3,26 +3,43 @@
 #include <atomic>
 #include <barrier>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <memory>
+#include <random>
 #include <span>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <thread>
 #include <vector>
+
+#if defined(_WIN32)
+#include <windows.h>
+#endif
 
 #include <gtest/gtest.h>
 
 #include "axklib/application/download_archives.hpp"
 #include "axklib/io.hpp"
+#include "private_storage.hpp"
 
 namespace {
+
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
 
 class DownloadArchiveStoreTest : public testing::Test {
   protected:
     void SetUp() override {
-        root_ =
-            std::filesystem::temp_directory_path() /
-            ("axklib-download-archives-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        root_ = unique_temp_path("axklib-download-archives");
         std::filesystem::create_directories(root_ / "exports/nested");
         std::ofstream{root_ / "exports/alpha.txt", std::ios::binary} << "alpha";
         std::ofstream{root_ / "exports/nested/beta.bin", std::ios::binary} << "beta";
@@ -88,6 +105,27 @@ TEST_F(DownloadArchiveStoreTest, CancellationDoesNotPublishOrReserveAnArchive) {
 
     const auto created = store.create("owner", *sandbox_, {"workspace", "exports"});
     ASSERT_TRUE(created) << created.error().message;
+}
+
+TEST_F(DownloadArchiveStoreTest, RemovesOrdinaryPrivateCacheDebrisAndExportsAfterRestart) {
+    const auto staging = root_ / "restart-cache";
+    {
+        axk::app::DownloadArchiveStore initialized{staging, 8192U, 8192U, 16U, std::chrono::seconds{30}};
+        ASSERT_TRUE(initialized.storage_ready());
+    }
+    for (const auto name : std::array<std::string_view, 3U>{"owner.lock", "unused.receipt", "unrecognized-cache-file"})
+        std::ofstream{staging / std::filesystem::path{name}} << "obsolete disposable cache data";
+
+    for (std::size_t restart = 0U; restart < 2U; ++restart) {
+        axk::app::DownloadArchiveStore store{staging, 8192U, 8192U, 16U, std::chrono::seconds{30}};
+        ASSERT_TRUE(store.storage_ready());
+        EXPECT_TRUE(std::filesystem::is_empty(staging));
+        const auto created = store.create("owner", *sandbox_, {"workspace", "exports"});
+        ASSERT_TRUE(created) << created.error().message;
+        EXPECT_EQ(created->entry_count, 3U);
+        EXPECT_TRUE(store.open(created->reference, "owner"));
+    }
+    EXPECT_TRUE(std::filesystem::exists(root_ / "exports/alpha.txt"));
 }
 
 TEST_F(DownloadArchiveStoreTest, ArchivesOnlyPrivateServerOwnedDirectoriesWithAnExplicitFilename) {
@@ -192,6 +230,10 @@ TEST_F(DownloadArchiveStoreTest, EnforcesEntryByteAndRetentionLimitsWithoutLeavi
 
 TEST_F(DownloadArchiveStoreTest, FailsClosedWhenAStartupLeftoverCannotBeRemoved) {
     const auto staging = root_ / "startup-leftover";
+    {
+        axk::app::DownloadArchiveStore initialized{staging, 4096U, 4096U, 4U, std::chrono::seconds{5}};
+        ASSERT_TRUE(initialized.storage_ready());
+    }
     std::filesystem::create_directories(staging / "stale.tar");
     std::ofstream{staging / "stale.tar/payload"} << "data";
 
@@ -201,7 +243,78 @@ TEST_F(DownloadArchiveStoreTest, FailsClosedWhenAStartupLeftoverCannotBeRemoved)
     const auto created = store.create("owner", *sandbox_, {"workspace", "exports"});
     ASSERT_FALSE(created);
     EXPECT_EQ(created.error().code, "archive_storage_unavailable");
+    EXPECT_NE(created.error().message.find("non-regular"), std::string::npos);
+    EXPECT_TRUE(std::filesystem::exists(staging / "stale.tar/payload"));
 }
+
+#if !defined(_WIN32)
+TEST_F(DownloadArchiveStoreTest, RejectsCacheSymlinksWithoutTouchingTheirTargets) {
+    const auto staging = root_ / "symlink-cache";
+    {
+        axk::app::DownloadArchiveStore initialized{staging, 8192U, 8192U, 16U, std::chrono::seconds{30}};
+        ASSERT_TRUE(initialized.storage_ready());
+    }
+    const auto outside = root_ / "outside.txt";
+    std::ofstream{outside} << "keep";
+    std::filesystem::create_symlink(outside, staging / "linked.tar");
+    axk::app::DownloadArchiveStore rejected{staging, 8192U, 8192U, 16U, std::chrono::seconds{30}};
+    EXPECT_FALSE(rejected.storage_ready());
+    EXPECT_EQ(std::filesystem::file_size(outside), 4U);
+    EXPECT_TRUE(std::filesystem::is_symlink(staging / "linked.tar"));
+}
+
+TEST_F(DownloadArchiveStoreTest, DoesNotRepairOrCleanAnOverPermissiveCache) {
+    const auto staging = root_ / "public-cache";
+    std::filesystem::create_directory(staging);
+    const auto mode = std::filesystem::perms::owner_all | std::filesystem::perms::group_read;
+    std::filesystem::permissions(staging, mode, std::filesystem::perm_options::replace);
+    std::ofstream{staging / "keep"} << "keep";
+    axk::app::DownloadArchiveStore rejected{staging, 8192U, 8192U, 16U, std::chrono::seconds{30}};
+    EXPECT_FALSE(rejected.storage_ready());
+    EXPECT_EQ(std::filesystem::status(staging).permissions() & std::filesystem::perms::all, mode);
+    EXPECT_TRUE(std::filesystem::exists(staging / "keep"));
+}
+#else
+TEST_F(DownloadArchiveStoreTest, ReportsCacheRemovalFailureWithoutDeclaringStorageReady) {
+    const auto staging = root_ / "locked-cache";
+    {
+        axk::app::DownloadArchiveStore initialized{staging, 8192U, 8192U, 16U, std::chrono::seconds{30}};
+        ASSERT_TRUE(initialized.storage_ready());
+    }
+    const auto retained = staging / "locked.download";
+    std::ofstream{retained} << "keep";
+    const auto close_handle = [](void *handle) {
+        if (handle != INVALID_HANDLE_VALUE)
+            CloseHandle(handle);
+    };
+    // Deny delete sharing, since the MSVC STL can remove read-only files.
+    std::unique_ptr<void, decltype(close_handle)> lock{CreateFileW(retained.c_str(), GENERIC_READ,
+                                                                   FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                                                   OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr),
+                                                       close_handle};
+    ASSERT_NE(lock.get(), INVALID_HANDLE_VALUE) << GetLastError();
+    std::error_code removal_error;
+    EXPECT_FALSE(std::filesystem::remove(retained, removal_error));
+    ASSERT_TRUE(removal_error);
+
+    {
+        axk::app::DownloadArchiveStore rejected{staging, 8192U, 8192U, 16U, std::chrono::seconds{30}};
+        const auto result = rejected.retain("owner", "test.bin", "application/octet-stream", {});
+        EXPECT_FALSE(rejected.storage_ready());
+        ASSERT_FALSE(result);
+        EXPECT_EQ(result.error().code, "archive_storage_unavailable");
+        EXPECT_NE(result.error().message.find("cannot be removed"), std::string::npos);
+        std::ifstream input{retained, std::ios::binary};
+        const std::string contents{std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}};
+        EXPECT_EQ(contents, "keep");
+    }
+
+    lock.reset();
+    axk::app::DownloadArchiveStore recovered{staging, 8192U, 8192U, 16U, std::chrono::seconds{30}};
+    EXPECT_TRUE(recovered.storage_ready());
+    EXPECT_FALSE(std::filesystem::exists(retained));
+}
+#endif
 
 TEST_F(DownloadArchiveStoreTest, RetainsExpiredArchiveAndQuotaWhenRemovalFails) {
     auto now = std::chrono::steady_clock::now();
@@ -313,6 +426,31 @@ TEST_F(DownloadArchiveStoreTest, CountsAndArchivesWideEmptyDirectoryTrees) {
         offset += 512U + static_cast<std::size_t>((size + 511U) / 512U) * 512U;
     }
     EXPECT_EQ(directory_headers, 2U);
+}
+
+TEST_F(DownloadArchiveStoreTest, RestrictPrivateDirectoryTightensPermissionsAndRejectsSymlinks) {
+    const auto target = root_ / "restrict-target";
+    std::filesystem::create_directories(target);
+#if !defined(_WIN32)
+    constexpr auto mode_0755 = std::filesystem::perms::owner_all | std::filesystem::perms::group_read |
+                               std::filesystem::perms::group_exec | std::filesystem::perms::others_read |
+                               std::filesystem::perms::others_exec;
+    std::filesystem::permissions(target, mode_0755, std::filesystem::perm_options::replace);
+    const auto link = root_ / "restrict-link";
+    std::filesystem::create_directory_symlink(target, link);
+
+    const auto link_result = axk::app::detail::restrict_private_directory(link);
+    EXPECT_FALSE(link_result.has_value());
+    EXPECT_EQ(std::filesystem::status(target).permissions() & std::filesystem::perms::all, mode_0755);
+
+    const auto restricted = axk::app::detail::restrict_private_directory(target);
+    ASSERT_TRUE(restricted.has_value()) << restricted.error().message;
+    EXPECT_EQ(std::filesystem::status(target).permissions() & std::filesystem::perms::all,
+              std::filesystem::perms::owner_all);
+#else
+    const auto restricted = axk::app::detail::restrict_private_directory(target);
+    ASSERT_TRUE(restricted.has_value()) << restricted.error().message;
+#endif
 }
 
 } // namespace

@@ -65,7 +65,19 @@ function showDialog(batch: boolean, completion: ImportCompletion) {
                       selected: true,
                       source: serverFileLocation({ rootId: 'workspace', relativePath: 'One.axkvol' }, 'One.axkvol'),
                       sourceName: 'One.axkvol',
-                      inspection,
+                      summary: {
+                          packageId: 'one',
+                          packageKind: 'VOLUME',
+                          rootKind: 'VOLUME',
+                          rootDisplayName: 'One',
+                          objectCount: 0,
+                          objectCounts: null,
+                          totalPayloadBytes: 0,
+                          sourceVolumeName: 'One',
+                          sourceImageIndex: null,
+                          stagedItemId: null,
+                          valid: true,
+                      },
                       upload: null,
                       localPath: null,
                   },
@@ -116,7 +128,7 @@ describe.each([false, true])('package recovery dialog (batch=%s)', (batch) => {
         const { completion } = await completionWith('refresh-failed');
         const { footer, oncancel, onconfirm, onrecover } = showDialog(batch, completion);
         expect(footer.queryByRole('button', { name: 'Import' })).toBeNull();
-        expect(footer.queryByRole('button', { name: 'Review' })).toBeNull();
+        expect(footer.queryByRole('button', { name: /^Review/ })).toBeNull();
         const closeButtons = screen.getAllByRole('button', { name: 'Close' });
         expect(closeButtons).toHaveLength(2);
         for (const button of closeButtons) {

@@ -92,11 +92,11 @@ axk::app::Result<InfoRequest> parse_info_request(const Json &input) {
                 const auto &file = source.at("file");
                 result.sources.push_back({file.at("rootId").get<std::string>(),
                                           file.at("relativePath").get<std::string>(), axk::app::ImageSourceKind::file});
-            } else if (kind == "AXK_OBJECT_DIRECTORY") {
+            } else if (kind == "DIRECTORY") {
                 const auto &directory = source.at("directory");
                 result.sources.push_back({directory.at("rootId").get<std::string>(),
                                           directory.at("relativePath").get<std::string>(),
-                                          axk::app::ImageSourceKind::axk_object_directory});
+                                          axk::app::ImageSourceKind::directory});
             } else {
                 return std::unexpected(operation_error("invalid_request", "info source kind is unsupported"));
             }
@@ -229,7 +229,8 @@ std::expected<LoadedSource, InfoLoadFailure> load_info_source(const axk::app::Sa
                                       {.maximum_entries = axk::AxkObjectDirectory::maximum_entries,
                                        .maximum_total_file_bytes = axk::AxkObjectDirectory::maximum_payload_bytes,
                                        .maximum_depth = axk::AxkObjectDirectory::maximum_depth,
-                                       .maximum_path_bytes = 64U * 1024U});
+                                       .maximum_path_bytes = 64U * 1024U},
+                                      context.cancellation);
         if (!tree) {
             return std::unexpected(
                 InfoLoadFailure{.error = tree.error(),

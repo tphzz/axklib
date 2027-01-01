@@ -2,29 +2,46 @@ import { selectLocalPackages } from '../../lib/nativePackages';
 import type { ClientUploadSource } from '../../lib/clientUploadSource';
 import { packageImportExtensions } from '../../lib/packageImportMedia';
 import type { ClientUploadLocation } from '../../lib/storageLocations';
+import type { StagedConvertWithMossItem } from '../../lib/convertWithMoss';
 import type { ImageSessionPackageImportPlan, PackageOpaqueSequenceDecision } from '../../lib/transport';
 import type { DiskTreeItem } from '../../lib/types';
 import { reportError } from '../../lib/diagnostics';
 import { userFacingMessage } from '../../lib/userFacingMessage';
 import {
     collectImportDestinations,
-    initialImportDestination,
     type ImportDestinationMode,
     type ImportPartitionOption,
     type ImportVolumeOption,
 } from './packageDestinations';
 import {
+    applyBatchPlanResult,
+    applyDestinationUpdateToRequest,
+    applyProgramStartToRequest,
+    applySelectionToRequest,
     batchDecisionKey,
     batchDestinationName,
     batchPlanArguments,
-    mergeBatchPlanSuggestions,
+    batchSelectionPlanKey,
+    buildPlannedBatchTargets,
     normalizedBatchDestination,
-    separateVolumesAvailable,
+    resetStaleBatchPlanRequest,
+    selectedSeparateVolumesAvailable,
     suggestedSharedVolumeName,
+    withInlineBatchDecision,
 } from './packageBatchPlanning';
-import { uploadDroppedPackageSources, uploadLocalPackageSources, type BatchPackageSource } from './packageBatchSources';
+import {
+    buildGranularitySwitchedRequest,
+    buildStagedConvertWithMossRequest,
+    createInitialPackageBatchRequest,
+    createLoadingBatchRequest,
+    packageSummaryFromInspection,
+    uploadDroppedPackageSources,
+    uploadLocalPackageSources,
+    type BatchPackageSource,
+} from './packageBatchSources';
 import type {
     BatchPackageItem,
+    ConvertWithMossReviewGranularity,
     PackageBatchImportDependencies,
     PackageBatchDestinationStrategy,
     PackageBatchImportRequest,
@@ -38,7 +55,7 @@ export class PackageBatchImportWorkflow {
     readonly completion: ImportCompletion;
     private generation = 0;
     private abortController: AbortController | null = null;
-    private plannedItemIds: string[] = [];
+    private plannedSelectionKey: string | null = null;
 
     constructor(private readonly dependencies: PackageBatchImportDependencies) {
         this.completion = new ImportCompletion(dependencies.transport, dependencies.jobs);
@@ -57,47 +74,76 @@ export class PackageBatchImportWorkflow {
     }
 
     canUseSeparateVolumes(): boolean {
-        return this.request ? separateVolumesAvailable(this.request.items.filter((item) => item.selected)) : false;
+        return this.request ? selectedSeparateVolumesAvailable(this.request.items) : false;
     }
 
     open(item: DiskTreeItem | null): void {
         if (this.request?.status === 'applying') return;
+        const previousStagedId = this.request?.stagedConvertWithMossOrigin?.stagedImportId ?? null;
         this.completion.reset();
         ++this.generation;
         this.abortController?.abort();
         this.abortController = null;
-        this.plannedItemIds = [];
-        const destination = initialImportDestination(item) ?? {
-            mode: 'existing' as const,
-            partitionIndex: this.destinations().partitions[0]?.partitionIndex ?? null,
-            volumeName: '',
-        };
-        this.request = {
-            item,
-            canChangeSources: true,
-            items: [],
-            plan: null,
-            destinationStrategy: item?.kind === 'partition' ? 'separate' : 'shared',
-            destinationMode: destination.mode,
-            destinationPartitionIndex: destination.partitionIndex,
-            destinationVolumeName: destination.volumeName,
-            volumeNames: {},
-            renames: {},
-            programSlots: {},
-            opaqueSequenceActions: {},
-            hasUnvalidatedChanges: false,
-            status: 'choosing',
-            completedFiles: 0,
-            totalFiles: 0,
-            progress: 0,
-            error: '',
-        };
+        this.plannedSelectionKey = null;
+        if (previousStagedId) void this.releaseStagedImport(previousStagedId);
+        this.request = createInitialPackageBatchRequest(item, this.destinations());
+    }
+
+    openStagedConvertWithMoss(input: {
+        stagedImportId: string;
+        sourceFormatLabel: string;
+        libraryName: string;
+        volumes: readonly StagedConvertWithMossItem[];
+        items: readonly StagedConvertWithMossItem[];
+        warnings: string[];
+        target: DiskTreeItem | null;
+    }): void {
+        if (this.request?.status === 'applying') {
+            void this.releaseStagedImport(input.stagedImportId);
+            return;
+        }
+        this.open(input.target);
+        if (!this.request) {
+            void this.releaseStagedImport(input.stagedImportId);
+            return;
+        }
+        this.request = buildStagedConvertWithMossRequest(this.request, this.generation, this.destinations(), input);
+    }
+
+    setConvertWithMossGranularity(granularity: ConvertWithMossReviewGranularity): void {
+        const request = this.request;
+        const origin = request?.stagedConvertWithMossOrigin;
+        if (!request || !origin || request.status === 'applying' || origin.granularity === granularity) return;
+        const generation = ++this.generation;
+        const built = buildGranularitySwitchedRequest(request, origin, granularity, generation, this.destinations());
+        if (!built) return;
+        const previousPlan = request.plan;
+        this.plannedSelectionKey = null;
+        this.request = built;
+        void this.releasePlan(previousPlan);
+    }
+
+    setFilterQuery(query: string): void {
+        if (!this.request || this.request.status === 'applying') return;
+        this.request = { ...this.request, filterQuery: query };
+    }
+
+    setItemsSelected(itemIds: readonly string[], selected: boolean): void {
+        if (!this.request || this.request.status !== 'ready' || itemIds.length === 0) return;
+        const idSet = new Set(itemIds);
+        let changed = false;
+        const items = this.request.items.map((item) => {
+            if (!idSet.has(item.id) || item.selected === selected) return item;
+            changed = true;
+            return { ...item, selected };
+        });
+        if (changed) this.request = applySelectionToRequest(this.request, items);
     }
 
     setDestinationStrategy(strategy: PackageBatchDestinationStrategy): void {
         const request = this.request;
         if (!request || request.status === 'applying' || request.destinationStrategy === strategy) return;
-        if (strategy === 'separate' && !separateVolumesAvailable(request.items.filter((item) => item.selected))) return;
+        if (strategy === 'separate' && !selectedSeparateVolumesAvailable(request.items)) return;
         this.updateDestination({ destinationStrategy: strategy });
     }
 
@@ -143,25 +189,17 @@ export class PackageBatchImportWorkflow {
     }
 
     renameVolume(itemId: string, name: string): void {
-        if (!this.request || this.request.status !== 'ready') return;
-        const current = this.destinationName(itemId);
-        if (current === name) return;
-        this.request = {
-            ...this.request,
+        if (!this.request || this.request.status !== 'ready' || this.destinationName(itemId) === name) return;
+        this.request = withInlineBatchDecision(this.request, {
             volumeNames: { ...this.request.volumeNames, [itemId]: name },
-            hasUnvalidatedChanges: true,
-        };
+        });
     }
 
     rename(itemId: string, nodeId: string, name: string): void {
         if (!this.request || this.request.status !== 'ready') return;
         const key = batchDecisionKey(itemId, nodeId);
         if (this.request.renames[key] === name) return;
-        this.request = {
-            ...this.request,
-            renames: { ...this.request.renames, [key]: name },
-            hasUnvalidatedChanges: true,
-        };
+        this.request = withInlineBatchDecision(this.request, { renames: { ...this.request.renames, [key]: name } });
     }
 
     programSlot(itemId: string, nodeId: string, slot: number): void {
@@ -170,82 +208,44 @@ export class PackageBatchImportWorkflow {
         }
         const key = batchDecisionKey(itemId, nodeId);
         if (this.request.programSlots[key] === slot) return;
-        this.request = {
-            ...this.request,
+        this.request = withInlineBatchDecision(this.request, {
             programSlots: { ...this.request.programSlots, [key]: slot },
-            hasUnvalidatedChanges: true,
-        };
+        });
     }
 
     programStart(placementId: string, start: number): void {
-        const request = this.request;
-        if (!request || request.status !== 'ready' || !Number.isInteger(start)) return;
-        const placement = request.plan?.programSlotPlacements.find(
-            (candidate) => candidate.placementId === placementId,
-        );
-        if (
-            !placement ||
-            placement.mode !== 'CONTIGUOUS' ||
-            start < 1 ||
-            start + placement.requiredSlotCount - 1 > 128
-        ) {
-            return;
-        }
-        const selectedItems = request.items.filter((item) => item.selected);
-        const programSlots = { ...request.programSlots };
-        for (const [offset, mapping] of placement.mappings.entries()) {
-            const item = selectedItems[mapping.packageIndex];
-            if (item) programSlots[batchDecisionKey(item.id, mapping.nodeId)] = start + offset;
-        }
-        this.request = { ...request, programSlots, hasUnvalidatedChanges: true };
+        if (!this.request) return;
+        const updated = applyProgramStartToRequest(this.request, placementId, start);
+        if (updated) this.request = updated;
     }
 
     setSelected(itemId: string, selected: boolean): void {
         if (!this.request || this.request.status !== 'ready') return;
-        const item = this.request.items.find((candidate) => candidate.id === itemId);
-        if (!item || item.selected === selected) return;
-        const items = this.request.items.map((candidate) =>
-            candidate.id === itemId ? { ...candidate, selected } : candidate,
-        );
-        this.request = {
-            ...this.request,
-            items,
-            destinationStrategy:
-                this.request.destinationStrategy === 'separate' &&
-                !separateVolumesAvailable(items.filter((entry) => entry.selected))
-                    ? 'shared'
-                    : this.request.destinationStrategy,
-            hasUnvalidatedChanges: true,
-            error: '',
-        };
+        const index = this.request.items.findIndex((candidate) => candidate.id === itemId);
+        if (index < 0) return;
+        const item = this.request.items[index]!;
+        if (item.selected === selected) return;
+        const items = this.request.items.slice();
+        items[index] = { ...item, selected };
+        this.request = applySelectionToRequest(this.request, items);
     }
 
     setAllSelected(selected: boolean): void {
         if (!this.request || this.request.status !== 'ready') return;
         if (this.request.items.every((item) => item.selected === selected)) return;
-        const items = this.request.items.map((item) => ({ ...item, selected }));
-        this.request = {
-            ...this.request,
-            items,
-            destinationStrategy:
-                this.request.destinationStrategy === 'separate' &&
-                !separateVolumesAvailable(items.filter((entry) => entry.selected))
-                    ? 'shared'
-                    : this.request.destinationStrategy,
-            hasUnvalidatedChanges: true,
-            error: '',
-        };
+        this.request = applySelectionToRequest(
+            this.request,
+            this.request.items.map((item) => ({ ...item, selected })),
+        );
     }
 
     opaqueSequenceAction(itemId: string, nodeId: string, action: PackageOpaqueSequenceDecision['action']): void {
         if (!this.request || this.request.status !== 'ready') return;
         const key = batchDecisionKey(itemId, nodeId);
         if (this.request.opaqueSequenceActions[key] === action) return;
-        this.request = {
-            ...this.request,
+        this.request = withInlineBatchDecision(this.request, {
             opaqueSequenceActions: { ...this.request.opaqueSequenceActions, [key]: action },
-            hasUnvalidatedChanges: true,
-        };
+        });
     }
 
     destinationName(itemId: string): string {
@@ -269,6 +269,7 @@ export class PackageBatchImportWorkflow {
             this.request = {
                 ...this.request,
                 error: `Select at most ${maximumBatchPackages} packages at once`,
+                errorStage: 'choosing',
             };
             return;
         }
@@ -279,57 +280,71 @@ export class PackageBatchImportWorkflow {
 
     async chooseLocal(closeOnCancel = false): Promise<void> {
         if (!this.request || !this.dependencies.isDesktop) return;
+        let activeGeneration = this.generation;
         try {
             const paths = await selectLocalPackages(this.dependencies.pickerHistory.lastImportedLocalPath);
             if (!paths.length) {
-                if (closeOnCancel) await this.close();
+                if (closeOnCancel && activeGeneration === this.generation) await this.close();
                 return;
             }
-            if (!this.request) return;
+            if (!this.request || activeGeneration !== this.generation) return;
             if (paths.length > maximumBatchPackages) {
                 this.request = {
                     ...this.request,
                     error: `Select at most ${maximumBatchPackages} packages at once`,
+                    errorStage: 'choosing',
                 };
                 return;
             }
-            await this.stageSources(paths.length, (signal, progress) =>
+            activeGeneration = ++this.generation;
+            await this.stageSources(activeGeneration, paths.length, (signal, progress) =>
                 uploadLocalPackageSources(this.dependencies.transport, paths, signal, { progress }),
             );
         } catch (error) {
-            if (!this.request) return;
+            if (!this.request || activeGeneration !== this.generation) return;
             reportError('Import local packages failed', error);
-            this.request = { ...this.request, status: 'choosing', error: userFacingMessage(error) };
+            this.request = {
+                ...this.request,
+                status: this.request.items.length > 0 ? 'ready' : 'choosing',
+                error: userFacingMessage(error),
+                errorStage: 'choosing',
+            };
         }
     }
 
     async requestDroppedFiles(files: ClientUploadSource[], item: DiskTreeItem | null): Promise<void> {
-        if (!this.dropAvailable() || files.length === 0) return;
+        if (!this.dropAvailable() || files.length === 0 || this.request?.status === 'applying') return;
         this.open(item);
+        if (!this.request) return;
         if (files.length > maximumBatchPackages) {
             this.request = {
-                ...this.request!,
+                ...this.request,
                 canChangeSources: false,
                 error: `Drop at most ${maximumBatchPackages} packages at once`,
+                errorStage: 'choosing',
             };
             return;
         }
-        this.request = {
-            ...this.request!,
-            canChangeSources: false,
-        };
+        this.request = { ...this.request, canChangeSources: false };
+        const generation = ++this.generation;
         try {
-            await this.stageSources(files.length, (signal, progress) =>
+            await this.stageSources(generation, files.length, (signal, progress) =>
                 uploadDroppedPackageSources(this.dependencies.transport, files, signal, { progress }),
             );
         } catch (error) {
-            if (this.request) {
-                this.request = { ...this.request, status: 'choosing', error: userFacingMessage(error) };
+            if (this.request && generation === this.generation) {
+                this.request = {
+                    ...this.request,
+                    status: this.request.items.length > 0 ? 'ready' : 'choosing',
+                    error: userFacingMessage(error),
+                    errorStage: 'choosing',
+                };
             }
         }
     }
 
     private async stageSources(
+        generation: number,
         totalFiles: number,
         load: (
             signal: AbortSignal,
@@ -340,7 +355,6 @@ export class PackageBatchImportWorkflow {
         const controller = new AbortController();
         this.abortController?.abort();
         this.abortController = controller;
-        const generation = ++this.generation;
         let staged: BatchPackageSource[] = [];
         this.request = {
             ...this.request,
@@ -349,6 +363,7 @@ export class PackageBatchImportWorkflow {
             completedFiles: 0,
             progress: 0,
             error: '',
+            errorStage: null,
         };
         try {
             staged = await load(controller.signal, (completedFiles, currentProgress) => {
@@ -370,19 +385,21 @@ export class PackageBatchImportWorkflow {
 
     async replan(): Promise<void> {
         const request = this.request;
-        if (!request?.items.some((item) => item.selected) || request.status === 'applying') return;
-        const selectedItemIds = request.items.filter((item) => item.selected).map((item) => item.id);
-        const canReplacePlan =
-            request.plan !== null &&
-            selectedItemIds.length === this.plannedItemIds.length &&
-            selectedItemIds.every((itemId, index) => itemId === this.plannedItemIds[index]);
+        const selectedItems = request?.items.filter((item) => item.selected) ?? [];
+        if (!request || selectedItems.length === 0 || request.status === 'applying') return;
+        const selectionKey = batchSelectionPlanKey(
+            request.stagedConvertWithMossOrigin,
+            request.destinationStrategy,
+            selectedItems,
+        );
+        const canReplacePlan = request.plan !== null && selectionKey === this.plannedSelectionKey;
         const generation = ++this.generation;
         if (!canReplacePlan && request.plan) {
-            this.request = { ...request, status: 'planning', error: '' };
+            this.request = { ...request, status: 'planning', error: '', errorStage: null };
             await this.releasePlan(request.plan);
             if (generation !== this.generation || !this.request) return;
-            this.request = { ...this.request, plan: null };
-            this.plannedItemIds = [];
+            this.request = { ...this.request, plan: null, plannedPackages: [], plannedSelectionKey: null };
+            this.plannedSelectionKey = null;
         }
         await this.plan(generation, canReplacePlan ? request.plan?.planToken : undefined);
     }
@@ -403,12 +420,14 @@ export class PackageBatchImportWorkflow {
         }
         const generation = ++this.generation;
         let resourcesReleased = false;
-        this.request = { ...request, status: 'applying', error: '' };
+        this.request = { ...request, status: 'applying', error: '', errorStage: null };
         this.dependencies.setStatus(`Importing ${selectedItems.length} packages`);
         try {
             const capacityPolicy = await this.completion.capacity.review(async () => request.plan!.capacity);
             if (!capacityPolicy) {
-                this.request = { ...request, status: 'ready' };
+                if (generation === this.generation && this.request) {
+                    this.request = { ...this.request, status: 'ready' };
+                }
                 return;
             }
             await this.dependencies.invalidateSession(sessionId);
@@ -425,6 +444,7 @@ export class PackageBatchImportWorkflow {
                     if (!resourcesReleased) {
                         for (const item of request.items) await this.releaseUpload(item.upload);
                         await this.releasePlan(request.plan);
+                        await this.releaseStagedImport(request.stagedConvertWithMossOrigin?.stagedImportId ?? null);
                         resourcesReleased = true;
                     }
                     await this.dependencies.refreshSession({
@@ -442,7 +462,7 @@ export class PackageBatchImportWorkflow {
             const message = userFacingMessage(error);
             this.dependencies.setStatus(message);
             if (generation === this.generation && this.request) {
-                this.request = { ...this.request, status: 'ready', error: message };
+                this.request = { ...this.request, status: 'ready', error: message, errorStage: 'apply' };
             }
         }
     }
@@ -453,14 +473,8 @@ export class PackageBatchImportWorkflow {
 
     private async recoverStalePlan(request: PackageBatchImportRequest, generation: number): Promise<void> {
         if (generation !== this.generation || !this.request) return;
-        this.request = {
-            ...request,
-            plan: null,
-            hasUnvalidatedChanges: true,
-            status: 'planning',
-            error: '',
-        };
-        this.plannedItemIds = [];
+        this.request = resetStaleBatchPlanRequest(request);
+        this.plannedSelectionKey = null;
         await this.releasePlan(request.plan);
         try {
             await this.dependencies.refreshSession({ partitionIndex: request.destinationPartitionIndex! });
@@ -470,7 +484,7 @@ export class PackageBatchImportWorkflow {
         } catch (error) {
             if (generation !== this.generation || !this.request) return;
             const message = userFacingMessage(error);
-            this.request = { ...this.request, status: 'ready', error: message };
+            this.request = { ...this.request, status: 'ready', error: message, errorStage: 'review' };
             this.dependencies.setStatus(message);
         }
     }
@@ -489,8 +503,14 @@ export class PackageBatchImportWorkflow {
             return;
         }
         const error = this.completion.message;
-        if (this.completion.phase === 'idle') this.completion.reset();
-        this.request = { ...this.request, status: this.completion.phase === 'idle' ? 'ready' : 'applying', error };
+        const phase = this.completion.phase;
+        if (phase === 'idle') this.completion.reset();
+        this.request = {
+            ...this.request,
+            status: phase === 'idle' ? 'ready' : 'applying',
+            error,
+            errorStage: error ? 'apply' : null,
+        };
         this.dependencies.setStatus(error);
     }
 
@@ -502,9 +522,10 @@ export class PackageBatchImportWorkflow {
         this.abortController?.abort();
         this.abortController = null;
         if (!request) return;
-        this.plannedItemIds = [];
+        this.plannedSelectionKey = null;
         await this.releasePlan(request.plan);
         await Promise.all(request.items.map((item) => this.releaseUpload(item.upload)));
+        await this.releaseStagedImport(request.stagedConvertWithMossOrigin?.stagedImportId ?? null);
     }
 
     private async loadSources(sources: BatchPackageSource[], existingGeneration?: number): Promise<void> {
@@ -512,23 +533,9 @@ export class PackageBatchImportWorkflow {
         const previous = this.request;
         await this.releasePlan(previous.plan);
         await Promise.all(previous.items.map((item) => this.releaseUpload(item.upload)));
-        this.plannedItemIds = [];
+        this.plannedSelectionKey = null;
         const generation = existingGeneration ?? ++this.generation;
-        this.request = {
-            ...previous,
-            items: [],
-            plan: null,
-            volumeNames: {},
-            renames: {},
-            programSlots: {},
-            opaqueSequenceActions: {},
-            hasUnvalidatedChanges: false,
-            status: 'loading',
-            completedFiles: 0,
-            totalFiles: sources.length,
-            progress: 0,
-            error: '',
-        };
+        this.request = createLoadingBatchRequest(previous, sources.length);
         const items: BatchPackageItem[] = [];
         try {
             for (const [index, source] of sources.entries()) {
@@ -536,7 +543,12 @@ export class PackageBatchImportWorkflow {
                 if (!inspection.valid) {
                     throw new Error(`${source.sourceName} is not a valid portable package or A3K archive`);
                 }
-                items.push({ ...source, id: `batch-${generation}-${index}`, selected: true, inspection });
+                items.push({
+                    ...source,
+                    id: `batch-${generation}-${index}`,
+                    selected: true,
+                    summary: packageSummaryFromInspection(inspection),
+                });
                 if (generation !== this.generation || !this.request) {
                     await Promise.all(sources.map((item) => this.releaseUpload(item.upload)));
                     return;
@@ -554,7 +566,13 @@ export class PackageBatchImportWorkflow {
             await Promise.all(sources.map((item) => this.releaseUpload(item.upload)));
             if (generation !== this.generation || !this.request) return;
             reportError('Inspect package batch failed', error);
-            this.request = { ...this.request, items: [], status: 'choosing', error: userFacingMessage(error) };
+            this.request = {
+                ...this.request,
+                items: [],
+                status: 'choosing',
+                error: userFacingMessage(error),
+                errorStage: 'choosing',
+            };
         }
     }
 
@@ -564,7 +582,12 @@ export class PackageBatchImportWorkflow {
             if (automaticPlanToken) await this.planOnce(generation, automaticPlanToken, false);
         } catch (error) {
             if (generation === this.generation && this.request) {
-                this.request = { ...this.request, status: 'ready', error: userFacingMessage(error) };
+                this.request = {
+                    ...this.request,
+                    status: 'ready',
+                    error: userFacingMessage(error),
+                    errorStage: 'review',
+                };
             }
         }
     }
@@ -577,18 +600,26 @@ export class PackageBatchImportWorkflow {
         const request = this.request;
         const sessionId = this.dependencies.sessionId();
         const selectedItems = request?.items.filter((item) => item.selected) ?? [];
-        const arguments_ = request ? batchPlanArguments(request, selectedItems) : null;
-        if (!request || selectedItems.length === 0 || sessionId === null || !arguments_) {
+        const planTargets = request
+            ? buildPlannedBatchTargets(request.stagedConvertWithMossOrigin, request.destinationStrategy, selectedItems)
+            : [];
+        const arguments_ = request ? batchPlanArguments(request, planTargets) : null;
+        if (!request || planTargets.length === 0 || sessionId === null || !arguments_) {
             if (request && generation === this.generation) {
                 this.request = { ...request, status: 'ready', hasUnvalidatedChanges: true };
             }
             return null;
         }
         if (generation !== this.generation) return null;
-        this.request = { ...request, status: 'planning', error: '' };
+        const selectionKey = batchSelectionPlanKey(
+            request.stagedConvertWithMossOrigin,
+            request.destinationStrategy,
+            selectedItems,
+        );
+        this.request = { ...request, status: 'planning', error: '', errorStage: null };
         const plan = await this.dependencies.transport.planImagePackageImport(
             sessionId,
-            selectedItems.map((item) => item.source),
+            planTargets.map((item) => item.source),
             arguments_.destination,
             arguments_.renames,
             arguments_.programSlotAssignments,
@@ -600,25 +631,16 @@ export class PackageBatchImportWorkflow {
             await this.releasePlan(plan);
             return null;
         }
-        const merged = mergeBatchPlanSuggestions(request, selectedItems, plan);
-        const checkSuggestedProgramSlots =
-            allowAutomaticProgramSlotCheck &&
-            merged.suggestedSlotsAdded &&
-            plan.programSlotPlacements.some(
-                (placement) => !placement.applied && placement.mode !== 'UNAVAILABLE' && placement.mappings.length > 0,
-            );
-        this.request = {
-            ...this.request,
+        const applied = applyBatchPlanResult(
+            this.request,
+            planTargets,
+            selectionKey,
             plan,
-            volumeNames: merged.volumeNames,
-            renames: merged.renames,
-            programSlots: merged.programSlots,
-            hasUnvalidatedChanges: merged.suggestedSlotsAdded,
-            status: checkSuggestedProgramSlots ? 'planning' : 'ready',
-            error: '',
-        };
-        this.plannedItemIds = selectedItems.map((item) => item.id);
-        return checkSuggestedProgramSlots ? plan.planToken : null;
+            allowAutomaticProgramSlotCheck,
+        );
+        this.request = applied.request;
+        this.plannedSelectionKey = selectionKey;
+        return applied.automaticPlanToken;
     }
 
     private updateDestination(
@@ -632,19 +654,9 @@ export class PackageBatchImportWorkflow {
         const request = this.request;
         if (!request || request.status === 'applying') return;
         const previousPlan = request.plan;
-        const next = {
-            ...request,
-            ...update,
-            plan: null,
-            renames: {},
-            programSlots: {},
-            hasUnvalidatedChanges: true,
-            status: request.items.length > 0 ? ('ready' as const) : request.status,
-            error: '',
-        };
         ++this.generation;
-        this.plannedItemIds = [];
-        this.request = next;
+        this.plannedSelectionKey = null;
+        this.request = applyDestinationUpdateToRequest(request, update);
         void this.releasePlan(previousPlan);
     }
 
@@ -659,5 +671,11 @@ export class PackageBatchImportWorkflow {
 
     private async releaseUpload(upload: ClientUploadLocation | null): Promise<void> {
         if (upload) await this.dependencies.transport.releaseClientUpload(upload).catch(() => undefined);
+    }
+
+    private async releaseStagedImport(stagedImportId: string | null): Promise<void> {
+        if (stagedImportId) {
+            await this.dependencies.transport.releaseConvertWithMossStagedImport(stagedImportId).catch(() => undefined);
+        }
     }
 }

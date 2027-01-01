@@ -201,10 +201,12 @@ export function aSeriesMapping(
     ).length;
     const pending = members.length - documents.length;
     const currentOwner = () => (isBank ? document : (byId.get(document.previewMemberId ?? '') ?? selected));
+    const canUndo = isBank ? state.canUndo : workflow.members.canUndo(document, selected);
+    const canRedo = isBank ? state.canRedo : workflow.members.canRedo(document, selected);
     return {
         ...actions(owner ?? document, workflow),
-        undo: () => currentOwner()?.draft.undo(),
-        redo: () => currentOwner()?.draft.redo(),
+        undo: () => (isBank ? currentOwner()?.draft.undo() : workflow.members!.undo(document, currentOwner())),
+        redo: () => (isBank ? currentOwner()?.draft.redo() : workflow.members!.redo(document, currentOwner())),
         fingerprint: mappingFingerprint([document, ...documents]),
         data: {
             ...state,
@@ -237,6 +239,8 @@ export function aSeriesMapping(
                         limits: targetLimits,
                         editableAxes: targetAxes,
                         editable: targetState.editable && !!targetLimits && (targetAxes.keys || targetAxes.velocity),
+                        canUndo: isBank ? targetState.canUndo : workflow.members!.canUndo(document, sample),
+                        canRedo: isBank ? targetState.canRedo : workflow.members!.canRedo(document, sample),
                         canSave: isBank ? targetState.canSave : workflow.members!.canSave(document),
                         canDiscard: isBank ? targetState.canDiscard : !workflow.locked && changed.length > 0,
                     },
@@ -255,6 +259,8 @@ export function aSeriesMapping(
                   }))
                 : [],
             editable: state.editable && !!selected && !!limits && (axes.keys || axes.velocity),
+            canUndo,
+            canRedo,
             canSave: isBank ? state.canSave : workflow.members.canSave(document),
             canDiscard: isBank ? state.canDiscard : !workflow.locked && changed.length > 0,
             status:
@@ -269,8 +275,14 @@ export function aSeriesMapping(
         patch: (range, boundaries, id = index) => {
             const sample = byId.get(members[id]?.id ?? '');
             if (!sample) throw new Error('This member is no longer available.');
-            if (isBank) bank.member = { ...sample.draft.storedValues };
-            (isBank ? document : sample).draft.patch(sampleMappingPatch(range, boundaries));
+            if (isBank) {
+                bank.member = { ...sample.draft.storedValues };
+                document.draft.patch(sampleMappingPatch(range, boundaries));
+                return;
+            }
+            const before = sample.draft.revision;
+            sample.draft.patch(sampleMappingPatch(range, boundaries));
+            if (sample.draft.revision !== before) workflow.members!.recordEdit(document, sample);
         },
         inherit: (boundary) => bank.clearOverride(rangeParameters[boundary]),
         save: () => (isBank ? workflow.save(document) : workflow.members!.save(document)),

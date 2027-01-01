@@ -1,5 +1,8 @@
 #include "axklib/server/job_json.hpp"
 
+#include <string>
+#include <vector>
+
 namespace {
 
 using Json = nlohmann::json;
@@ -11,6 +14,24 @@ Json progress_json(const std::optional<axk::app::JobProgress> &progress) {
             {"completed", progress->completed},
             {"total", progress->total ? Json(*progress->total) : Json(nullptr)},
             {"message", progress->message}};
+}
+
+Json output_lines_json(const std::vector<axk::app::JobOutputLine> &lines) {
+    Json result = Json::array();
+    for (const auto &line : lines) {
+        result.push_back({{"lineNumber", line.line_number},
+                          {"stream", std::string{axk::app::job_output_stream_name(line.stream)}},
+                          {"text", line.text}});
+    }
+    return result;
+}
+
+Json output_snapshot_json(const std::optional<axk::app::JobOutputSnapshot> &output) {
+    if (!output)
+        return nullptr;
+    return {{"lines", output_lines_json(output->lines)},
+            {"totalLineCount", output->total_line_count},
+            {"truncated", output->truncated}};
 }
 
 Json error_json(const std::optional<axk::app::Error> &error) {
@@ -42,7 +63,8 @@ nlohmann::json axk::server::job_snapshot_json(const app::JobSnapshot &snapshot) 
             {"latestSequence", snapshot.latest_sequence},
             {"progress", progress_json(snapshot.progress)},
             {"result", snapshot.result ? *snapshot.result : Json(nullptr)},
-            {"error", error_json(snapshot.error)}};
+            {"error", error_json(snapshot.error)},
+            {"output", output_snapshot_json(snapshot.output)}};
 }
 
 nlohmann::json axk::server::job_event_json(const app::JobEvent &event) {
@@ -55,5 +77,6 @@ nlohmann::json axk::server::job_event_json(const app::JobEvent &event) {
             {"timestampUnixMs", event.timestamp_unix_ms},
             {"state", app::job_state_name(event.state)},
             {"progress", progress_json(event.progress)},
+            {"outputLines", output_lines_json(event.output_lines)},
             {"jobUrl", "/api/v1/jobs/" + event.job_id}};
 }

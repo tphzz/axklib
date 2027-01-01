@@ -16,8 +16,8 @@
 #include "axklib/sample_bank_overrides.hpp"
 #include "axklib/sample_storage.hpp"
 #include "axklib/sampler_model.hpp"
+#include "axklib/sdk/diagnostics.hpp"
 #include "axklib/sequence.hpp"
-#include "axklib/tx16w.hpp"
 #include "axklib/types.hpp"
 #include "axklib/volume_capacity.hpp"
 #include "axklib/writer.hpp"
@@ -261,13 +261,6 @@ struct RepairObjectPlacementsOperation {
     std::vector<SfsId> object_sfs_ids;
 };
 
-struct ImportTx16wDiskSetOperation {
-    PartitionSelector partition;
-    std::string volume_name;
-    std::vector<std::filesystem::path> disk_paths;
-    tx16w::ImportMode import_mode{tx16w::ImportMode::hierarchy};
-};
-
 struct ProgramAssignmentEdit {
     std::optional<std::size_t> retain_ordinal;
     std::optional<ProgramAssignmentSpec> assignment;
@@ -299,11 +292,11 @@ using AlterationOperationData =
                  AssignSampleBankMembersOperation, RenameSampleBankOperation, DeleteProgramOperation,
                  InsertProgramOperation, RenameProgramOperation, DeleteSequenceOperation, InsertSequenceOperation,
                  RenameSequenceOperation, RenameVolumeOperation, RenamePartitionOperation,
-                 RepairObjectPlacementsOperation, ImportTx16wDiskSetOperation, ClearProgramAssignmentsOperation,
-                 UpdateProgramParametersOperation, UpdateSampleBankParametersOperation,
-                 UpdateWaveDataParametersOperation, ReplaceProgramAssignmentsOperation, RetargetSampleWaveDataOperation,
-                 DuplicateSampleOperation, ConvertSampleFormatOperation, ConvertSampleBankFormatOperation,
-                 UpdateSampleBankOverridesOperation, ConvertProgramFormatOperation>;
+                 RepairObjectPlacementsOperation, ClearProgramAssignmentsOperation, UpdateProgramParametersOperation,
+                 UpdateSampleBankParametersOperation, UpdateWaveDataParametersOperation,
+                 ReplaceProgramAssignmentsOperation, RetargetSampleWaveDataOperation, DuplicateSampleOperation,
+                 ConvertSampleFormatOperation, ConvertSampleBankFormatOperation, UpdateSampleBankOverridesOperation,
+                 ConvertProgramFormatOperation>;
 
 struct AlterationOperation {
     std::string id;
@@ -374,11 +367,11 @@ AXK_AUDIO_API Result<AlterationManifest> load_alteration_manifest(const std::fil
 AXK_AUDIO_API Result<AlterationResult>
 alter_hds(const std::filesystem::path &source_path, const AlterationManifest &manifest,
           const std::filesystem::path &output_path, const CancellationToken &cancellation = {},
-          ProgressSink *progress = nullptr, bool overwrite = false, const VolumeCapacityPolicy &capacity_policy = {});
-AXK_AUDIO_API Result<AlterationInspection> inspect_hds_alteration(const std::filesystem::path &source_path,
-                                                                  const AlterationManifest &manifest,
-                                                                  const CancellationToken &cancellation = {},
-                                                                  ProgressSink *progress = nullptr,
-                                                                  const VolumeCapacityPolicy &capacity_policy = {});
+          ProgressSink *progress = nullptr, bool overwrite = false, const VolumeCapacityPolicy &capacity_policy = {},
+          diagnostic_sink *diagnostics = nullptr);
+AXK_AUDIO_API Result<AlterationInspection>
+inspect_hds_alteration(const std::filesystem::path &source_path, const AlterationManifest &manifest,
+                       const CancellationToken &cancellation = {}, ProgressSink *progress = nullptr,
+                       const VolumeCapacityPolicy &capacity_policy = {}, diagnostic_sink *diagnostics = nullptr);
 
 } // namespace axk

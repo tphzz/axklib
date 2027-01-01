@@ -1,6 +1,11 @@
 import type { DiskTreeItem } from './types';
 import type { ObjectEditingTransport } from './objectEditing';
 import type { ImportMutationTransport } from './importCapacity';
+import type { ConversionTransport } from './conversions';
+import type { JobOutputLine, JobOutputSnapshot } from './jobOutput';
+export type * from './jobOutput';
+import type { ConvertWithMossTransport } from './convertWithMoss';
+export type * from './convertWithMoss';
 import type { HardDiskCreationProfile, HardDiskCreationProfileId } from './hardDiskCreation';
 export type * from './hardDiskCreation';
 import type { FilesystemTransport } from './filesystem';
@@ -14,6 +19,7 @@ import type {
     FileLocation,
     ImageLocation,
     InputFileLocation,
+    PackageImportSourceLocation,
     SandboxRoot,
     ClientUploadLocation,
     UploadKind,
@@ -36,7 +42,12 @@ export interface ValidationSummary {
 
 export interface OpenedImage {
     sessionId: number;
+    activeSourceMemberId: string;
     revision: number;
+    sources: components['schemas']['ImageSourceMember'][];
+    documents: NativeDocumentSummary[];
+    documentId: string | null;
+    discovery: components['schemas']['ImageDocumentDiscovery'];
     companionSources: ImageLocation[];
     floppySet: FloppySetSummary | null;
     tree: DiskTreeItem[];
@@ -69,6 +80,7 @@ export type VolumeImportDestination =
 
 export interface AllocationMapReference {
     imageId: string;
+    sourceMemberId: string;
     revision: number;
 }
 
@@ -223,7 +235,9 @@ export type RelationshipQuality = 'KNOWN' | 'LIKELY' | 'TENTATIVE' | 'UNKNOWN';
 export type SystemProgramContext = components['schemas']['SystemProgramContext'];
 export type SystemProgramContexts = components['schemas']['SystemProgramContexts'];
 export type SystemProgramPart = components['schemas']['SystemProgramPart'];
-export type ObjectDetail = components['schemas']['ImageObjectDetail'];
+export type ObjectDetail = import('../features/devices/a-series/types').ASeriesObjectDetail;
+export type NativeDocumentSummary = components['schemas']['ImageDocument'];
+export type NativeObjectDetail = components['schemas']['ImageObjectDetail'];
 
 export interface SamplerRelationship {
     id: string;
@@ -281,7 +295,7 @@ export interface SamplerObject {
         }[];
     };
 }
-type ApiPreviewEnvelope = components['schemas']['ImagePreviewResponse']['data'];
+type ApiPreviewEnvelope = components['schemas']['ImageWaveformPreview'];
 type ApiPreviewLane = components['schemas']['ImagePreviewLane'];
 export interface PreviewEnvelope extends Omit<ApiPreviewEnvelope, 'lanes'> {
     lanes: readonly PreviewLane[];
@@ -289,31 +303,10 @@ export interface PreviewEnvelope extends Omit<ApiPreviewEnvelope, 'lanes'> {
 export interface PreviewLane extends Omit<ApiPreviewLane, 'bins'> {
     bins: readonly components['schemas']['ImagePreviewBin'][];
 }
-export interface AuditionLaneDescriptor {
-    role: 'MONO' | 'LEFT' | 'RIGHT';
-    sourceObjectId: string;
-    sampleRate: number;
-    sampleWidthBytes: number;
-    frameCount: number;
-    wavSizeBytes: number;
-    contentOffsetBytes: number;
-    loopStartFrame: number;
-    loopLengthFrames: number;
-}
-
-export interface AuditionClipDescriptor {
-    objectId: string;
-    loopMode: number;
-    loopModeLabel: string;
-    warnings: string[];
-    lanes: AuditionLaneDescriptor[];
-}
-
-export interface AuditionBundleDescriptor {
-    auditionId: string;
-    contentSizeBytes: number;
-    clips: AuditionClipDescriptor[];
-}
+export type AudioIdentity = Pick<components['schemas']['AuditionBundle'], 'imageId' | 'documentId' | 'revision'>;
+export type AuditionLaneDescriptor = components['schemas']['AuditionLane'];
+export type AuditionClipDescriptor = components['schemas']['AuditionClip'];
+export type AuditionBundleDescriptor = components['schemas']['AuditionBundle'];
 
 export interface PlanSummary {
     partitionCount: number;
@@ -325,9 +318,12 @@ export interface PlanSummary {
 
 export interface JobState {
     jobId: number;
+    serverJobId?: string;
     kind: string;
     status: 'queued' | 'running' | 'cancelling' | 'cancelled' | 'failed' | 'completed';
     progress?: { phase: number; completed: number; total?: number; label: string; outputPath?: string };
+    outputLines?: JobOutputLine[];
+    output?: JobOutputSnapshot | null;
     result?: unknown;
     error?: string;
     errorCode?: string;
@@ -356,6 +352,12 @@ export type ImageSessionVolumePackageExportDestination =
 export type ImageSessionVolumePackageExportInspection =
     components['schemas']['ImageSessionVolumePackageExportInspection'];
 export type ImageSessionVolumePackageExportResult = components['schemas']['ImageSessionVolumePackageExportResult'];
+export interface ImageSessionVolumePackageExportTarget {
+    readonly imageId: string;
+    readonly documentId: string;
+    readonly scopeId: string;
+    readonly expectedRevision: number;
+}
 export type ImageSessionAudioExportDestination = components['schemas']['ImageSessionAudioExportDestination'];
 export type ImageSessionAudioExportInspection = components['schemas']['ImageSessionAudioExportInspection'];
 export type ImageSessionAudioExportResult = components['schemas']['ImageSessionAudioExportResult'];
@@ -432,9 +434,7 @@ export interface AudioImportTarget {
     partitionIndex: number;
     volumeName: string;
 }
-
 export type { AudioImportGrouping, AudioImportOptions } from './audioImportOptions';
-
 export interface SampleBankCreation {
     sampleFormat: import('./aSeriesPreferences.svelte').KnownSampleFormat;
     partitionIndex: number;
@@ -442,29 +442,27 @@ export interface SampleBankCreation {
     sampleBankName: string;
     sampleNames: string[];
 }
-
 export interface SampleBankAssignment {
     partitionIndex: number;
     volumeName: string;
     sampleBankName: string;
     sampleNames: string[];
 }
-
 export interface SequenceImportItem {
     source: InputFileLocation;
     sequenceName: string;
 }
-
 export type MidiInspection = components['schemas']['MidiInspection'];
-export type Tx16wImportInspection = components['schemas']['ImageSessionTx16wImportInspection'];
-export type Tx16wImportMode = Tx16wImportInspection['importMode'];
+export type Tx16wImportMode = 'HIERARCHY' | 'WAVE_DATA_ONLY';
 export type SequenceSystemExclusivePolicy = 'exclude' | 'preserve';
-
 export type ConnectionMode = 'local' | 'remote' | 'unavailable';
-
 export interface ImageOpenOptions {
     signal?: AbortSignal;
     onUpdate?: (job: JobState) => void;
+    preserveDeviceSessionOnFailure?: boolean;
+}
+export interface CloseImageOptions {
+    releaseDeviceSession?: boolean;
 }
 
 export interface ImageTransport
@@ -474,17 +472,30 @@ export interface ImageTransport
         Su700Transport,
         FloppyTransport,
         ObjectEditingTransport,
-        ImportMutationTransport {
+        ImportMutationTransport,
+        ConversionTransport,
+        ConvertWithMossTransport {
     readonly storageMode: 'server' | 'unavailable';
     readonly connectionMode: ConnectionMode;
     readonly supportsClientUploads: boolean;
+    readonly devices?: import('./httpDevices').DeviceService;
     sandboxRoots(): Promise<SandboxRoot[]>;
     sandboxDirectory(directory: DirectoryRef, cursor?: string): Promise<DirectoryListing>;
-    inspectSandboxMediaSource(directory: DirectoryRef): Promise<'AXK_OBJECT_DIRECTORY' | null>;
+    inspectSandboxMediaSource(directory: DirectoryRef): Promise<'DIRECTORY' | null>;
     createSandboxDirectory(parent: DirectoryRef, name: string): Promise<void>;
     renameSandboxEntry(entry: FileRef, name: string): Promise<void>;
     deleteSandboxEntry(entry: FileRef): Promise<void>;
-    openImage(source: ImageLocation, options?: ImageOpenOptions): Promise<OpenedImage>;
+    openImage(sources: ImageLocation[], options?: ImageOpenOptions): Promise<OpenedImage>;
+    selectDocument(
+        sessionId: number,
+        documentId: string | null | undefined,
+        sourceMemberId?: string,
+    ): Promise<OpenedImage>;
+    resolveDocuments(sessionId: number, selectedFormats: string[]): Promise<OpenedImage>;
+    nativeContent(sessionId: number): Promise<components['schemas']['ImageContentItem'][]>;
+    nativeObjects(sessionId: number): Promise<components['schemas']['ImageObjectItem'][]>;
+    nativeRelationships(sessionId: number): Promise<components['schemas']['ImageRelationshipItem'][]>;
+    nativeObjectDetail(sessionId: number, objectId: string): Promise<NativeObjectDetail>;
     keepImageAlive(sessionId: number): Promise<void>;
     refreshImage(sessionId: number): Promise<OpenedImage>;
     attachCompanions(sessionId: number, selection: CompanionSelection): Promise<OpenedImage>;
@@ -500,7 +511,7 @@ export interface ImageTransport
     ): Promise<RelationshipPage>;
     systemProgramContexts(sessionId: number, partitionIndex: number): Promise<SystemProgramContexts>;
     allocationMapReference(sessionId: number): Promise<AllocationMapReference>;
-    closeImage(sessionId: number): Promise<void>;
+    closeImage(sessionId: number, options?: CloseImageOptions): Promise<void>;
     startVolumeMutations(sessionId: number, mutations: VolumeMutation[]): Promise<JobState>;
     startPartitionMutation(sessionId: number, mutation: PartitionMutation): Promise<JobState>;
     startObjectRename(sessionId: number, mutation: ObjectRenameMutation): Promise<JobState>;
@@ -535,14 +546,23 @@ export interface ImageTransport
         contentScopeId: string,
         programs: ProgramGenerationSelection[],
     ): Promise<JobState>;
-    preview(sessionId: number, objectKey: string, binCount: number): Promise<PreviewEnvelope>;
+    audioIdentity(sessionId: number): AudioIdentity;
+    preview(
+        sessionId: number,
+        objectKey: string,
+        binCount: number,
+        options: import('./audioReadOptions').PreviewReadOptions,
+    ): Promise<PreviewEnvelope>;
     prepareAuditionBundle(
         sessionId: number,
         objectKeys: readonly string[],
-        signal?: AbortSignal,
-        storedPcm?: boolean,
+        options: import('./audioReadOptions').AuditionReadOptions,
     ): Promise<AuditionBundleDescriptor>;
-    readAuditionContent(auditionId: string, contentSizeBytes: number, signal?: AbortSignal): Promise<ArrayBuffer>;
+    readAuditionContent(
+        auditionId: string,
+        contentSizeBytes: number,
+        options: import('./audioReadOptions').AuditionContentOptions,
+    ): Promise<ArrayBuffer>;
     deleteAudition(auditionId: string): Promise<void>;
     uploadClientFile(
         file: ClientUploadSource,
@@ -554,12 +574,6 @@ export interface ImageTransport
     audioImportCapabilities(): Promise<AudioImportCapabilities>;
     inspectAudio(source: InputFileLocation, targetSampleRate?: number): Promise<AudioSourceInfo>;
     inspectMidi(source: InputFileLocation): Promise<MidiInspection>;
-    inspectTx16wDiskSet(
-        sessionId: number,
-        sources: InputFileLocation[],
-        target: AudioImportTarget,
-        importMode: Tx16wImportMode,
-    ): Promise<Tx16wImportInspection>;
     downloadFile(source: FileLocation): Promise<ClientDownload>;
     downloadDirectory(source: DirectoryLocation): Promise<ClientDownload>;
     inspectPackage(source: InputFileLocation, verify: boolean): Promise<PackageInspection>;
@@ -574,7 +588,7 @@ export interface ImageTransport
     startPackageImport(planToken: string): Promise<JobState>;
     planImagePackageImport(
         sessionId: number,
-        sources: InputFileLocation[],
+        sources: PackageImportSourceLocation[],
         destination: ImageSessionPackageImportDestination,
         renames?: PackageRename[],
         programSlotAssignments?: PackageProgramSlotAssignment[],
@@ -595,7 +609,7 @@ export interface ImageTransport
     ): Promise<ImageSessionVolumePackageExportInspection>;
     startImageVolumePackageExport(
         sessionId: number,
-        scopeId: string,
+        target: ImageSessionVolumePackageExportTarget,
         destination: ImageSessionVolumePackageExportDestination,
     ): Promise<JobState>;
     inspectImageVolumeFloppyExport(

@@ -12,6 +12,9 @@
         review?: () => Promise<void>;
     } = $props();
     const failed = $derived(['failed', 'unconfirmed', 'refresh-failed', 'write-failed'].includes(workflow.phase));
+    const needsReview = $derived(
+        ['choosing', 'picking', 'scanning', 'uploading', 'inspecting', 'dirty', 'failed'].includes(workflow.phase),
+    );
 </script>
 
 <footer class="dialog-footer">
@@ -38,18 +41,21 @@
                 >{['unconfirmed', 'checking'].includes(workflow.phase) ? 'Check status' : 'Refresh'}</button
             >
         {:else if workflow.phase !== 'warnings'}
-            <button
-                class="secondary-button"
-                type="button"
-                disabled={blocked || !workflow.canInspect}
-                onclick={() => void review()}>Review</button
-            >
-            <button
-                class="primary-button"
-                type="button"
-                disabled={blocked || !workflow.canSubmit}
-                onclick={() => void workflow.submit()}>Import</button
-            >
+            {#if needsReview}
+                <button
+                    class="primary-button"
+                    type="button"
+                    disabled={blocked || !workflow.canInspect}
+                    onclick={() => void review()}>Review to proceed</button
+                >
+            {:else}
+                <button
+                    class="primary-button"
+                    type="button"
+                    disabled={blocked || !workflow.canSubmit}
+                    onclick={() => void workflow.submit()}>Import</button
+                >
+            {/if}
         {/if}
     </div>
 </footer>

@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
+import { convertWithMossContextKey, type ConvertWithMossContext } from '../../features/convert-with-moss/state.svelte';
 import type { SamplerObject } from '../transport';
 import type { PackageExportSelectionState } from '../objectSelection';
 import type { PackageExportObject, SampleStructureItem, WaveDataItem } from '../types';
@@ -79,6 +80,28 @@ const noAuditionableSamples = {
 };
 
 describe('ContainedObjectWorkspace', () => {
+    it('uses the shared compact identity for the contained Wave Data lane', () => {
+        const wave = waveform('Wave with a long native name');
+        render(ContainedObjectWorkspace, {
+            ...callbacks,
+            ...noAuditionableSamples,
+            view: 'samples',
+            sampleBanks: [],
+            samples: [],
+            waveData: [wave],
+            activeSampleBankId: '',
+            activeSampleId: 'sample',
+            activeWaveDataId: '',
+            queries: { primary: '', secondary: '', tertiary: '' },
+        });
+        const row = screen.getByRole('button', { name: `Inspect ${wave.name}` });
+        const name = row.querySelector('strong')!;
+        const metadata = row.querySelector('small')!;
+        expect(name.parentElement?.parentElement).toBe(metadata.parentElement);
+        expect(name.title).toBe(wave.name);
+        expect(metadata.title).toBe(`${wave.note} · ${wave.duration}`);
+    });
+
     it('marks stereo Samples in both Sample collection contexts', () => {
         const bank = structure('SBAC', 'Pads');
         const stereo = structure('SBNK', 'Stereo Pad');
@@ -402,11 +425,14 @@ describe('ContainedObjectWorkspace', () => {
         expect(rowRule).toContain('border-bottom-color: rgb(61 68 72 / 72%)');
     });
 
-    it('distinguishes inspected rows from export-selected rows in every collection layout', () => {
-        expect(appStyles).toContain('.program-row.active:not(.selected)');
-        expect(appStyles).toContain('.sequence-row.active:not(.selected)');
-        expect(appStyles).toContain('.contained-row.active:not(.selected)');
-        expect(appStyles).toContain('.wave-data-row.active:not(.selected)');
+    it('distinguishes inspected rows from export-selected rows in specialized collection layouts', () => {
+        for (const name of ['sequence-row', 'contained-row', 'wave-data-row']) {
+            const active = appStyles.split(`.${name}.active {`)[1]?.split('}')[0];
+            const selected = appStyles.split(`.${name}.selected {`)[1]?.split('}')[0];
+            expect(active).toContain('var(--state-active-border)');
+            expect(active).not.toContain('background:');
+            expect(selected).toContain('var(--state-selected-row-surface)');
+        }
     });
 
     it('naturally orders every displayed object lane before filtering', () => {
@@ -905,5 +931,49 @@ describe('ContainedObjectWorkspace', () => {
         expect(onplaysamplebank).not.toHaveBeenCalled();
         expect(onplaysample).not.toHaveBeenCalled();
         expect(onplaywavedata).toHaveBeenCalledWith(candidate);
+    });
+
+    it('invokes ConvertWithMoss export from a Sample context menu before closing', async () => {
+        const sfz = { id: 'sfz', label: 'SFZ (.sfz)', group: 'Software & Open' };
+        const startObjectExport = vi.fn();
+        const cwmContext: ConvertWithMossContext = {
+            state: {
+                importGroups: [],
+                exportGroups: [{ group: 'Software & Open', formats: [sfz] }],
+            } as unknown as ConvertWithMossContext['state'],
+            isDesktop: true,
+            transport: {} as ConvertWithMossContext['transport'],
+            startImport: vi.fn(),
+            startTreeExport: vi.fn(),
+            startObjectExport,
+        };
+        const sample = structure('SBNK', 'Lead Sample');
+        render(ContainedObjectWorkspace, {
+            props: {
+                ...callbacks,
+                ...noAuditionableSamples,
+                view: 'samples',
+                sampleBanks: [],
+                samples: [sample],
+                waveData: [],
+                activeSampleBankId: '',
+                activeSampleId: sample.objectId,
+                activeWaveDataId: '',
+                queries: { primary: '', secondary: '', tertiary: '' },
+                packageExportAvailable: true,
+            },
+            context: new Map([[convertWithMossContextKey, cwmContext]]),
+        });
+
+        await fireEvent.contextMenu(screen.getByRole('button', { name: 'Inspect Lead Sample' }));
+        await fireEvent.mouseEnter(screen.getByRole('menuitem', { name: 'Export' }));
+        await fireEvent.mouseEnter(await screen.findByRole('menuitem', { name: 'Export via ConvertWithMoss' }));
+        await fireEvent.mouseEnter(await screen.findByRole('menuitem', { name: 'Software & Open' }));
+        await fireEvent.click(await screen.findByRole('menuitem', { name: /SFZ/ }));
+
+        expect(startObjectExport).toHaveBeenCalledExactlyOnceWith(sfz, [
+            expect.objectContaining({ objectId: sample.objectId, name: 'Lead Sample' }),
+        ]);
+        expect(screen.queryByRole('menu')).toBeNull();
     });
 });

@@ -1,12 +1,15 @@
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
 #include <optional>
+#include <random>
 #include <span>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <variant>
@@ -72,10 +75,18 @@ void expect_metadata(const axk::DecodedObject &object, const axk::WaveformSpec &
     EXPECT_EQ(smpl->transient_512_byte_block_counter.value, 0U);
 }
 
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class SmplWriterTest : public testing::Test {
   protected:
     void SetUp() override {
-        root_ = std::filesystem::temp_directory_path() / "axklib-smpl-writer-test";
+        root_ = unique_temp_path("axklib-smpl-writer-test");
         std::error_code error;
         std::filesystem::remove_all(root_, error);
         std::filesystem::create_directories(root_);
@@ -132,6 +143,47 @@ TEST(SmplWriter, DefaultsOnlyNonLoopingModesToTheFullLogicalWindow) {
             ASSERT_TRUE(object);
             expect_metadata(*object, spec, 0U, 16U);
         }
+    }
+}
+
+TEST(SmplWriter, StoresTheLoopHeadAfterPcmOnlyForForwardLoopsEndingAtTheWaveBoundary) {
+    const auto audio = source_audio();
+    struct Case {
+        unsigned mode;
+        std::uint32_t start, length;
+        std::size_t guard_frame;
+    };
+    for (const auto &[mode, start, length, guard_frame] : std::array<Case, 11>{{
+             {1, 3, 13, 3},
+             {1, 12, 4, 12},
+             {1, 0, 16, 0},
+             {1, 5, 10, 0},
+             {1, 13, 3, 0},
+             {1, 15, 1, 0},
+             {0, 3, 13, 0},
+             {2, 3, 13, 0},
+             {3, 3, 13, 0},
+             {4, 3, 13, 0},
+             {5, 3, 13, 0},
+         }}) {
+        SCOPED_TRACE(testing::Message() << "mode=" << mode << " start=" << start << " length=" << length);
+        auto spec = waveform_spec(mode);
+        spec.loop_start_frame = start;
+        spec.loop_length_frames = length;
+        const auto payload = axk::detail::prepare_smpl_payload(spec, audio, 1U, "Volume");
+        ASSERT_TRUE(payload) << payload.error().message;
+        const auto object = axk::decode_object(*payload);
+        ASSERT_TRUE(object);
+        expect_metadata(*object, spec, start, length);
+        const axk::ObjectSnapshot snapshot{"wave",  axk::PartitionIndex{0}, axk::SfsId{1}, "fixture",
+                                           *object, std::nullopt,           *payload};
+        const auto waveform = axk::decode_waveform(snapshot, "wave.obj");
+        ASSERT_TRUE(waveform);
+        const auto &source = audio.pcm_channels.front();
+        auto expected = source;
+        const auto guard = std::span{source}.subspan(guard_frame * 2U, 8U);
+        expected.insert(expected.end(), guard.begin(), guard.end());
+        EXPECT_EQ(waveform->pcm, expected);
     }
 }
 

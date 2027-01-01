@@ -69,7 +69,7 @@
         align-items: center;
         justify-content: space-between;
         width: 100%;
-        min-height: 24px;
+        min-height: 20px;
         gap: 6px;
         padding: 0;
         border: 0;
@@ -83,7 +83,7 @@
         color: var(--color-accent);
     }
     .inspector-section-heading button:focus-visible {
-        outline: 1px solid var(--color-accent);
+        outline: 1px solid var(--state-focus);
         outline-offset: 2px;
     }
     .inspector-section-title {

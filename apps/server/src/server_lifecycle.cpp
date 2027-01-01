@@ -224,8 +224,11 @@ class ScopedConnectionFile {
 } // namespace
 
 ServerApplication::ServerApplication(axk::server::Config config, axk::app::OperationRegistry registry,
-                                     axk::server::WorkspaceStore workspaces)
-    : config_(std::move(config)), workspaces_(std::move(workspaces)), sandbox_(workspaces_.sandbox()),
+                                     axk::server::WorkspaceStore workspaces,
+                                     axk::server::ExternalToolsStore external_tools,
+                                     app::ConfigureSessionFormats &configure_formats, conversion::Registry profiles)
+    : config_(std::move(config)), diagnostics_(!config_.connection_file.empty()), workspaces_(std::move(workspaces)),
+      external_tools_(std::move(external_tools)), sandbox_(workspaces_.sandbox()),
       uploads_(upload_directory(), config_.maximum_upload_total_bytes, config_.maximum_upload_bytes,
                config_.maximum_uploads, config_.maximum_upload_chunk_bytes,
                std::chrono::seconds{config_.upload_retention_seconds}),
@@ -236,30 +239,44 @@ ServerApplication::ServerApplication(axk::server::Config config, axk::app::Opera
                          std::chrono::seconds{config_.download_archive_retention_seconds}),
       archive_download_budget_(config_.maximum_concurrent_archive_downloads),
       alteration_journals_(alteration_journal_directory(), config_.maximum_alteration_journal_bytes),
+      devices_(config_.state_directory / "devices", config_.enable_devices, app::native_device_writes_qualified(),
+               app::native_device_provider(config_.device_helper)),
       images_(sandbox_, config_.maximum_image_sessions, config_.maximum_page_size,
               std::chrono::seconds{config_.image_idle_seconds}, std::chrono::steady_clock::now, &path_reservations_,
-              config_.maximum_audition_bundle_bytes),
-      registry_(prepare_registry(std::move(registry), sandbox_, uploads_, images_, alteration_journals_,
-                                 download_archives_,
-                                 {config_.maximum_media_build_object_bytes, config_.maximum_media_build_payload_bytes,
-                                  config_.maximum_media_build_output_bytes})),
+              config_.maximum_audition_bundle_bytes, 256U, &devices_, configure_formats),
+      registry_(prepare_registry(
+          std::move(registry), sandbox_, uploads_, images_, alteration_journals_, download_archives_,
+          {config_.maximum_media_build_object_bytes, config_.maximum_media_build_payload_bytes,
+           config_.maximum_media_build_output_bytes},
+          devices_, !config_.connection_file.empty() && config_.enable_devices, convert_with_moss_staging_,
+          [this](const axk::CancellationToken &cancellation) {
+              return external_tools_.runtime_config(external_tools_configuration_editable(), cancellation);
+          })),
       openapi_document_(axk::server::build_openapi_document(axk::server::embedded_openapi(), registry_)),
       openapi_validator_(), jobs_(
                                 registry_, config_.job_worker_threads, config_.write_job_worker_threads,
                                 config_.maximum_queued_jobs, config_.replay_events_per_job,
                                 config_.maximum_retained_jobs, std::chrono::seconds{config_.job_retention_seconds},
                                 [] { return axk::app::JobManager::Clock::now(); }, &uploads_, &path_reservations_),
+      conversions_(sandbox_, uploads_, images_, alteration_journals_, jobs_, download_archives_, std::move(profiles)),
       event_tickets_(std::chrono::seconds{config_.event_ticket_ttl_seconds}, config_.maximum_event_tickets),
       event_dispatcher_(config_.maximum_websocket_delivery_events,
                         [this](const axk::app::JobEvent &event) { broadcast(event); }) {
+    devices_.set_idle_image_reaper([this] { images_.cleanup(); });
+    if (auto bound = conversions_.bind(registry_); !bound)
+        throw std::logic_error(bound.error().message);
     app_.template get_middleware<CorsMiddleware>().allowed_origins = config_.allowed_origins;
     app_.template get_middleware<RequestTelemetryMiddleware>().telemetry = &request_telemetry_;
+    app_.template get_middleware<RequestTelemetryMiddleware>().diagnostics = &diagnostics_;
+    app_.loglevel(crow::LogLevel::Warning);
     const auto journal_recovery = alteration_journals_.recover(sandbox_);
     state_storage_ready_ = uploads_.storage_ready() && download_archives_.storage_ready() &&
                            alteration_journals_.storage_ready() && journal_recovery &&
                            writable_directory(upload_directory()) && writable_directory(download_archive_directory()) &&
                            writable_directory(alteration_journal_directory());
     const auto publication_cleanup = sandbox_.cleanup_abandoned_publications();
+    static_cast<void>(
+        axk::app::cleanup_abandoned_convert_with_moss_staging(external_tools_.effective_staging_directory()));
     startup_cleanup_ready_ = publication_cleanup && state_storage_ready_;
     job_subscription_ = jobs_.subscribe(
         [this](const axk::app::JobEvent &event) { static_cast<void>(event_dispatcher_.publish(event)); });
@@ -278,6 +295,7 @@ ServerApplication::ServerApplication(axk::server::Config config, axk::app::Opera
 }
 
 ServerApplication::~ServerApplication() {
+    devices_.set_idle_image_reaper({});
     jobs_.unsubscribe(job_subscription_);
     jobs_.shutdown();
     event_dispatcher_.shutdown();
@@ -336,8 +354,14 @@ axk::app::Result<int> ServerApplication::run() {
         while (server.wait_for(std::chrono::milliseconds{25}) != std::future_status::ready) {
             if (config_.parent_process_id != 0U && std::chrono::steady_clock::now() >= next_parent_check) {
                 next_parent_check = std::chrono::steady_clock::now() + std::chrono::milliseconds{250};
+                if (axk::server::desktop_shutdown_requested(config_.connection_file, config_.bearer_token)) {
+                    shutdown_requested_.store(true, std::memory_order_release);
+                }
                 if (!axk::server::process_is_running(config_.parent_process_id)) {
-                    std::clog << "axklib-server: owning desktop process exited; stopping\n";
+                    diagnostics_.submit({{"event", "desktop_owner_exited"},
+                                         {"source", "application"},
+                                         {"level", "info"},
+                                         {"message", "owning desktop process exited; stopping"}});
                     app_.stop();
                     break;
                 }
@@ -363,13 +387,22 @@ axk::app::Result<int> ServerApplication::run() {
 axk::app::OperationRegistry ServerApplication::prepare_registry(
     axk::app::OperationRegistry registry, const axk::app::Sandbox &sandbox, axk::app::UploadStore &uploads,
     axk::app::ImageSessionManager &images, axk::app::AlterationJournalStore &journals,
-    axk::app::DownloadArchiveStore &downloads, const axk::MediaBuildLimits &media_limits) {
+    axk::app::DownloadArchiveStore &downloads, const axk::MediaBuildLimits &media_limits,
+    axk::app::DeviceSessionManager &devices, bool allow_local_device_paths,
+    axk::app::ConvertWithMossStagingStore &convert_with_moss_staging,
+    axk::app::ConvertWithMossRuntimeProvider convert_with_moss_runtime) {
     auto prepared = axk::app::make_application_registry(sandbox, uploads, std::move(registry), media_limits);
     if (!prepared)
         std::terminate();
+    if (!axk::app::bind_device_operations(*prepared, devices, &sandbox, allow_local_device_paths))
+        std::terminate();
     if (const auto session_operations = axk::app::bind_session_application_operations(
-            *prepared, sandbox, uploads, images, journals, downloads, media_limits);
+            *prepared, sandbox, uploads, images, journals, downloads, media_limits, &convert_with_moss_staging);
         !session_operations) {
+        std::terminate();
+    }
+    if (!axk::app::bind_convert_with_moss_operations(*prepared, sandbox, uploads, images, downloads,
+                                                     convert_with_moss_staging, std::move(convert_with_moss_runtime))) {
         std::terminate();
     }
     return std::move(*prepared);

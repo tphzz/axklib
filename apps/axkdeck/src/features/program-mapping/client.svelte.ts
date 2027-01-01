@@ -175,7 +175,6 @@ export class MappingClient {
         if (!this.held) return;
         const sequence = this.held;
         this.held = 0;
-        this.audioRequest = '';
         void this.audio({ kind: 'release', clientId: this.audioClient, sequence });
     }
     private async audio(
@@ -215,7 +214,10 @@ export class MappingClient {
             message.state.version > this.snapshot.version
         ) {
             if (this.snapshot && message.state.owner !== this.snapshot.owner) this.retired.add(this.snapshot.owner);
-            if (this.snapshot && message.state.context !== this.snapshot.context) this.release();
+            if (this.snapshot && message.state.context !== this.snapshot.context) {
+                this.audioRequest = '';
+                this.release();
+            }
             if (
                 this.gesture &&
                 (this.gesture.context !== message.state.context || this.gesture.version !== message.state.version)

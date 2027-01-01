@@ -1,4 +1,5 @@
 <script lang="ts">
+    import SwitchControl from '../../../../lib/components/SwitchControl.svelte';
     import { sampleSnapshot } from '../../../../lib/objectEditing';
     import { onDestroy } from 'svelte';
     import type { SampleWaveformPreview } from '../../../../lib/types';
@@ -18,6 +19,8 @@
     import { hoverHelp } from '../../../../lib/components/hoverHelp.svelte';
     import type { PreviewEnvelope, ObjectDetail } from '../../../../lib/transport';
     import { userFacingMessage } from '../../../../lib/userFacingMessage';
+    import { reportWaveformReadDraw, readTrace, readContext } from '../../../../lib/readDiagnostics';
+    import { WaveformPreviewQueue } from '../../../../lib/audio/waveformPreviewQueue';
     let {
         document,
         preview,
@@ -35,11 +38,12 @@
     let width = $state(800);
     let previewBins = $state(1024);
     let detailedPreview = $state.raw<{ detail: ObjectDetail; envelope: PreviewEnvelope }>();
-    let previewLoading = $state(false);
     let failedPreview = $state.raw<{ detail: ObjectDetail; bins: number }>();
+    const refinements = audio ? new WaveformPreviewQueue(audio.transport, 'REFINEMENT', 1) : undefined;
     let mounted = true;
     onDestroy(() => {
         mounted = false;
+        refinements?.reset();
     });
     const frames = $derived(Math.max(1, sampleSnapshot(document.detail)!.maximumFrames));
     const values = $derived(document.draft.values);
@@ -52,37 +56,44 @@
             ? detailed
             : base;
     });
+    $effect(() => refinements?.playbackPending(audio?.audition.state.status === 'preparing'));
     $effect(() => {
         const detail = document.detail;
         const count = previewBins;
         if (
             !audio ||
             !detail ||
-            previewLoading ||
             (failedPreview?.detail === detail && failedPreview.bins === count) ||
             !lanes.length ||
             lanes.every((lane) => lane.bins.length >= Math.min(count, lane.storedFrameCount))
         )
             return;
+        const trace = readTrace(
+            'preview-refinement-delay',
+            { bins: count },
+            readContext(document.sessionId, detail.object.id),
+        );
         const timer = setTimeout(() => {
-            previewLoading = true;
-            void audio.transport
-                .preview(document.sessionId, detail.object.id, count)
-                .then((envelope) => {
+            trace?.finish('started');
+            refinements!.request(
+                document.sessionId,
+                detail.object.id,
+                count,
+                (envelope) => {
                     if (mounted && detail === document.detail) detailedPreview = { detail, envelope };
-                })
-                .catch((error) => {
+                },
+                (error) => {
                     if (mounted && detail === document.detail) {
                         failedPreview = { detail, bins: count };
                         view.error = userFacingMessage(error);
                     }
-                })
-                .finally(() => {
-                    if (mounted) previewLoading = false;
-                });
+                },
+            );
         }, 100);
         return () => {
             clearTimeout(timer);
+            refinements?.reset();
+            trace?.finish('cancelled');
         };
     });
     const rate = $derived(lanes[0]?.sampleRate ?? view.source?.sampleRate ?? 44100);
@@ -161,17 +172,15 @@
             label="Snap"
             description="Snap dragged markers to a nearby zero crossing in the mono or left channel. Stereo boundaries move together. Numeric entry remains exact."
         />
-        <button
-            role="switch"
-            aria-label="Zero-cross snap"
-            aria-checked={view.snap}
-            class="editor-switch"
+        <SwitchControl
+            label="Zero-cross snap"
+            checked={view.snap}
             disabled={view.loading}
-            onclick={async () => {
-                if (view.snap) view.snap = false;
+            onchange={async (next) => {
+                if (!next) view.snap = false;
                 else if (await view.load(document, audio)) view.snap = true;
-            }}><span></span></button
-        >
+            }}
+        />
         <button
             class="editor-icon"
             aria-label="Zoom out"
@@ -209,6 +218,27 @@
                         {end}
                         {markers}
                         onresolution={(bins) => (previewBins = bins)}
+                        ondraw={(draw) => {
+                            const envelope =
+                                detailedPreview && detailedPreview.detail === document.detail
+                                    ? detailedPreview.envelope
+                                    : preview?.preview;
+                            if (envelope)
+                                audio?.selectionReads?.drawn(
+                                    document.sessionId,
+                                    document.detail!.object.id,
+                                    envelope,
+                                    draw,
+                                );
+                            reportWaveformReadDraw(
+                                document.sessionId,
+                                document.detail!.object.id,
+                                detailedPreview && detailedPreview.detail === document.detail
+                                    ? detailedPreview.envelope
+                                    : preview?.preview,
+                                draw,
+                            );
+                        }}
                     />
                 </div>
             {/each}

@@ -11,6 +11,7 @@ import { AxklibApiError } from '../../../lib/httpErrors';
 export class Su700Workflow {
     opened = $state(false);
     busy = $state(false);
+    reviewed = $state(false);
     phase = $state<'review' | 'writing' | 'unconfirmed' | 'complete' | 'refresh-failed' | 'warnings'>('review');
     warnings = $state<string[]>([]);
     message = $state('Choose a floppy image');
@@ -69,6 +70,9 @@ export class Su700Workflow {
     get canSubmit() {
         return this.canReview && !!this.inspection?.destinationReady;
     }
+    get needsReview() {
+        return this.phase === 'review' && !this.reviewed;
+    }
     get canDismiss() {
         return (
             this.phase !== 'unconfirmed' &&
@@ -88,6 +92,7 @@ export class Su700Workflow {
         this.invalidate();
     }
     private invalidate() {
+        this.reviewed = false;
         if (this.inspection) this.inspection = { ...this.inspection, destinationReady: false };
         this.message = 'Review the destination before importing';
     }
@@ -125,6 +130,7 @@ export class Su700Workflow {
         if (this.disposed || !this.enabled || this.opened) return true;
         this.opened = true;
         this.busy = true;
+        this.reviewed = false;
         this.abort = new AbortController();
         this.phase = 'review';
         this.warnings = [];
@@ -193,6 +199,7 @@ export class Su700Workflow {
             this.inspection = this.result<Su700Inspection>(
                 await this.imports.su700!.run(this.request(true), this.update),
             );
+            this.reviewed = true;
             this.message = this.inspection.destinationReady
                 ? 'Ready to import into a new volume'
                 : this.inspection.issue || 'Import is not available';
@@ -217,6 +224,7 @@ export class Su700Workflow {
         if (snapshot !== JSON.stringify(this.inspection.snapshot) || files !== JSON.stringify(this.inspection.files)) {
             this.message = 'Source contents changed. Review the updated contents and confirm again.';
             this.extras = this.inspection.files.filter((file) => file.role === 'EXTRA').map((file) => file.sourcePath);
+            this.reviewed = false;
             this.inspection = { ...this.inspection, destinationReady: false };
             return;
         }

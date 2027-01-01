@@ -69,6 +69,11 @@ struct OperationContext {
     std::string_view type;
 };
 
+Result<detail::PreparedAlteration> finish_preparation(TransactionState state, std::filesystem::path path,
+                                                      const VolumeCapacityPolicy &policy,
+                                                      const CancellationToken &cancellation,
+                                                      diagnostic_sink *diagnostics = nullptr);
+
 struct ExpectedObjectPlacement {
     PartitionIndex partition;
     SfsId sfs_id;
@@ -232,9 +237,6 @@ Result<OperationReport> insert_waveform(TransactionState &state, OperationContex
 Result<OperationReport> insert_waveform_audio(TransactionState &state, OperationContext context,
                                               const InsertWaveformOperation &operation, const ImportedAudio &audio,
                                               const CancellationToken &cancellation);
-Result<OperationReport> import_tx16w_disk_set(TransactionState &state, OperationContext context,
-                                              const ImportTx16wDiskSetOperation &operation,
-                                              const CancellationToken &cancellation);
 Result<OperationReport> delete_waveform(TransactionState &state, OperationContext context,
                                         const DeleteWaveformOperation &operation,
                                         const CancellationToken &cancellation);
@@ -338,10 +340,10 @@ Result<TransactionState> prepare_sfs_package_import_state(std::shared_ptr<const 
                                                           ProgressSink *progress);
 std::shared_ptr<const RandomAccessReader> patched_reader(std::shared_ptr<const RandomAccessReader> source,
                                                          std::span<const detail::AlterationPatch> patches);
-Result<void> validate_package_result(std::shared_ptr<const RandomAccessReader> reader,
-                                     const std::filesystem::path &source_path,
-                                     std::span<const PortablePackage> packages, const PackageImportPlan &plan,
-                                     const CancellationToken &cancellation);
+Result<Container> validate_package_result(std::shared_ptr<const RandomAccessReader> reader,
+                                          const std::filesystem::path &source_path,
+                                          std::span<const PortablePackage> packages, const PackageImportPlan &plan,
+                                          const CancellationToken &cancellation);
 Result<void> validate_package_result(const std::filesystem::path &temporary, std::span<const PortablePackage> packages,
                                      const PackageImportPlan &plan, const CancellationToken &cancellation);
 Result<std::string> file_snapshot_id(const std::filesystem::path &path, const CancellationToken &cancellation);
@@ -349,10 +351,12 @@ Result<TransactionState> prepare_alteration(std::shared_ptr<const RandomAccessRe
                                             const std::filesystem::path &source_path,
                                             const AlterationManifest &manifest, const CancellationToken &cancellation,
                                             ProgressSink *progress, std::string_view initial_message,
-                                            std::optional<std::string> progress_path = std::nullopt);
+                                            std::optional<std::string> progress_path = std::nullopt,
+                                            diagnostic_sink *diagnostics = nullptr);
 Result<TransactionState> prepare_alteration(const std::filesystem::path &source_path,
                                             const AlterationManifest &manifest, const CancellationToken &cancellation,
                                             ProgressSink *progress, std::string_view initial_message,
-                                            std::optional<std::string> progress_path = std::nullopt);
+                                            std::optional<std::string> progress_path = std::nullopt,
+                                            diagnostic_sink *diagnostics = nullptr);
 
 } // namespace axk::alteration_internal

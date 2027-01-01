@@ -2,7 +2,7 @@ import type { ImageTransport, JobState, ObjectDetail } from '../../lib/transport
 import type { ObjectParameterEdit } from '../../lib/objectEditing';
 import { AxklibApiError } from '../../lib/httpErrors';
 import { CapacityWriteRejected } from '../../lib/httpCapacityGate';
-import { reportDiagnostic } from '../../lib/diagnostics';
+import { measureDiagnostic, reportDiagnostic } from '../../lib/diagnostics';
 import { userFacingMessage } from '../../lib/userFacingMessage';
 import { mappingMembers } from '../devices/a-series/bank/mappingMembers';
 import type { ObjectEditorDocument } from './workflow.svelte';
@@ -22,11 +22,18 @@ interface Transaction {
     bank: ObjectEditorDocument;
     members: ObjectEditorDocument[];
     jobId: number | null;
+    serverJobId?: string;
     recovering: boolean;
+}
+interface MemberHistory {
+    undo: ObjectEditorDocument[];
+    redo: ObjectEditorDocument[];
+    revision: number;
 }
 
 export class MemberEdits {
     private active: Transaction | null = null;
+    private readonly history = new Map<ObjectEditorDocument, MemberHistory>();
     constructor(private readonly dependencies: Dependencies) {}
     documents(bank: ObjectEditorDocument): ObjectEditorDocument[] {
         const ids = new Set(bank.detail ? mappingMembers(bank.detail).map((member) => member.id) : []);
@@ -51,6 +58,94 @@ export class MemberEdits {
     }
     clear(): void {
         this.active = null;
+        this.history.clear();
+    }
+    historyRevision(bank: ObjectEditorDocument): number {
+        return this.history.get(bank)?.revision ?? 0;
+    }
+    recordEdit(bank: ObjectEditorDocument, member: ObjectEditorDocument): void {
+        const entry = this.historyEntry(bank);
+        entry.undo.push(member);
+        entry.redo = [];
+        entry.revision += 1;
+    }
+    canUndo(bank: ObjectEditorDocument, selected?: ObjectEditorDocument): boolean {
+        return this.findHistoryTarget(bank, 'undo', selected, false) !== null;
+    }
+    canRedo(bank: ObjectEditorDocument, selected?: ObjectEditorDocument): boolean {
+        return this.findHistoryTarget(bank, 'redo', selected, false) !== null;
+    }
+    undo(bank: ObjectEditorDocument, selected?: ObjectEditorDocument): void {
+        const target = this.findHistoryTarget(bank, 'undo', selected, true);
+        if (!target) return;
+        target.draft.undo();
+        const entry = this.historyEntry(bank);
+        entry.redo.push(target);
+        entry.revision += 1;
+    }
+    redo(bank: ObjectEditorDocument, selected?: ObjectEditorDocument): void {
+        const target = this.findHistoryTarget(bank, 'redo', selected, true);
+        if (!target) return;
+        target.draft.redo();
+        const entry = this.historyEntry(bank);
+        entry.undo.push(target);
+        entry.revision += 1;
+    }
+    private historyEntry(bank: ObjectEditorDocument): MemberHistory {
+        let entry = this.history.get(bank);
+        if (!entry) {
+            entry = { undo: [], redo: [], revision: 0 };
+            this.history.set(bank, entry);
+        }
+        return entry;
+    }
+    private clearHistory(bank: ObjectEditorDocument): void {
+        const entry = this.history.get(bank);
+        if (!entry) return;
+        entry.undo = [];
+        entry.redo = [];
+        entry.revision += 1;
+    }
+    private isEditableMember(
+        bank: ObjectEditorDocument,
+        member: ObjectEditorDocument,
+        current: Set<ObjectEditorDocument>,
+    ): boolean {
+        return (
+            current.has(member) &&
+            member.detail?.image.revision === bank.detail?.image.revision &&
+            !!member.detail?.editing?.editable &&
+            member.phase === 'editable' &&
+            !member.conflict
+        );
+    }
+    private findHistoryTarget(
+        bank: ObjectEditorDocument,
+        direction: 'undo' | 'redo',
+        selected: ObjectEditorDocument | undefined,
+        pop: boolean,
+    ): ObjectEditorDocument | null {
+        if (this.dependencies.locked() || this.contains(bank)) return null;
+        const members = this.documents(bank);
+        const current = new Set(members);
+        const ready = (member: ObjectEditorDocument) =>
+            this.isEditableMember(bank, member, current) &&
+            (direction === 'undo' ? member.draft.canUndo : member.draft.canRedo);
+        const stack = this.history.get(bank)?.[direction];
+        if (stack) {
+            if (pop) {
+                while (stack.length) {
+                    const candidate = stack.pop()!;
+                    if (ready(candidate)) return candidate;
+                }
+            } else {
+                for (let index = stack.length - 1; index >= 0; index--) {
+                    if (ready(stack[index]!)) return stack[index]!;
+                }
+            }
+        }
+        if (selected && ready(selected)) return selected;
+        return members.find(ready) ?? null;
     }
     private state(transaction: Transaction, phase: ObjectEditorDocument['phase'], status: string): void {
         if (this.active !== transaction) return;
@@ -58,6 +153,7 @@ export class MemberEdits {
             document.phase = phase;
             document.status = status;
             document.jobId = transaction.jobId;
+            document.serverJobId = transaction.serverJobId;
         }
     }
     private release(transaction: Transaction, status: string): void {
@@ -111,13 +207,22 @@ export class MemberEdits {
         if (this.active !== transaction) return;
         this.state(transaction, 'saving', `Saving ${transaction.members.length} members`);
         try {
-            const job = await this.dependencies.transport.startObjectParameterEdit(bank.sessionId, {
-                expectedRevision: revision,
-                operations,
+            const job = await this.measure(transaction, 'submit', async () => {
+                const value = await this.dependencies.transport.startObjectParameterEdit(bank.sessionId, {
+                    expectedRevision: revision,
+                    operations,
+                });
+                transaction.serverJobId = value.serverJobId;
+                return value;
             });
             transaction.jobId = job.jobId;
             this.state(transaction, 'saving', 'Saving members');
-            await this.accept(transaction, await this.dependencies.transport.waitForJob(job.jobId, () => {}));
+            await this.accept(
+                transaction,
+                await this.measure(transaction, 'job-wait', () =>
+                    this.dependencies.transport.waitForJob(job.jobId, () => {}),
+                ),
+            );
         } catch (error) {
             if (
                 transaction.jobId === null &&
@@ -165,16 +270,29 @@ export class MemberEdits {
             this.release(transaction, `Save failed: ${job.error ?? 'The operation did not complete'}`);
         else this.state(transaction, 'unconfirmed', 'Member save is still pending');
     }
+    private measure<T>(transaction: Transaction, phase: string, action: () => Promise<T>): Promise<T> {
+        return measureDiagnostic(
+            'object_editor_phase',
+            phase,
+            () => ({
+                sessionId: transaction.bank.sessionId,
+                objectId: transaction.bank.detail?.object.id,
+                jobId: transaction.serverJobId,
+                clientJobId: transaction.jobId,
+                memberCount: transaction.members.length,
+            }),
+            action,
+        );
+    }
     private async finish(transaction: Transaction): Promise<void> {
         this.state(transaction, 'saving', 'Members saved; refreshing workspace');
         try {
-            await this.dependencies.refresh();
+            await this.measure(transaction, 'workspace-refresh', () => this.dependencies.refresh());
             const documents = [transaction.bank, ...transaction.members];
             const details: ObjectDetail[] = [];
             for (const document of documents) {
-                const detail = await this.dependencies.transport.objectDetail(
-                    document.sessionId,
-                    document.detail!.object.id,
+                const detail = await this.measure(transaction, 'object-verification', () =>
+                    this.dependencies.transport.objectDetail(document.sessionId, document.detail!.object.id),
                 );
                 if (
                     !objectEditorAdapter(detail) ||
@@ -193,6 +311,7 @@ export class MemberEdits {
             // Publish only after every detail was retrieved and validated. Bank edits are not part of this write.
             transaction.bank.detail = details[0]!;
             transaction.members.forEach((document, index) => this.dependencies.accept(document, details[index + 1]!));
+            this.clearHistory(transaction.bank);
             this.release(transaction, `${transaction.members.length} members saved`);
             this.dependencies.status(
                 `Saved ${transaction.members.length} members of ${transaction.bank.detail.object.name}`,
@@ -221,6 +340,7 @@ export class MemberEdits {
             }
             if (this.active !== transaction) return;
             transaction.members.forEach((document, index) => this.dependencies.accept(document, details[index]!));
+            this.clearHistory(bank);
             this.release(transaction, 'Member changes discarded');
         } catch (error) {
             this.release(transaction, userFacingMessage(error));
@@ -232,7 +352,8 @@ export class MemberEdits {
             {
                 sessionId: transaction.bank.sessionId,
                 objectId: transaction.bank.detail?.object.id,
-                jobId: transaction.jobId,
+                jobId: transaction.serverJobId,
+                clientJobId: transaction.jobId,
                 memberCount: transaction.members.length,
                 stage,
                 message: userFacingMessage(error),

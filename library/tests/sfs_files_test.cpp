@@ -1,6 +1,6 @@
 #include <algorithm>
 #include <array>
-#include <chrono>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -10,6 +10,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <random>
 #include <span>
 #include <string>
 #include <string_view>
@@ -43,17 +44,25 @@ std::optional<std::string> external_sfs_image() {
 #endif
 }
 
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class SfsFiles : public testing::Test {
   protected:
     std::filesystem::path folder;
     std::filesystem::path source;
     void SetUp() override {
-        folder = std::filesystem::temp_directory_path() /
-                 std::format("axk-raw-files-{}", std::chrono::steady_clock::now().time_since_epoch().count());
+        folder = unique_temp_path("axk-raw-files");
         std::filesystem::create_directory(folder);
         source = folder / "source.hds";
         const axk::HdsBuildManifest manifest{"1.0", 8U * 1024U * 1024U, {{"Files", {}}}};
-        ASSERT_TRUE(axk::write_hds_image(manifest, source));
+        const auto written = axk::write_hds_image(manifest, source);
+        ASSERT_TRUE(written) << written.error().message;
         const auto image = axk::open_image(source);
         ASSERT_TRUE(image);
         EXPECT_TRUE(image->backup_superblock_matches());

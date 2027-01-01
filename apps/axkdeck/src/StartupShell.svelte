@@ -1,6 +1,8 @@
 <script lang="ts">
     import ExperimentalWarningDialog from './lib/components/ExperimentalWarningDialog.svelte';
     import OpenLogsButton from './features/diagnostics/OpenLogsButton.svelte';
+    import TabStrip from './lib/components/TabStrip.svelte';
+    import { workspaceTabs } from './features/workspace/tabs';
 
     interface Props {
         status?: 'starting' | 'unavailable';
@@ -23,14 +25,15 @@
 
 <div class="startup-shell" aria-busy={status === 'starting'}>
     <header class="startup-header">
-        <div class="startup-brand"><span aria-hidden="true">~</span><strong>axkdeck</strong></div>
-        <nav aria-label="Object views">
-            <button type="button" disabled>Programs</button>
-            <button type="button" disabled>Sample Banks</button>
-            <button type="button" disabled>Samples</button>
-            <button type="button" disabled>Wave Data</button>
-            <button type="button" disabled>Sequences</button>
-        </nav>
+        <div class="startup-brand"><strong>axkdeck</strong></div>
+        <TabStrip
+            tabs={workspaceTabs}
+            label="Object views"
+            appearance="workspace"
+            semantics="navigation"
+            disabled
+            onselect={() => {}}
+        />
     </header>
     <aside class="startup-library">
         <p>IMAGE</p>
@@ -90,7 +93,7 @@
         grid-template-columns: 248px minmax(0, 1fr);
         align-items: stretch;
         border-bottom: 1px solid var(--color-border);
-        background: #1c1f21;
+        background: var(--color-panel);
     }
     .startup-brand {
         display: flex;
@@ -98,25 +101,6 @@
         gap: 10px;
         padding: 0 10px;
         color: var(--color-text-strong);
-    }
-    .startup-brand span {
-        display: grid;
-        width: 28px;
-        height: 28px;
-        place-items: center;
-        border: 1px solid rgb(204 120 50 / 55%);
-        border-radius: 7px;
-        background: #8e5428;
-        font-weight: 700;
-    }
-    nav {
-        display: flex;
-    }
-    nav button {
-        padding: 0 14px;
-        border: 0;
-        background: transparent;
-        color: var(--color-text-muted);
     }
     .startup-library {
         padding: 12px 10px;
@@ -131,7 +115,7 @@
         color: var(--color-text-muted);
         font-size: 9px;
         font-weight: 700;
-        letter-spacing: 0.12em;
+        letter-spacing: 0;
     }
     .startup-placeholder {
         height: 44px;

@@ -1,15 +1,22 @@
 mod a_series_preferences;
 mod allocation_inspector;
 mod desktop_preferences;
+mod diagnostic_capture;
+mod diagnostic_format;
+mod diagnostic_level;
 mod diagnostic_logs;
 mod directory_tar;
 #[cfg(test)]
 mod directory_tar_tests;
 mod editor_exit;
 mod file_publication;
+mod local_convert_with_moss;
+mod local_device_imaging;
 mod local_directory_exports;
 mod local_packages;
 mod local_workspaces;
+mod lower_zone;
+mod native_companions;
 mod native_directory;
 mod native_drag;
 mod native_drag_cache;
@@ -24,16 +31,28 @@ mod server_sidecar;
 mod settings_paths;
 mod startup_diagnostics;
 mod webview_runtime;
+mod window_policy;
 
 use std::sync::Mutex;
 
 use serde::Serialize;
 use tauri::webview::PageLoadEvent;
-use tauri::{Manager, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind};
 
 use allocation_inspector::{open_allocation_inspector, save_allocation_map_json};
 use desktop_preferences::{DesktopPreferencesStore, InterfaceScaleMode};
+use local_convert_with_moss::{
+    ConvertWithMossCandidateStore, commit_local_convert_with_moss_settings,
+    open_convert_with_moss_website, select_local_convert_with_moss_executable,
+    select_local_convert_with_moss_import_files, select_local_convert_with_moss_import_folder,
+    select_local_convert_with_moss_staging_directory, start_local_convert_with_moss_import,
+};
+use local_device_imaging::{
+    DeviceImageCandidateStore, inspect_local_device_write, reveal_local_device_backup_file,
+    select_local_device_backup_destination, select_local_device_write_source,
+    start_local_device_backup,
+};
 use local_directory_exports::{
     DirectorySaveCandidateStore, cancel_retained_directory_export, save_retained_directory_export,
     select_local_directory_export_destination,
@@ -88,24 +107,27 @@ fn desktop_interface_scale_mode(
 
 #[tauri::command]
 fn set_desktop_interface_scale_mode(
+    app: AppHandle,
     mode: InterfaceScaleMode,
     preferences: State<'_, Mutex<DesktopPreferencesStore>>,
 ) -> Result<(), String> {
     preferences
         .lock()
         .map_err(|_| "axkdeck settings state is unavailable".to_owned())?
-        .set_interface_scale_mode(mode)
+        .set_interface_scale_mode(mode)?;
+    let _ = app.emit("interface-scale-changed", mode);
+    Ok(())
 }
 
 fn parse_log_level(value: Option<&str>) -> log::LevelFilter {
     match value.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
         Some("trace") => log::LevelFilter::Trace,
         Some("debug") => log::LevelFilter::Debug,
+        Some("info") => log::LevelFilter::Info,
         Some("warn") => log::LevelFilter::Warn,
         Some("error") => log::LevelFilter::Error,
         Some("off") => log::LevelFilter::Off,
-        Some("info") | None => log::LevelFilter::Info,
-        Some(_) => log::LevelFilter::Info,
+        None | Some(_) => log::LevelFilter::Warn,
     }
 }
 
@@ -118,7 +140,8 @@ fn configured_log_level() -> log::LevelFilter {
             "trace" | "debug" | "info" | "warn" | "error" | "off"
         )
     }) {
-        eprintln!("invalid AXKDECK_LOG_LEVEL; using info");
+        let message = r#"{"event":"invalid_console_level","source":"application","level":"warning","message":"invalid AXKDECK_LOG_LEVEL; using warn"}"#;
+        eprintln!("{message}");
     }
     level
 }
@@ -147,14 +170,15 @@ mod tests {
     };
 
     #[test]
-    fn log_level_parser_accepts_supported_values_and_defaults_to_info() {
-        assert_eq!(parse_log_level(None), log::LevelFilter::Info);
+    fn log_level_parser_accepts_supported_values_and_defaults_to_warn() {
+        assert_eq!(parse_log_level(None), log::LevelFilter::Warn);
+        assert_eq!(parse_log_level(Some(" INFO ")), log::LevelFilter::Info);
         assert_eq!(parse_log_level(Some(" DEBUG ")), log::LevelFilter::Debug);
         assert_eq!(parse_log_level(Some("trace")), log::LevelFilter::Trace);
         assert_eq!(parse_log_level(Some("warn")), log::LevelFilter::Warn);
         assert_eq!(parse_log_level(Some("error")), log::LevelFilter::Error);
         assert_eq!(parse_log_level(Some("off")), log::LevelFilter::Off);
-        assert_eq!(parse_log_level(Some("verbose")), log::LevelFilter::Info);
+        assert_eq!(parse_log_level(Some("verbose")), log::LevelFilter::Warn);
     }
 
     #[test]
@@ -190,6 +214,8 @@ mod tests {
     fn media_destination_accepts_iso_ima_and_multi_floppy_zip_artifacts() {
         assert_eq!(supported_media_extension("Partition.iso"), Some("iso"));
         assert_eq!(supported_media_extension("Volume.IMA"), Some("ima"));
+        assert_eq!(supported_media_extension("Wave disk.IMG"), Some("img"));
+        assert_eq!(supported_media_extension("Wave disk.img.exe"), None);
         assert_eq!(
             supported_media_extension("Volume floppies.zip"),
             Some("zip")
@@ -360,11 +386,6 @@ fn open_developer_tools(window: WebviewWindow) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn diagnostic_log_level() -> &'static str {
-    log_level_name(configured_log_level())
-}
-
-#[tauri::command]
 async fn desktop_build_info(window: WebviewWindow) -> DesktopBuildInfo {
     let mut build = current_build_info();
     build.webview_version = webview_runtime::version(&window).await;
@@ -447,14 +468,17 @@ pub fn run() {
     let log_targets = vec![
         Target::new(TargetKind::LogDir {
             file_name: Some("axkdeck".to_owned()),
-        }),
-        #[cfg(debug_assertions)]
-        Target::new(TargetKind::Stdout),
+        })
+        .filter(|metadata| diagnostic_capture::retained_enabled(metadata.level())),
+        Target::new(TargetKind::Stdout).filter(move |metadata| metadata.level() <= log_level),
     ];
     startup.record(StartupMilestone::LogPluginBuildStarted);
     let log_plugin = tauri_plugin_log::Builder::new()
         .targets(log_targets)
-        .level(log_level)
+        .level(log::LevelFilter::Trace)
+        .filter(move |metadata| {
+            metadata.level() <= std::cmp::max(log_level, diagnostic_capture::retained_filter())
+        })
         .max_file_size(LOG_FILE_SIZE)
         .rotation_strategy(RotationStrategy::KeepSome(RETAINED_LOG_FILES))
         .build();
@@ -467,11 +491,16 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .manage(Mutex::new(WorkspaceCandidateStore::default()))
+        .manage(Mutex::new(ConvertWithMossCandidateStore::default()))
+        .manage(Mutex::new(DeviceImageCandidateStore::default()))
         .manage(Mutex::new(PackageSaveCandidateStore::default()))
         .manage(Mutex::new(DirectorySaveCandidateStore::default()))
         .manage(native_drag::state())
+        .manage(native_companions::CompanionScan::default())
         .manage(editor_exit::EditorExitGuard::default())
+        .manage(lower_zone::LowerZoneState::default())
         .manage(startup.clone())
+        .manage(diagnostic_capture::CaptureRuntime::default())
         .setup(move |app| {
             setup_startup.enable_logging();
             setup_startup.record(StartupMilestone::TauriSetupStarted);
@@ -484,11 +513,11 @@ pub fn run() {
                 .path()
                 .app_local_data_dir()
                 .map_err(|error| format!("resolve application state directory: {error}"))?;
-            let config_directory = app
+            let app_config_directory = app
                 .path()
-                .config_dir()
+                .app_config_dir()
                 .map_err(|error| format!("resolve application config directory: {error}"))?;
-            let settings_paths = SettingsPaths::from_config_directory(&config_directory);
+            let settings_paths = SettingsPaths::from_app_config_directory(&app_config_directory);
             setup_startup.record(StartupMilestone::PathsResolved);
             let settings_path = settings_paths.axkdeck_settings;
             setup_startup.record(StartupMilestone::PreferencesLoadStarted);
@@ -507,6 +536,7 @@ pub fn run() {
                 setup_startup.clone(),
             );
             app.manage(connections);
+            app.state::<diagnostic_capture::CaptureRuntime>().start(app.handle().clone())?;
             let build = current_build_info();
             log::info!(
                 "axkdeck desktop shell initialized: version={} source={}",
@@ -516,7 +546,10 @@ pub fn run() {
             setup_startup.record(StartupMilestone::TauriSetupCompleted);
             Ok(())
         })
-        .on_window_event(diagnostic_logs::window_event)
+        .on_window_event(|window, event| {
+            diagnostic_logs::window_event(window, event);
+            lower_zone::window_event(window, event);
+        })
         .on_page_load(move |webview, payload| {
             if webview.label() != "main" {
                 return;
@@ -530,7 +563,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(program_mapping::restricted_handler(tauri::generate_handler![
+        .invoke_handler(window_policy::restricted_handler(tauri::generate_handler![
             diagnostic_logs::open_diagnostic_logs,
             diagnostic_logs::read_diagnostic_logs,
             diagnostic_logs::clear_diagnostic_log_view,
@@ -545,6 +578,18 @@ pub fn run() {
             use_local_server,
             select_local_workspace,
             commit_local_workspace,
+            select_local_convert_with_moss_executable,
+            select_local_convert_with_moss_staging_directory,
+            commit_local_convert_with_moss_settings,
+            select_local_convert_with_moss_import_files,
+            select_local_convert_with_moss_import_folder,
+            start_local_convert_with_moss_import,
+            open_convert_with_moss_website,
+            select_local_device_backup_destination,
+            select_local_device_write_source,
+            start_local_device_backup,
+            inspect_local_device_write,
+            reveal_local_device_backup_file,
             select_local_package,
             select_local_packages,
             select_local_package_destination,
@@ -555,13 +600,19 @@ pub fn run() {
             save_retained_directory_export,
             cancel_retained_directory_export,
             native_directory::read_native_drop_directory,
+            native_companions::inspect_native_disk_source,
+            native_companions::resolve_native_disk_companions,
+            native_companions::cancel_native_companion_scan,
+            native_companions::select_native_disk_sources,
             native_drag::reserve_native_files_drag,
             native_drag::prepare_native_files_drag,
             native_drag::cancel_native_files_drag,
             native_drag::start_native_files_drag,
             native_directory::native_drop_coordinates_are_logical,
             open_developer_tools,
-            diagnostic_log_level,
+            diagnostic_capture::diagnostic_log_level,
+            diagnostic_capture::diagnostic_capture_state,
+            diagnostic_capture::set_diagnostic_capture,
             desktop_build_info,
             desktop_interface_scale_mode,
             set_desktop_interface_scale_mode,
@@ -571,11 +622,24 @@ pub fn run() {
             program_mapping::open_mapping_editor,
             program_mapping::command_mapping_editor,
             program_mapping::publish_mapping_editor,
+            lower_zone::open_lower_zone,
+            lower_zone::close_lower_zone,
+            lower_zone::focus_lower_zone,
+            lower_zone::focus_main_window,
+            lower_zone::publish_lower_zone,
+            lower_zone::command_lower_zone,
+            lower_zone::authorize_lower_zone_audition,
+            lower_zone::read_lower_zone_audition_bytes,
             save_allocation_map_json
         ]));
     startup.record(StartupMilestone::TauriBuilderConfigured);
     builder
         .build(tauri::generate_context!())
         .expect("failed to build axkdeck")
-        .run(editor_exit::handle_exit);
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<diagnostic_capture::CaptureRuntime>().stop();
+            }
+            editor_exit::handle_exit(app, event);
+        });
 }

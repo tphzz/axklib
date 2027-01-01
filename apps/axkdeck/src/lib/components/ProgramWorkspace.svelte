@@ -1,4 +1,6 @@
 <script lang="ts">
+    import AuditionRowButton from './AuditionRowButton.svelte';
+    import CollectionRow from './CollectionRow.svelte';
     import {
         collectionPageStep,
         focusCollectionIndex,
@@ -17,6 +19,8 @@
     import CollectionToolbar from './CollectionToolbar.svelte';
     import Icon from './Icon.svelte';
     import ObjectContextMenu from './ObjectContextMenu.svelte';
+    import type { ConvertWithMossFormatDescriptor } from '../convertWithMoss';
+    import { useConvertWithMoss } from '../../features/convert-with-moss/state.svelte';
     import ObjectSizeIdentity from './ObjectSizeIdentity.svelte';
     import ProgramFormatBadge from '../../features/object-editor/ProgramFormatBadge.svelte';
     import { programConversionTarget, programConversionTitle } from '../programFormatLabels';
@@ -50,6 +54,10 @@
         selection?: PackageExportSelectionState;
         onselectionchange?: (selection: PackageExportSelectionState) => void;
         onselectionlimit?: () => void;
+        auditionableProgramIds?: ReadonlySet<string>;
+        playingProgramId?: string;
+        onplayprogram?: (program: Program) => void;
+        onstop?: () => void;
     }
 
     let {
@@ -79,11 +87,16 @@
         selection = emptyPackageExportSelection(),
         onselectionchange = () => undefined,
         onselectionlimit = () => undefined,
+        auditionableProgramIds = new Set<string>(),
+        playingProgramId = '',
+        onplayprogram,
+        onstop = () => undefined,
     }: Props = $props();
 
     let objectMenu = $state<{ program: Program; objects: PackageExportObject[]; left: number; top: number } | null>(
         null,
     );
+    const convertWithMoss = useConvertWithMoss();
     let systemInfoOpen = $state(false);
     let systemInfoPinned = $state(false);
     let systemInfoTrigger: HTMLButtonElement | undefined = $state();
@@ -404,32 +417,40 @@
     {#if presentation === 'single'}
         <div
             class:empty-collection={filteredPrograms.length === 0}
-            class="collection-body program-list"
+            class="collection-body compact-collection-list"
             data-collection-list="programs"
             data-navigation-list
         >
             {#each filteredPrograms as program, index (program.id)}
-                <button
-                    type="button"
-                    class:active={activeObjectId === program.objectId}
-                    class:selected={selection.items.some((item) => item.objectId === program.objectId)}
-                    class="program-row"
+                {@const playbackActive = playingProgramId === program.objectId}
+                {@const auditionable = auditionableProgramIds.has(program.objectId)}
+                {#snippet programPlayback()}
+                    <AuditionRowButton
+                        name={program.name}
+                        active={playbackActive}
+                        {auditionable}
+                        unavailableTitle="No Samples with confirmed Wave Data"
+                        onplay={() => onplayprogram?.(program)}
+                        {onstop}
+                    />
+                {/snippet}
+                <CollectionRow
+                    slotLabel={program.slot}
+                    active={activeObjectId === program.objectId}
+                    selected={selection.items.some((item) => item.objectId === program.objectId)}
+                    trailing={onplayprogram ? programPlayback : undefined}
                     data-collection-object-id={program.objectId}
                     data-navigation-index={index}
-                    aria-pressed={selection.items.some((item) => item.objectId === program.objectId)}
                     onclick={(event) => selectProgram(event, program)}
                     oncontextmenu={(event) => openMenu(event, program)}
                     onkeydown={(event) => navigatePrograms(event, index)}
                 >
-                    <span class="object-slot">{program.slot}</span>
-                    <span class="program-identity">
-                        <ObjectSizeIdentity
-                            name={program.name}
-                            object={program.object}
-                            metadata={program.assignmentSummary}
-                        />
-                    </span>
-                </button>
+                    <ObjectSizeIdentity
+                        name={program.name}
+                        object={program.object}
+                        metadata={program.assignmentSummary}
+                    />
+                </CollectionRow>
             {:else}
                 <p class="empty-copy">No matching Programs</p>
             {/each}
@@ -443,31 +464,76 @@
             {:else if !availableSystem2}
                 <p class="empty-copy">{multiUnavailableMessage}</p>
             {:else}
-                <div class="program-multi-table" role="region" aria-label="Multi Part assignments">
+                <div
+                    class="program-multi-table"
+                    class:has-playback={Boolean(onplayprogram)}
+                    role="region"
+                    aria-label="Multi Part assignments"
+                >
                     <div class="program-multi-header" aria-hidden="true">
-                        <span>Part</span><span>Program</span><span>Role</span>
+                        <span>Part</span><span>Program</span><span>Role</span>{#if onplayprogram}<span></span>{/if}
                     </div>
                     {#each filteredParts as part, index (part.partNumber)}
                         {@const assigned = programFor(part.programNumber)}
-                        <button
-                            type="button"
-                            class:active={selectedPartNumber === part.partNumber}
-                            data-navigation-index={index}
-                            aria-label={`Part ${part.partLabel}, ${programLabel(part.programNumber, assigned)}${part.master ? ', Master' : ''}`}
-                            aria-pressed={selectedPartNumber === part.partNumber}
-                            onclick={() => onpartselect(part, assigned)}
-                            onkeydown={(event) => navigateParts(event, index)}
-                        >
-                            <span class="program-multi-part">{part.partLabel}</span>
-                            <span class="program-multi-program">
-                                <span class="program-multi-program-slot">{programSlot(part.programNumber)}: </span>
-                                <strong>{programName(part.programNumber, assigned)}</strong>
-                                {#if assigned?.object.programFormat}<ProgramFormatBadge
-                                        format={assigned.object.programFormat}
-                                    />{/if}
-                            </span>
-                            <span class="program-multi-role">{part.master ? 'Master' : '—'}</span>
-                        </button>
+                        {#if onplayprogram}
+                            {@const playbackActive = Boolean(assigned && playingProgramId === assigned.objectId)}
+                            {@const auditionable = Boolean(assigned && auditionableProgramIds.has(assigned.objectId))}
+                            <div class="program-multi-row" class:active={selectedPartNumber === part.partNumber}>
+                                <button
+                                    type="button"
+                                    class="program-multi-trigger"
+                                    data-navigation-index={index}
+                                    aria-label={`Part ${part.partLabel}, ${programLabel(part.programNumber, assigned)}${part.master ? ', Master' : ''}`}
+                                    aria-pressed={selectedPartNumber === part.partNumber}
+                                    onclick={() => onpartselect(part, assigned)}
+                                    onkeydown={(event) => navigateParts(event, index)}
+                                >
+                                    <span class="program-multi-part">{part.partLabel}</span>
+                                    <span class="program-multi-program">
+                                        <span class="program-multi-program-slot"
+                                            >{programSlot(part.programNumber)}:
+                                        </span>
+                                        <strong>{programName(part.programNumber, assigned)}</strong>
+                                        {#if assigned?.object.programFormat}<ProgramFormatBadge
+                                                format={assigned.object.programFormat}
+                                            />{/if}
+                                    </span>
+                                    <span class="program-multi-role">{part.master ? 'Master' : '—'}</span>
+                                </button>
+                                <AuditionRowButton
+                                    name={programName(part.programNumber, assigned)}
+                                    active={playbackActive}
+                                    {auditionable}
+                                    unavailableTitle={assigned
+                                        ? 'No Samples with confirmed Wave Data'
+                                        : 'Program is not present in this Volume'}
+                                    onplay={() => {
+                                        if (assigned) onplayprogram(assigned);
+                                    }}
+                                    {onstop}
+                                />
+                            </div>
+                        {:else}
+                            <button
+                                type="button"
+                                class:active={selectedPartNumber === part.partNumber}
+                                data-navigation-index={index}
+                                aria-label={`Part ${part.partLabel}, ${programLabel(part.programNumber, assigned)}${part.master ? ', Master' : ''}`}
+                                aria-pressed={selectedPartNumber === part.partNumber}
+                                onclick={() => onpartselect(part, assigned)}
+                                onkeydown={(event) => navigateParts(event, index)}
+                            >
+                                <span class="program-multi-part">{part.partLabel}</span>
+                                <span class="program-multi-program">
+                                    <span class="program-multi-program-slot">{programSlot(part.programNumber)}: </span>
+                                    <strong>{programName(part.programNumber, assigned)}</strong>
+                                    {#if assigned?.object.programFormat}<ProgramFormatBadge
+                                            format={assigned.object.programFormat}
+                                        />{/if}
+                                </span>
+                                <span class="program-multi-role">{part.master ? 'Master' : '—'}</span>
+                            </button>
+                        {/if}
                     {:else}
                         <p class="empty-copy">No matching Multi Parts</p>
                     {/each}
@@ -490,6 +556,15 @@
             ? () => onrenameobject(renameTarget(objectMenu!.program))
             : undefined}
         onexportpackage={packageExportAvailable ? () => onexportobjects(objectMenu!.objects) : undefined}
+        convertWithMossExportGroups={packageExportAvailable ? (convertWithMoss?.state.exportGroups ?? []) : []}
+        onconvertwithmossexport={convertWithMoss
+            ? (format: ConvertWithMossFormatDescriptor) => {
+                  if (!objectMenu) return;
+                  const objects = objectMenu.objects;
+                  objectMenu = null;
+                  convertWithMoss.startObjectExport(format, objects);
+              }
+            : undefined}
         convertLabel={`${programConversionTitle(programConversionTarget(objectMenu.program.object.programFormat?.format))}...`}
         onconvert={onconvertprogram &&
         objectMenu.objects.length === 1 &&

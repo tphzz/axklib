@@ -243,9 +243,17 @@ ValidationReport semantic_detail::validate_sfs_structure(const Container &contai
     ValidationReport result;
     for (const auto &diagnostic : container.diagnostics()) {
         if (diagnostic.code == ErrorCode::container_invalid_geometry ||
-            diagnostic.code == ErrorCode::container_backup_mismatch)
-            result.issues.push_back(
-                {"SFS_CONTAINER_METADATA_INVALID", ValidationSeverity::error, diagnostic.message, {}, {}});
+            diagnostic.code == ErrorCode::container_partition_out_of_range ||
+            diagnostic.code == ErrorCode::container_backup_mismatch) {
+            const auto code =
+                diagnostic.code == ErrorCode::container_partition_out_of_range ? "SFS_PARTITION_OUT_OF_RANGE"
+                : diagnostic.code == ErrorCode::container_backup_mismatch      ? "SFS_SUPERBLOCK_BACKUP_MISMATCH"
+                                                                               : "SFS_CONTAINER_METADATA_INVALID";
+            const auto path = diagnostic.context.partition_index
+                                  ? std::format("partition {}", *diagnostic.context.partition_index)
+                                  : std::string{};
+            result.issues.push_back({code, ValidationSeverity::error, diagnostic.message, path, {}});
+        }
     }
     result.coverage.object_count = catalog.objects.size();
     for (const auto &item : catalog.objects) {

@@ -1,3 +1,4 @@
+import { nativeWorkspaceFixture } from '../test/nativeWorkspaceFixture';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { HttpImageTransport } from './httpTransport';
@@ -31,6 +32,7 @@ const object: SamplerObject = {
 };
 
 const opened: Omit<OpenedImage, 'sessionId'> = {
+    ...nativeWorkspaceFixture(),
     revision: 1,
     allocationInspectionAvailable: false,
     companionSources: [],
@@ -73,7 +75,7 @@ const opened: Omit<OpenedImage, 'sessionId'> = {
 };
 
 async function exerciseReadContract(transport: ImageTransport, source: FileLocation): Promise<void> {
-    const image = await transport.openImage(source);
+    const image = await transport.openImage([source]);
     expect(image.validation).toMatchObject({ valid: true, objectCount: 1 });
     const content = await transport.contentChildren(image.sessionId, '', 0, 64);
     expect(content).toMatchObject({ totalCount: 1 });
@@ -116,15 +118,21 @@ async function exerciseReadContract(transport: ImageTransport, source: FileLocat
         message: '',
     });
 
-    const preview = await transport.preview(image.sessionId, objects.objects[0]!.key, 16);
+    const preview = await transport.preview(image.sessionId, objects.objects[0]!.key, 16, { readIntent: 'SELECTED' });
     expect(preview).toEqual({
-        objectId: 'wave-1',
+        imageId: 'image-1',
+        documentId: 'document-a-series-source-1',
+        revision: 1,
+        warnings: [],
+        objectId: 'sample-1',
         lanes: [
             {
                 role: 'MONO',
                 sourceObjectId: 'wave-1',
                 sampleRate: 44_100,
                 sampleWidthBytes: 2,
+                nativeBitDepth: 16,
+                sampleRateApproximate: false,
                 storedFrameCount: 4,
                 playbackStartFrame: 0,
                 playbackLengthFrames: 4,
@@ -163,7 +171,11 @@ describe('ImageTransport shared read contract', () => {
         const transport = new InMemoryImageTransport({
             opened,
             preview: {
-                objectId: 'wave-1',
+                imageId: 'image-1',
+                documentId: 'document-a-series-source-1',
+                revision: 1,
+                warnings: [],
+                objectId: 'sample-1',
                 lanes: [
                     {
                         role: 'MONO',
@@ -171,6 +183,8 @@ describe('ImageTransport shared read contract', () => {
                         sampleRate: 44_100,
                         storedFrameCount: 4,
                         sampleWidthBytes: 2,
+                        nativeBitDepth: 16,
+                        sampleRateApproximate: false,
                         playbackStartFrame: 0,
                         playbackLengthFrames: 4,
                         loopStartFrame: 0,
@@ -228,10 +242,29 @@ describe('ImageTransport shared read contract', () => {
     });
 
     it('passes through the Crow HTTP transport', async () => {
+        let previewJob: unknown;
         vi.stubGlobal(
             'fetch',
             vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
                 const url = new URL(String(input));
+                if (url.pathname.endsWith('/system/capabilities'))
+                    return json({
+                        apiVersion: 'v1',
+                        operations: [
+                            {
+                                id: 'images.preview',
+                                method: 'POST',
+                                route: '/api/v1/image-waveform-previews',
+                                mode: 'job',
+                                implemented: true,
+                                operationClass: 'read',
+                                requiresIdempotency: false,
+                                variant: null,
+                            },
+                        ],
+                    });
+                if (url.pathname.endsWith('/jobs/job-preview/events')) return json({ events: [] });
+                if (url.pathname.endsWith('/jobs/job-preview')) return json(previewJob);
                 if (url.pathname.endsWith('/images') && init?.method === 'POST') {
                     return json(
                         {
@@ -248,17 +281,37 @@ describe('ImageTransport shared read contract', () => {
                             result: {
                                 imageId: 'image-1',
                                 revision: 1,
-                                source: {
-                                    kind: 'FILE',
-                                    file: { rootId: 'workspace', relativePath: 'images/fixture.hds' },
-                                },
-                                companionSources: [],
-                                floppySet: null,
-                                format: 'SFS',
-                                rootCount: 1,
-                                objectCount: 1,
-                                relationshipCount: 1,
-                                validation: { valid: true, infoCount: 0, warningCount: 0, errorCount: 0 },
+                                sources: [
+                                    {
+                                        id: 'source-1',
+                                        source: {
+                                            kind: 'FILE',
+                                            file: { rootId: 'workspace', relativePath: 'images/fixture.hds' },
+                                        },
+                                        format: 'SFS',
+                                        filesystemRootIds: ['source-1:sfs-0'],
+                                        diagnostics: [],
+                                    },
+                                ],
+                                documents: [
+                                    {
+                                        id: 'document-a-series-source-1',
+                                        formatId: 'yamaha.a-series',
+                                        profile: 'a-series',
+                                        name: 'A-series',
+                                        completeness: 'COMPLETE',
+                                        sourceMemberIds: ['source-1'],
+                                        format: 'SFS',
+                                        floppySet: null,
+                                        companionSources: [],
+                                        validation: { valid: true, infoCount: 0, warningCount: 0, errorCount: 0 },
+                                        rootCount: 1,
+                                        objectCount: 1,
+                                        relationshipCount: 1,
+                                        availableOperations: [],
+                                    },
+                                ],
+                                discovery: { selectionRequired: false, candidates: [] },
                             },
                             error: null,
                         },
@@ -351,24 +404,43 @@ describe('ImageTransport shared read contract', () => {
                         message: '',
                     });
                 }
-                if (url.pathname.endsWith('/preview')) {
-                    return json({
-                        objectId: 'wave-1',
-                        lanes: [
-                            {
-                                role: 'MONO',
-                                sourceObjectId: 'wave-1',
-                                sampleRate: 44_100,
-                                sampleWidthBytes: 2,
-                                storedFrameCount: 4,
-                                playbackStartFrame: 0,
-                                playbackLengthFrames: 4,
-                                loopStartFrame: 0,
-                                loopLengthFrames: 0,
-                                bins: [{ minimum: -32768, maximum: 16384 }],
-                            },
-                        ],
+                if (url.pathname.endsWith('/image-waveform-previews') && init?.method === 'POST') {
+                    expect(JSON.parse(String(init.body))).toMatchObject({
+                        objectId: 'sample-1',
+                        readIntent: 'SELECTED',
                     });
+                    previewJob = {
+                        jobId: 'job-preview',
+                        operationId: 'images.preview',
+                        state: 'COMPLETED',
+                        latestSequence: 3,
+                        progress: null,
+                        error: null,
+                        result: {
+                            imageId: 'image-1',
+                            documentId: 'document-a-series-source-1',
+                            revision: 1,
+                            warnings: [],
+                            objectId: 'sample-1',
+                            lanes: [
+                                {
+                                    role: 'MONO',
+                                    sourceObjectId: 'wave-1',
+                                    sampleRate: 44_100,
+                                    sampleWidthBytes: 2,
+                                    nativeBitDepth: 16,
+                                    sampleRateApproximate: false,
+                                    storedFrameCount: 4,
+                                    playbackStartFrame: 0,
+                                    playbackLengthFrames: 4,
+                                    loopStartFrame: 0,
+                                    loopLengthFrames: 0,
+                                    bins: [{ minimum: -32768, maximum: 16384 }],
+                                },
+                            ],
+                        },
+                    };
+                    return json(previewJob, 202);
                 }
                 if (url.pathname.endsWith('/images/image-1') && init?.method === 'DELETE') {
                     return new Response(null, { status: 204 });

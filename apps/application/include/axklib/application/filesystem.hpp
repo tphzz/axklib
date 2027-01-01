@@ -10,10 +10,13 @@
 #include <shared_mutex>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "axklib/application/contracts.hpp"
+#include "axklib/application/mutation_target.hpp"
 #include "axklib/io.hpp"
+#include "axklib/publication.hpp"
 
 namespace axk::app {
 
@@ -70,7 +73,18 @@ struct SandboxFile {
     std::function<Result<void>()> verify_unchanged;
 };
 
-class SandboxMutation final : public axk::RandomAccessReader {
+class SandboxOutputFile {
+  public:
+    [[nodiscard]] const FileRef &reference() const noexcept;
+
+  private:
+    struct Binding;
+    std::shared_ptr<const Binding> binding_;
+    explicit SandboxOutputFile(std::shared_ptr<const Binding> binding) : binding_(std::move(binding)) {}
+    friend class Sandbox;
+};
+
+class SandboxMutation final : public MutationTarget {
   public:
     ~SandboxMutation() override;
     SandboxMutation(const SandboxMutation &) = delete;
@@ -79,14 +93,15 @@ class SandboxMutation final : public axk::RandomAccessReader {
     [[nodiscard]] std::uint64_t size() const noexcept override;
     [[nodiscard]] axk::Result<void> read_exact_at(std::uint64_t offset,
                                                   std::span<std::byte> destination) const override;
-    [[nodiscard]] Result<void> write_exact_at(std::uint64_t offset, std::span<const std::byte> source);
-    [[nodiscard]] Result<void> flush();
-    [[nodiscard]] Result<void> verify_bound() const;
+    [[nodiscard]] Result<void> write_exact_at(std::uint64_t offset, std::span<const std::byte> source) override;
+    [[nodiscard]] Result<void> flush() override;
+    [[nodiscard]] Result<void> verify_bound() const override;
     // Only before the first write; our own writes legitimately change the revision.
-    [[nodiscard]] Result<void> verify_unchanged() const;
-    [[nodiscard]] std::string revision() const;
+    [[nodiscard]] Result<void> verify_unchanged() const override;
+    [[nodiscard]] std::string revision() const override;
     [[nodiscard]] const FileRef &reference() const noexcept;
-    [[nodiscard]] std::string stable_identity() const;
+    [[nodiscard]] std::string stable_identity() const override;
+    [[nodiscard]] MutationIdentity journal_identity() const override { return MutationIdentity{reference()}; }
 
   private:
     struct Implementation;
@@ -102,6 +117,7 @@ struct SandboxTreeEntry {
     std::string relative_path;
     SandboxTreeEntryKind kind{SandboxTreeEntryKind::file};
     std::uint64_t size{};
+    std::string revision{};
 };
 
 struct OpenedSandboxTreeFile {
@@ -126,7 +142,10 @@ class SandboxTree {
     SandboxTree &operator=(const SandboxTree &) = delete;
 
     [[nodiscard]] std::span<const SandboxTreeEntry> entries() const noexcept;
+    [[nodiscard]] std::string revision() const;
     [[nodiscard]] Result<OpenedSandboxTreeFile> open_file(std::size_t index) const;
+    [[nodiscard]] Result<void> verify_same_tree(const SandboxTree &current,
+                                                const CancellationToken &cancellation = {}) const;
 
   private:
     struct Implementation;
@@ -145,9 +164,15 @@ class Sandbox {
     [[nodiscard]] std::vector<RootInfo> roots() const;
     [[nodiscard]] Result<SandboxFile> open_file(const FileRef &reference) const;
     [[nodiscard]] Result<std::shared_ptr<SandboxMutation>> open_mutation(const FileRef &reference) const;
-    [[nodiscard]] Result<SandboxTree> open_tree(const DirectoryRef &reference, const SandboxTreeLimits &limits) const;
-    [[nodiscard]] Result<void> publish_file(const FileRef &destination, bool overwrite,
-                                            const axk::RandomAccessReader &source) const;
+    [[nodiscard]] Result<SandboxTree> open_tree(const DirectoryRef &reference, const SandboxTreeLimits &limits,
+                                                const CancellationToken &cancellation = {}) const;
+    [[nodiscard]] Result<SandboxOutputFile> bind_output_file(const FileRef &destination, bool overwrite) const;
+    [[nodiscard]] Result<PublicationOutcome> publish_file(const FileRef &destination, bool overwrite,
+                                                          const axk::RandomAccessReader &source) const;
+    [[nodiscard]] Result<PublicationOutcome> publish_file(const SandboxOutputFile &destination,
+                                                          const axk::RandomAccessReader &source,
+                                                          const CancellationToken &cancellation,
+                                                          const std::function<Result<void>()> &before_commit) const;
     [[nodiscard]] Result<std::filesystem::path> create_staging_directory(std::string_view purpose) const;
     [[nodiscard]] Result<void> publish_directory(const DirectoryRef &destination, bool overwrite,
                                                  const std::filesystem::path &staging,
@@ -160,6 +185,9 @@ class Sandbox {
     [[nodiscard]] Result<EntryMetadata> metadata(std::string_view root_id, std::string_view relative_path) const;
     [[nodiscard]] Result<DirectoryListing> list_directory(const DirectoryRef &reference, std::size_t limit,
                                                           std::optional<std::string_view> cursor = std::nullopt) const;
+    [[nodiscard]] Result<std::vector<DirectoryEntry>> scan_directory(const DirectoryRef &reference,
+                                                                     std::size_t maximum_entries,
+                                                                     const CancellationToken &cancellation = {}) const;
     [[nodiscard]] Result<MediaSourceInspection> inspect_media_source(const DirectoryRef &reference) const;
     [[nodiscard]] Result<EntryMetadata> create_directory(const DirectoryRef &parent, std::string_view name) const;
     [[nodiscard]] Result<EntryMetadata> rename_entry(const FileRef &reference, std::string_view name) const;
@@ -192,6 +220,10 @@ class Sandbox {
     [[nodiscard]] static Result<std::vector<Root>>
     validate_roots(std::vector<RootDefinition> roots, std::span<const std::filesystem::path> protected_paths);
     [[nodiscard]] std::optional<Root> find_root(std::string_view root_id) const;
+    [[nodiscard]] Result<DirectoryListing> list_directory_limited(const DirectoryRef &reference, std::size_t limit,
+                                                                  std::optional<std::string_view> cursor,
+                                                                  std::size_t maximum_entries,
+                                                                  const CancellationToken &cancellation) const;
     [[nodiscard]] Result<std::filesystem::path> resolve_existing(std::string_view root_id,
                                                                  std::string_view relative_path) const;
 

@@ -1,8 +1,8 @@
+import { documentTarget } from './httpNativeDocuments';
 import type {
     AudioImportItem,
     AudioImportOptions,
     VolumeImportDestination,
-    AudioImportTarget,
     SampleBankCreation,
     SampleBankAssignment,
     SequenceImportItem,
@@ -10,8 +10,6 @@ import type {
     JobState,
     AudioSourceInfo,
     MidiInspection,
-    Tx16wImportInspection,
-    Tx16wImportMode,
     AudioImportCapabilities,
 } from './transport';
 import type { InputFileLocation } from './storageLocations';
@@ -26,6 +24,7 @@ const ALTERATION_MANIFEST_SCHEMA_VERSION = '1.0';
 
 interface ImportAlterationRequest extends Record<string, unknown> {
     imageId: string;
+    documentId: string;
     expectedRevision: number;
     manifest: {
         inline: {
@@ -45,29 +44,31 @@ export class HttpImportOperations {
         const session = this.imageSessions.get(sessionId);
         const request =
             input.kind === 'AUDIO'
-                ? audioImportRequest(session.remoteId, session.revision, input.target, input.items, input.options)
+                ? audioImportRequest(
+                      documentTarget(session),
+                      session.revision,
+                      input.target,
+                      input.items,
+                      input.options,
+                  )
                 : input.kind === 'SEQUENCE'
                   ? sequenceImportRequest(
-                        session.remoteId,
+                        documentTarget(session),
                         session.revision,
                         input.target,
                         input.items,
                         input.systemExclusivePolicy,
                     )
-                  : input.kind === 'TX16W'
-                    ? tx16wDiskSetImportRequest(
-                          session.remoteId,
-                          session.revision,
-                          input.sources,
-                          input.target,
-                          input.importMode,
-                      )
-                    : {
-                          imageId: session.remoteId,
-                          expectedRevision: input.expectedRevision,
-                          acknowledgeDeviceRelationships: true,
-                          edits: input.edits.map(filesystemEditWire),
-                      };
+                  : input.kind === 'SAMPLE_BANK_CREATE'
+                    ? sampleBankCreationRequest(documentTarget(session), session.revision, input.creation)
+                    : input.kind === 'SAMPLE_BANK_ASSIGN'
+                      ? sampleBankAssignmentRequest(documentTarget(session), session.revision, input.assignment)
+                      : {
+                            imageId: session.remoteId,
+                            expectedRevision: input.expectedRevision,
+                            acknowledgeDeviceRelationships: true,
+                            edits: input.edits.map(filesystemEditWire),
+                        };
         const result = await this.client.invoke<{ capacity: CapacityAdmission }>(
             input.kind === 'FILES' ? 'images.filesystem.edit.inspect' : 'images.alter.inspect',
             { ...request, capacityPolicy: policy },
@@ -103,24 +104,6 @@ export class HttpImportOperations {
         return result;
     }
 
-    async inspectTx16wDiskSet(
-        sessionId: number,
-        sources: InputFileLocation[],
-        target: AudioImportTarget,
-        importMode: Tx16wImportMode,
-    ): Promise<Tx16wImportInspection> {
-        const session = this.imageSessions.get(sessionId);
-        const result = await this.client.invoke<Tx16wImportInspection>('images.tx16w.inspect', {
-            imageId: session.remoteId,
-            expectedRevision: session.revision,
-            sources: sources.map(serverInput),
-            target,
-            importMode,
-        });
-        if (this.jobs.isJob(result)) throw new Error('images.tx16w.inspect unexpectedly returned a job');
-        return result;
-    }
-
     startAudioImport(
         sessionId: number,
         target: VolumeImportDestination,
@@ -129,17 +112,28 @@ export class HttpImportOperations {
         policy?: CapacityPolicy,
     ): Promise<JobState> {
         const session = this.imageSessions.get(sessionId);
-        return this.start(audioImportRequest(session.remoteId, session.revision, target, items, options), policy);
+        return this.start(
+            audioImportRequest(documentTarget(session), session.revision, target, items, options),
+            policy,
+        );
     }
 
-    startSampleBankCreation(sessionId: number, creation: SampleBankCreation): Promise<JobState> {
+    startSampleBankCreation(
+        sessionId: number,
+        creation: SampleBankCreation,
+        policy?: CapacityPolicy,
+    ): Promise<JobState> {
         const session = this.imageSessions.get(sessionId);
-        return this.start(sampleBankCreationRequest(session.remoteId, session.revision, creation));
+        return this.start(sampleBankCreationRequest(documentTarget(session), session.revision, creation), policy);
     }
 
-    startSampleBankAssignment(sessionId: number, assignment: SampleBankAssignment): Promise<JobState> {
+    startSampleBankAssignment(
+        sessionId: number,
+        assignment: SampleBankAssignment,
+        policy?: CapacityPolicy,
+    ): Promise<JobState> {
         const session = this.imageSessions.get(sessionId);
-        return this.start(sampleBankAssignmentRequest(session.remoteId, session.revision, assignment));
+        return this.start(sampleBankAssignmentRequest(documentTarget(session), session.revision, assignment), policy);
     }
 
     startSequenceImport(
@@ -151,21 +145,7 @@ export class HttpImportOperations {
     ): Promise<JobState> {
         const session = this.imageSessions.get(sessionId);
         return this.start(
-            sequenceImportRequest(session.remoteId, session.revision, target, items, systemExclusivePolicy),
-            policy,
-        );
-    }
-
-    startTx16wDiskSetImport(
-        sessionId: number,
-        sources: InputFileLocation[],
-        target: AudioImportTarget,
-        importMode: Tx16wImportMode,
-        policy?: CapacityPolicy,
-    ): Promise<JobState> {
-        const session = this.imageSessions.get(sessionId);
-        return this.start(
-            tx16wDiskSetImportRequest(session.remoteId, session.revision, sources, target, importMode),
+            sequenceImportRequest(documentTarget(session), session.revision, target, items, systemExclusivePolicy),
             policy,
         );
     }
@@ -175,39 +155,14 @@ export class HttpImportOperations {
     }
 }
 
-export function tx16wDiskSetImportRequest(
-    imageId: string,
-    expectedRevision: number,
-    sources: InputFileLocation[],
-    target: AudioImportTarget,
-    importMode: Tx16wImportMode,
-): ImportAlterationRequest {
-    const logicalPaths = sources.map((_, index) => `tx16w/disk-${String(index + 1).padStart(2, '0')}.ima`);
-    return request(
-        imageId,
-        expectedRevision,
-        [
-            {
-                id: 'tx16w-import',
-                type: 'import_tx16w_disk_set',
-                partition_index: target.partitionIndex,
-                volume_name: target.volumeName,
-                disk_paths: logicalPaths,
-                import_mode: importMode === 'HIERARCHY' ? 'hierarchy' : 'wave_data_only',
-            },
-        ],
-        sources.map((source, index) => ({ manifestPath: logicalPaths[index], input: serverInput(source) })),
-    );
-}
-
 function request(
-    imageId: string,
+    document: ReturnType<typeof documentTarget>,
     expectedRevision: number,
     operations: Record<string, unknown>[],
     inputBindings: ImportAlterationRequest['inputBindings'],
 ): ImportAlterationRequest {
     return {
-        imageId,
+        ...document,
         expectedRevision,
         manifest: {
             inline: {
@@ -220,7 +175,7 @@ function request(
 }
 
 export function audioImportRequest(
-    imageId: string,
+    document: ReturnType<typeof documentTarget>,
     expectedRevision: number,
     target: VolumeImportDestination,
     items: AudioImportItem[],
@@ -293,16 +248,16 @@ export function audioImportRequest(
             },
         });
     }
-    return request(imageId, expectedRevision, operations, inputBindings);
+    return request(document, expectedRevision, operations, inputBindings);
 }
 
 export function sampleBankCreationRequest(
-    imageId: string,
+    document: ReturnType<typeof documentTarget>,
     expectedRevision: number,
     creation: SampleBankCreation,
 ): ImportAlterationRequest {
     return request(
-        imageId,
+        document,
         expectedRevision,
         [
             {
@@ -322,12 +277,12 @@ export function sampleBankCreationRequest(
 }
 
 export function sampleBankAssignmentRequest(
-    imageId: string,
+    document: ReturnType<typeof documentTarget>,
     expectedRevision: number,
     assignment: SampleBankAssignment,
 ): ImportAlterationRequest {
     return request(
-        imageId,
+        document,
         expectedRevision,
         [
             {
@@ -344,7 +299,7 @@ export function sampleBankAssignmentRequest(
 }
 
 export function sequenceImportRequest(
-    imageId: string,
+    document: ReturnType<typeof documentTarget>,
     expectedRevision: number,
     target: VolumeImportDestination,
     items: SequenceImportItem[],
@@ -376,5 +331,5 @@ export function sequenceImportRequest(
         manifestPath: `sequence/import-${index}.mid`,
         input: serverInput(item.source),
     }));
-    return request(imageId, expectedRevision, operations, inputBindings);
+    return request(document, expectedRevision, operations, inputBindings);
 }

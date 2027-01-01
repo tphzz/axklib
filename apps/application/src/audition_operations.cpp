@@ -1,4 +1,5 @@
 #include "axklib/application/audition_operations.hpp"
+#include "axklib/application/image_session_contracts.hpp"
 
 #include <string>
 #include <vector>
@@ -6,6 +7,8 @@
 #include <nlohmann/json.hpp>
 
 #include "axklib/application/image_sessions.hpp"
+#include "image_read_jobs.hpp"
+#include "operation_diagnostics.hpp"
 
 namespace {
 
@@ -14,10 +17,14 @@ using Json = nlohmann::json;
 } // namespace
 
 axk::app::Result<void> axk::app::bind_audition_operations(OperationRegistry &registry, ImageSessionManager &images) {
+    if (auto preview = bind_preview_operation(registry, images); !preview)
+        return preview;
     if (registry.is_implemented("auditions.prepare"))
         return {};
-    return registry.bind(
+    auto bound = registry.bind(
         "auditions.prepare", [&images](const Json &request, const OperationContext &context) -> Result<Json> {
+            if (auto policy = image_read_scheduling(images, request, context, ImageReadJob::audition); !policy)
+                return std::unexpected(policy.error());
             const auto image = request.find("imageId");
             const auto objects = request.find("objectIds");
             if (image == request.end() || objects == request.end() || !image->is_string() || !objects->is_array()) {
@@ -34,9 +41,11 @@ axk::app::Result<void> axk::app::bind_audition_operations(OperationRegistry &reg
                 context.progress->report({axk::ProgressPhase::reading, 0U, object_ids.size(),
                                           "Preparing bounded audio sources", std::nullopt});
             }
+            OperationDiagnosticSink diagnostics{context};
             auto audition =
-                images.prepare_audition(image->get_ref<const std::string &>(), context.owner_id, object_ids,
-                                        context.cancellation, request.value("sourceWindow", "PLAYBACK") == "STORED");
+                images.prepare_audition(image_document_ref(request), context.owner_id, object_ids,
+                                        request.at("expectedRevision").get<std::uint64_t>(), context.cancellation,
+                                        request.value("sourceWindow", "PLAYBACK") == "STORED", &diagnostics);
             if (!audition)
                 return std::unexpected(audition.error());
             if (context.progress != nullptr) {
@@ -58,13 +67,21 @@ axk::app::Result<void> axk::app::bind_audition_operations(OperationRegistry &reg
                                      {"loopLengthFrames", lane.loop_length_frames}});
                 }
                 clips.push_back({{"objectId", clip.object_id},
-                                 {"loopMode", clip.loop_mode},
-                                 {"loopModeLabel", clip.loop_mode_label},
+                                 {"direction", clip.direction},
+                                 {"looping", clip.looping},
                                  {"warnings", clip.warnings},
                                  {"lanes", std::move(lanes)}});
             }
             return Json{{"auditionId", audition->audition_id},
+                        {"imageId", audition->image_id},
+                        {"documentId", audition->document_id},
+                        {"revision", audition->revision},
                         {"contentSizeBytes", audition->content_size_bytes},
                         {"clips", std::move(clips)}};
         });
+    if (!bound)
+        return bound;
+    return registry.bind_read_scheduling("auditions.prepare", [&images](const auto &request, const auto &context) {
+        return image_read_scheduling(images, request, context, ImageReadJob::audition);
+    });
 }

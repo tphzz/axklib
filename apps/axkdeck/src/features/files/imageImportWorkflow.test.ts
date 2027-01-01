@@ -104,8 +104,20 @@ describe('Filesystem floppy imports', () => {
         await fireEvent.click(view.getByRole('button', { name: 'Expand DEMOS' }));
         expect(
             [...view.getByRole('dialog').querySelectorAll('footer button')].map((button) => button.textContent?.trim()),
-        ).toEqual(['Cancel', 'Review', 'Import']);
+        ).toEqual(['Cancel', 'Review to proceed']);
+        await fireEvent.click(view.getByRole('button', { name: 'Review to proceed' }));
+        await vi.waitFor(() =>
+            expect(
+                [...view.getByRole('dialog').querySelectorAll('footer button')].map((button) =>
+                    button.textContent?.trim(),
+                ),
+            ).toEqual(['Cancel', 'Import']),
+        );
+        expect((view.getByRole('button', { name: 'Import' }) as HTMLButtonElement).disabled).toBe(false);
         await fireEvent.click(view.getByRole('checkbox', { name: 'Import disk0.ima: DEMOS/ONE.S1A' }));
+        expect(
+            [...view.getByRole('dialog').querySelectorAll('footer button')].map((button) => button.textContent?.trim()),
+        ).toEqual(['Cancel', 'Review to proceed']);
         expect(
             (view.getByRole('checkbox', { name: 'Import disk0.ima: DEMOS' }) as HTMLInputElement).indeterminate,
         ).toBe(true);

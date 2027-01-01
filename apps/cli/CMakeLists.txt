@@ -46,6 +46,8 @@ add_library(
   STATIC
   app.cpp
   command_line.cpp
+  conversion_command.cpp
+  source_set_info.cpp
   local_operation_projection.cpp
   local_operations.cpp
   commands/analysis.cpp
@@ -70,7 +72,7 @@ target_include_directories(
 target_link_libraries(
   axk_cli_adapter
   PUBLIC axklib::core axklib::application
-  PRIVATE axklib::audio CLI11::CLI11 nlohmann_json::nlohmann_json
+  PRIVATE axklib::audio axklib::conversion_files axklib::disk_inspection CLI11::CLI11 nlohmann_json::nlohmann_json
 )
 axk_set_project_warnings(axk_cli_adapter)
 axk_enable_sanitizers(axk_cli_adapter)
@@ -81,6 +83,10 @@ add_executable(axk_cli ALIAS axklib_cli)
 set_target_properties(axklib_cli PROPERTIES OUTPUT_NAME axklib CXX_EXTENSIONS OFF)
 target_compile_features(axklib_cli PRIVATE cxx_std_23)
 target_link_libraries(axklib_cli PRIVATE axk_cli_adapter)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" AND
+   NOT AXK_ENABLE_SANITIZERS AND NOT AXK_ENABLE_THREAD_SANITIZER)
+  target_link_options(axklib_cli PRIVATE -static-libstdc++)
+endif()
 if(WIN32)
   set(_axk_cli_windows_manifest "${CMAKE_CURRENT_SOURCE_DIR}/windows-utf8.manifest")
   target_link_options(
@@ -97,7 +103,7 @@ axk_enable_coverage(axklib_cli)
 if(BUILD_TESTING)
   find_package(GTest CONFIG REQUIRED)
   include(GoogleTest)
-  add_executable(axk_cli_tests tests/cli_parser_test.cpp tests/cli_schema_test.cpp schema/objects_v1.cpp)
+  add_executable(axk_cli_tests tests/cli_parser_test.cpp tests/cli_schema_test.cpp tests/conversion_test.cpp schema/objects_v1.cpp)
   target_compile_features(axk_cli_tests PRIVATE cxx_std_23)
   target_compile_definitions(axk_cli_tests PRIVATE AXK_SOURCE_ROOT="${AXK_REPOSITORY_ROOT}")
   target_include_directories(axk_cli_tests PRIVATE "${AXK_REPOSITORY_ROOT}/library/internal")
@@ -121,7 +127,25 @@ if(BUILD_TESTING)
       COMMAND_EXPAND_LISTS
     )
   endif()
-  gtest_discover_tests(axk_cli_tests)
+  gtest_discover_tests(axk_cli_tests DISCOVERY_TIMEOUT 60)
+  # Read-only test preparation only; no rawdisk dependency in the native library/CLI.
+  add_library(axk_sfs_write_support STATIC tests/sfs_write_plan.cpp)
+  target_compile_features(axk_sfs_write_support PRIVATE cxx_std_23)
+  target_include_directories(axk_sfs_write_support PRIVATE "${AXK_REPOSITORY_ROOT}/library/internal")
+  target_link_libraries(axk_sfs_write_support PUBLIC axklib::core)
+  axk_set_project_warnings(axk_sfs_write_support)
+  axk_enable_sanitizers(axk_sfs_write_support)
+  add_executable(axk_sfs_write_plan tests/sfs_write_plan_main.cpp)
+  target_link_libraries(axk_sfs_write_plan PRIVATE axk_sfs_write_support)
+  target_compile_features(axk_sfs_write_plan PRIVATE cxx_std_23)
+  axk_set_project_warnings(axk_sfs_write_plan)
+  axk_enable_sanitizers(axk_sfs_write_plan)
+  add_executable(axk_sfs_write_plan_tests tests/sfs_write_plan_test.cpp)
+  target_compile_features(axk_sfs_write_plan_tests PRIVATE cxx_std_23)
+  target_link_libraries(axk_sfs_write_plan_tests PRIVATE axk_sfs_write_support axklib::audio GTest::gtest_main)
+  axk_set_project_warnings(axk_sfs_write_plan_tests)
+  axk_enable_sanitizers(axk_sfs_write_plan_tests)
+  gtest_discover_tests(axk_sfs_write_plan_tests DISCOVERY_TIMEOUT 60)
   add_executable(axk_object_semantic_dump tests/object_semantic_dump.cpp schema/objects_v1.cpp)
   target_compile_features(axk_object_semantic_dump PRIVATE cxx_std_23)
   target_include_directories(

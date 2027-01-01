@@ -1,5 +1,6 @@
 <script lang="ts">
     import type { ImageValidationIssue } from '../transport';
+    import { allocationBlockerCodes } from '../../features/image-session/validationStatus';
     import { modal } from '../modal';
     import Icon from './Icon.svelte';
 
@@ -18,12 +19,6 @@
     let { issues, loading, error, repairAvailable, repairing, repairLabel, repairError, onrepair, onclose }: Props =
         $props();
 
-    const allocationBlockerCodes = new Set([
-        'SFS_ALLOCATION_BITMAP_COPIES_DIFFER',
-        'SFS_ALLOCATION_CROSS_LINK',
-        'SFS_ALLOCATION_MISMATCH',
-        'SFS_EXTENT_BYTE_TOTAL_MISMATCH',
-    ]);
     const allocationBlockers = $derived(issues.filter((issue) => allocationBlockerCodes.has(issue.code)));
     const exCapacityMismatch = $derived(issues.some((issue) => issue.code === 'EX5_CAPACITY_EXCEEDS_IMAGE'));
 </script>
@@ -63,8 +58,8 @@
                     <section class="allocation-warning" aria-label="Allocation warning">
                         <h3>Alteration is disabled for this image</h3>
                         <p>
-                            The stored SFS allocation metadata is inconsistent. Writing could overwrite existing objects
-                            or make the image unreadable.
+                            The stored SFS filesystem or allocation metadata is inconsistent. Writing could overwrite
+                            existing objects or make the image unreadable.
                         </p>
                         <p>Browsing and export remain available.</p>
                         {#if repairAvailable}
@@ -73,7 +68,10 @@
                                 source image remains unchanged.
                             </p>
                         {:else}
-                            <p>Preserve this image and continue from a known-good backup or a newly authored image.</p>
+                            <p>
+                                Preserve this image and continue from a known-good backup, a newly authored image, or
+                                restored target geometry.
+                            </p>
                         {/if}
                     </section>
                 {:else if !exCapacityMismatch}
@@ -164,6 +162,12 @@
         padding: 12px;
     }
 
+    @media (forced-colors: active) {
+        .allocation-warning {
+            border: 2px solid Highlight;
+        }
+    }
+
     .allocation-warning h3,
     .allocation-warning p,
     .capacity-warning h3,
@@ -210,6 +214,11 @@
         align-items: baseline;
         justify-content: space-between;
         gap: 16px;
+    }
+
+    .issue-heading strong {
+        min-width: 0;
+        overflow-wrap: anywhere;
     }
 
     .issue-severity,

@@ -32,7 +32,6 @@ enum class MediaKind : std::uint8_t {
     axk_object_directory
 };
 enum class LabelStatus : std::uint8_t { confirmed, navigation_aid, raw_identifier };
-enum class MediaObjectReadMode : std::uint8_t { complete, decoded_metadata };
 enum class FloppySetMarker : std::uint8_t { none, ordinary, continuation, final, invalid };
 enum class FloppySetStatus : std::uint8_t { incomplete, complete };
 enum class FatProfile : std::uint8_t { a_series_floppy, ex5_disk, fat16, ex5_removable };
@@ -129,6 +128,11 @@ struct MediaValidationIssue {
     ValidationSeverity severity{ValidationSeverity::error};
 };
 
+struct MediaFileLocation {
+    std::string source_name;
+    std::string path;
+};
+
 struct MediaObject {
     std::string key;
     std::string logical_path;
@@ -142,11 +146,13 @@ struct MediaObject {
     DecodedObject decoded;
     std::vector<std::byte> raw_payload;
     std::optional<Error> decode_issue;
+    std::vector<MediaFileLocation> source_files{};
 };
 
 struct AxkObjectDirectoryEntry {
     std::string name;
     std::shared_ptr<const RandomAccessReader> reader;
+    std::optional<MediaFileLocation> source_file{};
 };
 
 struct MediaObjectDescriptor {
@@ -159,6 +165,7 @@ struct MediaObjectDescriptor {
     MenuLabel volume_label;
     std::uint64_t data_offset{};
     std::uint64_t size{};
+    std::vector<MediaFileLocation> source_files{};
 };
 
 struct MediaInventory {
@@ -184,6 +191,7 @@ class AXK_API FatImage {
                                                const CancellationToken &cancellation = {});
 
     [[nodiscard]] const FatGeometry &geometry() const noexcept;
+    [[nodiscard]] const std::string &volume_label() const noexcept { return volume_label_; }
     [[nodiscard]] const std::string &source_name() const noexcept;
     [[nodiscard]] const std::vector<FatFile> &files() const noexcept;
     [[nodiscard]] const std::vector<FatDirectory> &directories() const noexcept;
@@ -207,6 +215,7 @@ class AXK_API FatImage {
     std::shared_ptr<const RandomAccessReader> reader_;
     std::string source_name_;
     FatGeometry geometry_;
+    std::string volume_label_;
     std::vector<FatFile> files_;
     std::vector<FatDirectory> directories_;
     std::optional<YamahaFloppyCatalog> yamaha_catalog_;
@@ -387,6 +396,7 @@ class AXK_API AxkObjectDirectory {
                                                                  const CancellationToken &cancellation = {});
     [[nodiscard]] const FloppyDiskIdentity &disk_identity() const noexcept;
     [[nodiscard]] std::span<const FloppyDiskIdentity> disk_members() const noexcept;
+    [[nodiscard]] const std::optional<YamahaFloppyCatalog> &yamaha_catalog() const noexcept;
     [[nodiscard]] std::span<const MediaValidationIssue> validation_issues() const noexcept;
 
     [[nodiscard]] const std::string &source_name() const noexcept;
@@ -426,18 +436,21 @@ class AXK_API MediaContainer {
     MediaStorage storage_;
 };
 
-AXK_API Result<MediaContainer> open_media(const std::filesystem::path &path,
-                                          const CancellationToken &cancellation = {});
+class diagnostic_sink;
+AXK_API Result<MediaContainer> open_media(const std::filesystem::path &path, const CancellationToken &cancellation = {},
+                                          diagnostic_sink *diagnostics = nullptr);
 AXK_API Result<MediaContainer> open_media(std::shared_ptr<const RandomAccessReader> reader,
-                                          std::filesystem::path source_path,
-                                          const CancellationToken &cancellation = {});
+                                          std::filesystem::path source_path, const CancellationToken &cancellation = {},
+                                          ProgressSink *progress = nullptr, diagnostic_sink *diagnostics = nullptr);
 AXK_API Result<ObjectCatalog> build_object_catalog(const MediaContainer &container,
                                                    std::size_t maximum_object_bytes = 64U * 1024U * 1024U,
                                                    const CancellationToken &cancellation = {});
 AXK_API Result<MediaInventory> build_media_inventory(const MediaContainer &container,
                                                      MediaObjectReadMode mode = MediaObjectReadMode::complete,
                                                      std::size_t maximum_object_bytes = 64U * 1024U * 1024U,
-                                                     const CancellationToken &cancellation = {});
+                                                     const CancellationToken &cancellation = {},
+                                                     ProgressSink *progress = nullptr,
+                                                     diagnostic_sink *diagnostics = nullptr);
 AXK_API Result<MediaObject> load_media_object(const MediaContainer &container, const MediaObjectDescriptor &descriptor,
                                               std::size_t maximum_object_bytes = 64U * 1024U * 1024U,
                                               const CancellationToken &cancellation = {});

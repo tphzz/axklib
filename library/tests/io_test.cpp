@@ -1,10 +1,11 @@
 #include <array>
-#include <chrono>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <random>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -16,12 +17,17 @@
 
 namespace {
 
+std::filesystem::path unique_temp_path(std::string_view prefix, std::string_view suffix = {}) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)) + std::string{suffix});
+}
+
 class TemporaryFile {
   public:
-    explicit TemporaryFile(std::string_view stem) {
-        const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
-        path_ = std::filesystem::temp_directory_path() / (std::string{stem} + "-" + std::to_string(suffix) + ".bin");
-    }
+    explicit TemporaryFile(std::string_view stem) : path_(unique_temp_path(stem, ".bin")) {}
 
     ~TemporaryFile() {
         std::error_code ignored;

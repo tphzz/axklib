@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "axklib/sdk/build_info.hpp"
+#include "axklib/sdk/diagnostics.hpp"
 #include "axklib/sdk/export.hpp"
 #include "axklib/sdk/result.hpp"
 
@@ -45,6 +46,7 @@ class AXK_SDK_API operation_context final {
     void cancel() noexcept;
     void reset_cancel() noexcept;
     void set_progress_sink(progress_sink *sink) noexcept;
+    void set_diagnostic_sink(diagnostic_sink *sink) noexcept;
 
   private:
     struct impl;
@@ -53,7 +55,11 @@ class AXK_SDK_API operation_context final {
     friend class build_plan;
     friend class portable_package;
     friend class package_import_plan;
+    friend class conversion_plan;
+    friend class source_set;
     friend class alteration;
+    friend class device_host;
+    friend struct image_factory;
 };
 
 struct content_node {
@@ -443,6 +449,7 @@ class AXK_SDK_API image final {
     struct impl;
     std::unique_ptr<impl> impl_;
     friend class snapshot;
+    friend struct image_factory;
 };
 
 class AXK_SDK_API portable_package final {

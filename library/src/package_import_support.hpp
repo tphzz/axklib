@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -47,6 +49,87 @@ struct Candidate {
     std::vector<std::uint32_t> cleared_program_assignment_ordinals;
 };
 
+class ClusterBitset {
+  public:
+    void reserve(std::uint32_t cluster_count) {
+        const auto words = (static_cast<std::size_t>(cluster_count) + 63U) / 64U;
+        if (words > words_.size())
+            words_.resize(words, 0U);
+    }
+
+    void insert(std::uint32_t cluster) {
+        const auto word = static_cast<std::size_t>(cluster / 64U);
+        if (word >= words_.size())
+            words_.resize(word + 1U, 0U);
+        words_[word] |= (std::uint64_t{1U} << (cluster % 64U));
+    }
+
+    void insert_range(std::uint32_t begin, std::uint32_t count) {
+        if (count == 0U)
+            return;
+        const auto end = static_cast<std::uint64_t>(begin) + count;
+        const auto last_word = static_cast<std::size_t>((end - 1U) / 64U);
+        if (last_word >= words_.size())
+            words_.resize(last_word + 1U, 0U);
+        std::uint64_t cursor = begin;
+        while (cursor < end) {
+            const auto word = static_cast<std::size_t>(cursor / 64U);
+            const auto bit = static_cast<unsigned>(cursor % 64U);
+            const auto take = static_cast<unsigned>(std::min<std::uint64_t>(64U - bit, end - cursor));
+            const auto mask = take == 64U ? ~std::uint64_t{0U} : ((std::uint64_t{1U} << take) - 1U) << bit;
+            words_[word] |= mask;
+            cursor += take;
+        }
+    }
+
+    template <typename InputIt> void insert(InputIt first, InputIt last) {
+        for (; first != last; ++first)
+            insert(*first);
+    }
+
+    [[nodiscard]] bool contains(std::uint32_t cluster) const noexcept {
+        const auto word = static_cast<std::size_t>(cluster / 64U);
+        return word < words_.size() && ((words_[word] & (std::uint64_t{1U} << (cluster % 64U))) != 0U);
+    }
+
+    [[nodiscard]] std::uint64_t count_free(std::uint32_t first, std::uint32_t end) const noexcept {
+        if (first >= end)
+            return 0U;
+        std::uint64_t used{};
+        const auto clamped_end = std::min<std::uint64_t>(end, static_cast<std::uint64_t>(words_.size()) * 64U);
+        std::uint64_t cursor = first;
+        while (cursor < clamped_end) {
+            const auto word = static_cast<std::size_t>(cursor / 64U);
+            const auto bit = static_cast<unsigned>(cursor % 64U);
+            const auto take = static_cast<unsigned>(std::min<std::uint64_t>(64U - bit, clamped_end - cursor));
+            const auto mask = take == 64U ? ~std::uint64_t{0U} : ((std::uint64_t{1U} << take) - 1U) << bit;
+            used += static_cast<std::uint64_t>(std::popcount(words_[word] & mask));
+            cursor += take;
+        }
+        return static_cast<std::uint64_t>(end - first) - used;
+    }
+
+    [[nodiscard]] std::uint32_t find_first_free(std::uint32_t first, std::uint32_t end) const noexcept {
+        std::uint64_t cursor = first;
+        while (cursor < end) {
+            const auto word = static_cast<std::size_t>(cursor / 64U);
+            if (word >= words_.size())
+                return static_cast<std::uint32_t>(cursor);
+            const auto bit = static_cast<unsigned>(cursor % 64U);
+            const auto free_bits = (~words_[word]) >> bit;
+            if (free_bits != 0U) {
+                const auto candidate = cursor + static_cast<unsigned>(std::countr_zero(free_bits));
+                return candidate < end ? static_cast<std::uint32_t>(candidate) : end;
+            }
+            cursor = (static_cast<std::uint64_t>(word) + 1U) * 64U;
+        }
+        return end;
+    }
+
+  private:
+    std::vector<std::uint64_t> words_;
+};
+
 struct PartitionCapacity {
     const Partition *partition{};
     std::uint64_t index_block_count{};
@@ -56,7 +139,8 @@ struct PartitionCapacity {
     std::uint64_t allocatable_record_slots{};
     std::uint64_t used_record_slots{};
     std::vector<std::uint32_t> free_ids;
-    std::set<std::uint32_t> used_clusters;
+    ClusterBitset used_clusters;
+    std::uint32_t first_free_cluster_hint{};
     std::set<std::uint32_t> used_wave_data_reference_values;
     std::size_t next_id{};
     std::uint32_t next_wave_data_reference_value{0x016b1dbcU};

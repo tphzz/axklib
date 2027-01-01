@@ -1,5 +1,7 @@
 <script lang="ts">
     import { flushSync, onDestroy, onMount } from 'svelte';
+    import type { ConvertWithMossFormatDescriptor, ConvertWithMossFormatGroup } from '../convertWithMoss';
+    import CascadedFormatMenu from './CascadedFormatMenu.svelte';
     import Icon from './Icon.svelte';
 
     interface Props {
@@ -22,6 +24,8 @@
         onexportsfz?: () => void;
         onexportmidi?: () => void;
         onexportfiles?: () => void;
+        convertWithMossExportGroups?: readonly ConvertWithMossFormatGroup[];
+        onconvertwithmossexport?: (format: ConvertWithMossFormatDescriptor) => void;
         ondelete?: () => void;
         onclose: () => void;
     }
@@ -46,6 +50,8 @@
         onexportsfz,
         onexportmidi,
         onexportfiles,
+        convertWithMossExportGroups = [],
+        onconvertwithmossexport,
         ondelete,
         onclose,
     }: Props = $props();
@@ -53,6 +59,9 @@
     let submenuMenu = $state<HTMLDivElement>();
     let exportParent = $state<HTMLButtonElement>();
     let importParent = $state<HTMLButtonElement>();
+    let cwmTrigger = $state<HTMLButtonElement>();
+    let cwmCascade = $state<CascadedFormatMenu>();
+    let cwmCascadeOpen = $state(false);
     let rootLeft = $state(0);
     let rootTop = $state(0);
     let submenuLeft = $state(0);
@@ -64,11 +73,12 @@
         typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
             ? document.activeElement
             : null;
+    const hasCwmExport = $derived(convertWithMossExportGroups.length > 0 && Boolean(onconvertwithmossexport));
     const hasMutations = $derived(
         Boolean(oncreatedirectory || onrename || onduplicate || onconvert || onassignsamplebank || ondelete),
     );
     const hasExports = $derived(
-        Boolean(onexportpackage || onexportwav || onexportsfz || onexportmidi || onexportfiles),
+        Boolean(onexportpackage || onexportwav || onexportsfz || onexportmidi || onexportfiles || hasCwmExport),
     );
 
     function directMenuItems(menu: HTMLDivElement | undefined): HTMLButtonElement[] {
@@ -110,6 +120,7 @@
     }
 
     function openTransfer(kind: 'import' | 'export', focusFirst: boolean): void {
+        cwmCascadeOpen = false;
         openKind = kind;
         submenuPositioned = false;
         flushSync();
@@ -121,9 +132,22 @@
 
     function closeSubmenu(restoreParent: boolean): void {
         const parent = openKind === 'import' ? importParent : exportParent;
+        cwmCascadeOpen = false;
         openKind = null;
         submenuPositioned = false;
         if (restoreParent) queueMicrotask(() => parent?.focus());
+    }
+
+    function openCwmCascade(focusFirst: boolean): void {
+        cwmCascadeOpen = true;
+        flushSync();
+        if (focusFirst) cwmCascade?.focusFirstGroup();
+        else cwmCascade?.reposition();
+    }
+
+    function closeCwmCascade(restoreTrigger: boolean): void {
+        cwmCascadeOpen = false;
+        if (restoreTrigger) queueMicrotask(() => cwmTrigger?.focus());
     }
 
     function handleRootKey(event: KeyboardEvent): void {
@@ -166,16 +190,23 @@
             closeSubmenu(true);
         } else if (event.key === 'ArrowDown') {
             event.preventDefault();
+            cwmCascadeOpen = false;
             focusItem(submenuMenu, current + 1);
         } else if (event.key === 'ArrowUp') {
             event.preventDefault();
+            cwmCascadeOpen = false;
             focusItem(submenuMenu, current - 1);
         } else if (event.key === 'Home') {
             event.preventDefault();
+            cwmCascadeOpen = false;
             focusItem(submenuMenu, 0);
         } else if (event.key === 'End') {
             event.preventDefault();
+            cwmCascadeOpen = false;
             focusItem(submenuMenu, items.length - 1);
+        } else if (event.key === 'ArrowRight' && document.activeElement === cwmTrigger) {
+            event.preventDefault();
+            openCwmCascade(true);
         }
         event.stopPropagation();
     }
@@ -192,12 +223,18 @@
         focusItem(rootMenu, 0);
         const dismissFromOutsidePointer = (event: PointerEvent): void => {
             const path = event.composedPath();
-            if ((rootMenu && path.includes(rootMenu)) || (submenuMenu && path.includes(submenuMenu))) return;
+            if (
+                (rootMenu && path.includes(rootMenu)) ||
+                (submenuMenu && path.includes(submenuMenu)) ||
+                cwmCascade?.containsEventPath(path)
+            )
+                return;
             onclose();
         };
         const reposition = (): void => {
             positionRoot();
             if (openKind) positionSubmenu();
+            if (cwmCascadeOpen) cwmCascade?.reposition();
         };
         window.addEventListener('pointerdown', dismissFromOutsidePointer, true);
         window.addEventListener('resize', reposition);
@@ -324,20 +361,76 @@
                 >{/each}
         {:else}
             {#if onexportfiles}
-                <button type="button" role="menuitem" onclick={() => choose(onexportfiles)}>Export to disk...</button>
+                <button
+                    type="button"
+                    role="menuitem"
+                    onmouseenter={() => (cwmCascadeOpen = false)}
+                    onclick={() => choose(onexportfiles)}>Export to disk...</button
+                >
             {/if}
             {#if onexportpackage}
-                <button type="button" role="menuitem" onclick={() => choose(onexportpackage)}>Export package…</button>
+                <button
+                    type="button"
+                    role="menuitem"
+                    onmouseenter={() => (cwmCascadeOpen = false)}
+                    onclick={() => choose(onexportpackage)}>Export package…</button
+                >
             {/if}
             {#if onexportwav}
-                <button type="button" role="menuitem" onclick={() => choose(onexportwav)}>Export WAV…</button>
+                <button
+                    type="button"
+                    role="menuitem"
+                    onmouseenter={() => (cwmCascadeOpen = false)}
+                    onclick={() => choose(onexportwav)}>Export WAV…</button
+                >
             {/if}
             {#if onexportsfz}
-                <button type="button" role="menuitem" onclick={() => choose(onexportsfz)}>Export SFZ…</button>
+                <button
+                    type="button"
+                    role="menuitem"
+                    onmouseenter={() => (cwmCascadeOpen = false)}
+                    onclick={() => choose(onexportsfz)}>Export SFZ…</button
+                >
             {/if}
             {#if onexportmidi}
-                <button type="button" role="menuitem" onclick={() => choose(onexportmidi)}>Export MIDI…</button>
+                <button
+                    type="button"
+                    role="menuitem"
+                    onmouseenter={() => (cwmCascadeOpen = false)}
+                    onclick={() => choose(onexportmidi)}>Export MIDI…</button
+                >
+            {/if}
+            {#if hasCwmExport}
+                {#if onexportfiles || onexportpackage || onexportwav || onexportsfz || onexportmidi}
+                    <div class="context-menu-separator" role="separator"></div>
+                {/if}
+                <button
+                    bind:this={cwmTrigger}
+                    class="context-submenu-trigger"
+                    type="button"
+                    role="menuitem"
+                    aria-haspopup="menu"
+                    aria-expanded={cwmCascadeOpen}
+                    onmouseenter={() => openCwmCascade(false)}
+                    onclick={() => openCwmCascade(true)}
+                >
+                    <span>Export via ConvertWithMoss</span><Icon name="chevron" size={13} />
+                </button>
             {/if}
         {/if}
     </div>
+{/if}
+
+{#if cwmCascadeOpen && openKind === 'export' && hasCwmExport}
+    <CascadedFormatMenu
+        bind:this={cwmCascade}
+        groups={convertWithMossExportGroups}
+        anchorElement={cwmTrigger}
+        ariaLabel="ConvertWithMoss export formats"
+        onselect={(format) => {
+            onconvertwithmossexport?.(format);
+            onclose();
+        }}
+        onclose={() => closeCwmCascade(true)}
+    />
 {/if}

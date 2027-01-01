@@ -160,7 +160,7 @@
                         <input
                             class="dialog-field-control"
                             bind:value
-                            data-dialog-initial-focus={action.startsWith('rename-') ? 'select' : 'caret'}
+                            data-dialog-initial-focus={action.startsWith('rename-') ? 'end' : 'caret'}
                             disabled={locked}
                             maxlength="16"
                             autocomplete="off"
@@ -222,7 +222,7 @@
 
     .volume-deletion-targets h3 {
         margin: 0;
-        font-size: var(--font-size-value);
+        font-size: var(--dialog-section-font-size);
     }
 
     .volume-deletion-targets ul {

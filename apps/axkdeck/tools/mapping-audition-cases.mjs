@@ -38,8 +38,17 @@ export async function mappingAuditionCases(browser, base, output, results) {
         await child.mouse.up(); await waitAudio('idle');
         assert.equal(await key.evaluate(node => node.classList.contains('pressed')), false);
         assert.equal(await face.evaluate(node => getComputedStyle(node).stroke), normalStroke, 'Release clears pointer feedback even in the real held-audio workflow');
+        assert.equal(await key.evaluate(node => getComputedStyle(node).outlineStyle), 'none', 'Focused SVG key must not paint a stretched default focus ring');
         assert.equal((await mainState()).assignment, before.assignment, 'Keyboard audition never changes selection');
         assert.deepEqual((await mainState()).values, before.values, 'Keyboard audition never changes roots or drafts');
+
+        await child.getByRole('button', { name: 'Refresh mapping', exact: true }).click();
+        await child.mouse.click(box.x + box.width / 2, box.y + box.height - 3);
+        await waitAudio('playing');
+        assert.equal(await key.evaluate(node => getComputedStyle(node).outlineStyle), 'none', 'Quick click after clicking a toolbar button must keep outline suppressed');
+        await waitAudio('idle');
+        await child.waitForTimeout(200);
+        assert.equal(await key.locator('.pressed-fill').count(), 0, 'Quick-click flash clears automatically');
 
         await main.getByRole('spinbutton', { name: 'Low velocity', exact: true }).fill('64');
         await child.waitForFunction(() => JSON.parse(document.querySelector('[data-mapping-snapshot]').textContent).state.limits.velocityLow === 64);

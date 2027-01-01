@@ -347,30 +347,44 @@ Result<std::string> projected_normalized_sha256(const PortablePackage &package, 
     return package_internal::hex_digest(package_internal::sha256(profile->normalized_payload));
 }
 
-PartitionCapacity partition_capacity(const Partition &partition, const ObjectCatalog &catalog) {
-    PartitionCapacity result;
+namespace {
+
+void populate_partition_geometry(PartitionCapacity &result, const Partition &partition) {
     result.partition = &partition;
     result.index_block_count = static_cast<std::uint64_t>(partition.directory_index_span_clusters) *
                                partition.sectors_per_cluster * 512U / 1024U;
     result.total_record_slots = result.index_block_count * result.records_per_index_block;
     result.reserved_record_slots = std::min<std::uint64_t>(3U, result.total_record_slots);
     result.allocatable_record_slots = result.total_record_slots - result.reserved_record_slots;
+    result.used_clusters.reserve(partition.cluster_count);
     std::set<std::uint32_t> used_ids;
     for (const auto &record : partition.records) {
         used_ids.insert(record.sfs_id.value);
         for (const auto &extent : record.extents) {
-            for (std::uint32_t cluster = extent.cluster_offset; cluster < extent.cluster_offset + extent.cluster_count;
-                 ++cluster) {
-                result.used_clusters.insert(cluster);
+            if (extent.cluster_offset < partition.cluster_count) {
+                const auto clamped = std::min(extent.cluster_count, partition.cluster_count - extent.cluster_offset);
+                result.used_clusters.insert_range(extent.cluster_offset, clamped);
             }
         }
-        result.used_clusters.insert(record.continuation_clusters.begin(), record.continuation_clusters.end());
+        for (const auto cluster : record.continuation_clusters) {
+            if (cluster < partition.cluster_count)
+                result.used_clusters.insert(cluster);
+        }
     }
+    const auto first = partition.directory_index_cluster + partition.directory_index_span_clusters;
+    result.first_free_cluster_hint = result.used_clusters.find_first_free(first, partition.cluster_count);
     for (std::uint32_t id = 3U; id < result.total_record_slots; ++id) {
         if (!used_ids.contains(id))
             result.free_ids.push_back(id);
     }
     result.used_record_slots = result.allocatable_record_slots - result.free_ids.size();
+}
+
+} // namespace
+
+PartitionCapacity partition_capacity(const Partition &partition, const ObjectCatalog &catalog) {
+    PartitionCapacity result;
+    populate_partition_geometry(result, partition);
     for (const auto &object : catalog.objects) {
         if (object.partition != partition.index)
             continue;
@@ -385,28 +399,7 @@ PartitionCapacity partition_capacity(const Partition &partition, const ObjectCat
 PartitionCapacity partition_capacity(const Partition &partition,
                                      std::span<const ObjectSnapshot *const> catalog_objects) {
     PartitionCapacity result;
-    result.partition = &partition;
-    result.index_block_count = static_cast<std::uint64_t>(partition.directory_index_span_clusters) *
-                               partition.sectors_per_cluster * 512U / 1024U;
-    result.total_record_slots = result.index_block_count * result.records_per_index_block;
-    result.reserved_record_slots = std::min<std::uint64_t>(3U, result.total_record_slots);
-    result.allocatable_record_slots = result.total_record_slots - result.reserved_record_slots;
-    std::set<std::uint32_t> used_ids;
-    for (const auto &record : partition.records) {
-        used_ids.insert(record.sfs_id.value);
-        for (const auto &extent : record.extents) {
-            for (std::uint32_t cluster = extent.cluster_offset; cluster < extent.cluster_offset + extent.cluster_count;
-                 ++cluster) {
-                result.used_clusters.insert(cluster);
-            }
-        }
-        result.used_clusters.insert(record.continuation_clusters.begin(), record.continuation_clusters.end());
-    }
-    for (std::uint32_t id = 3U; id < result.total_record_slots; ++id) {
-        if (!used_ids.contains(id))
-            result.free_ids.push_back(id);
-    }
-    result.used_record_slots = result.allocatable_record_slots - result.free_ids.size();
+    populate_partition_geometry(result, partition);
     for (const auto *object : catalog_objects) {
         if (object == nullptr || object->partition != partition.index)
             continue;
@@ -451,26 +444,32 @@ std::vector<Extent> merged_extents(std::span<const Extent> existing, std::span<c
 
 std::optional<ClusterReservation> reserve_clusters(PartitionCapacity &capacity, std::uint32_t payload_cluster_count) {
     const auto first = capacity.partition->directory_index_cluster + capacity.partition->directory_index_span_clusters;
+    const auto search_first = std::max(first, capacity.first_free_cluster_hint);
     auto selected = detail::select_sfs_payload_clusters(
-        first, capacity.partition->cluster_count, payload_cluster_count,
+        search_first, capacity.partition->cluster_count, payload_cluster_count,
         [&](const std::uint32_t cluster) { return capacity.used_clusters.contains(cluster); });
     if (!selected)
         return std::nullopt;
     const auto extents = cluster_extents(*selected);
-    const std::set selected_set(selected->begin(), selected->end());
     constexpr std::size_t extents_per_list_cluster = (1024U - 12U) / 12U;
     const auto list_count =
         extents.size() <= 4U ? 0U : (extents.size() + extents_per_list_cluster - 1U) / extents_per_list_cluster;
     std::vector<std::uint32_t> selected_lists;
-    for (std::uint32_t cluster = first;
-         cluster < capacity.partition->cluster_count && selected_lists.size() < list_count; ++cluster) {
-        if (!capacity.used_clusters.contains(cluster) && !selected_set.contains(cluster))
-            selected_lists.push_back(cluster);
+    if (list_count != 0U) {
+        selected_lists.reserve(list_count);
+        for (std::uint32_t cluster = search_first;
+             cluster < capacity.partition->cluster_count && selected_lists.size() < list_count; ++cluster) {
+            if (!capacity.used_clusters.contains(cluster) && !std::ranges::binary_search(*selected, cluster))
+                selected_lists.push_back(cluster);
+        }
+        if (selected_lists.size() != list_count)
+            return std::nullopt;
     }
-    if (selected_lists.size() != list_count)
-        return std::nullopt;
-    capacity.used_clusters.insert(selected->begin(), selected->end());
+    for (const auto &extent : extents)
+        capacity.used_clusters.insert_range(extent.cluster_offset, extent.cluster_count);
     capacity.used_clusters.insert(selected_lists.begin(), selected_lists.end());
+    capacity.first_free_cluster_hint =
+        capacity.used_clusters.find_first_free(search_first, capacity.partition->cluster_count);
     return ClusterReservation{payload_cluster_count, static_cast<std::uint64_t>(list_count), extents};
 }
 
@@ -481,8 +480,9 @@ std::optional<ClusterReservation> reserve_directory_growth(PartitionCapacity &ca
     if (additional_payload_clusters == 0U)
         return ClusterReservation{};
     const auto first = capacity.partition->directory_index_cluster + capacity.partition->directory_index_span_clusters;
+    const auto search_first = std::max(first, capacity.first_free_cluster_hint);
     auto selected = detail::select_sfs_payload_clusters(
-        first, capacity.partition->cluster_count, additional_payload_clusters,
+        search_first, capacity.partition->cluster_count, additional_payload_clusters,
         [&](const std::uint32_t cluster) { return capacity.used_clusters.contains(cluster); });
     if (!selected)
         return std::nullopt;
@@ -494,28 +494,28 @@ std::optional<ClusterReservation> reserve_directory_growth(PartitionCapacity &ca
     if (required_lists < existing_continuation_clusters)
         return std::nullopt;
     const auto additional_lists = required_lists - existing_continuation_clusters;
-    const std::set selected_set(selected->begin(), selected->end());
     std::vector<std::uint32_t> selected_lists;
-    for (std::uint32_t cluster = first;
-         cluster < capacity.partition->cluster_count && selected_lists.size() < additional_lists; ++cluster) {
-        if (!capacity.used_clusters.contains(cluster) && !selected_set.contains(cluster))
-            selected_lists.push_back(cluster);
+    if (additional_lists != 0U) {
+        selected_lists.reserve(additional_lists);
+        for (std::uint32_t cluster = search_first;
+             cluster < capacity.partition->cluster_count && selected_lists.size() < additional_lists; ++cluster) {
+            if (!capacity.used_clusters.contains(cluster) && !std::ranges::binary_search(*selected, cluster))
+                selected_lists.push_back(cluster);
+        }
+        if (selected_lists.size() != additional_lists)
+            return std::nullopt;
     }
-    if (selected_lists.size() != additional_lists)
-        return std::nullopt;
-    capacity.used_clusters.insert(selected->begin(), selected->end());
+    for (const auto &extent : added_extents)
+        capacity.used_clusters.insert_range(extent.cluster_offset, extent.cluster_count);
     capacity.used_clusters.insert(selected_lists.begin(), selected_lists.end());
+    capacity.first_free_cluster_hint =
+        capacity.used_clusters.find_first_free(search_first, capacity.partition->cluster_count);
     return ClusterReservation{additional_payload_clusters, static_cast<std::uint64_t>(additional_lists), extents};
 }
 
 std::uint64_t remaining_clusters(const PartitionCapacity &capacity) {
     const auto first = capacity.partition->directory_index_cluster + capacity.partition->directory_index_span_clusters;
-    std::uint64_t result{};
-    for (std::uint32_t cluster = first; cluster < capacity.partition->cluster_count; ++cluster) {
-        if (!capacity.used_clusters.contains(cluster))
-            ++result;
-    }
-    return result;
+    return capacity.used_clusters.count_free(first, capacity.partition->cluster_count);
 }
 
 std::string action_identity(const Candidate &candidate) {

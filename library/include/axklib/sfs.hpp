@@ -22,7 +22,8 @@ inline constexpr std::size_t sfs_partition_limit = 8;
 
 struct OpenOptions {
     std::size_t max_index_bytes{4U * 1024U * 1024U};
-    std::size_t max_directory_bytes{64U * 1024U};
+    std::size_t max_directory_bytes{2U * 1024U * 1024U};
+    std::size_t max_total_directory_bytes{16U * 1024U * 1024U};
     std::size_t max_directory_records{65'536U};
     std::size_t max_directory_depth{1'024U};
     std::size_t max_allocation_bitmap_bytes{64U * 1024U * 1024U};
@@ -174,6 +175,24 @@ struct Partition {
     AllocationSummary allocation;
     std::vector<Error> diagnostics;
 };
+
+struct SfsLayoutPartition {
+    PartitionIndex index;
+    std::string name;
+    std::uint32_t start_sector{};
+    std::uint32_t sector_count{};
+};
+
+struct SfsLayout {
+    std::uint32_t sector_size_bytes{};
+    std::uint64_t declared_size_bytes{};
+    std::vector<SfsLayoutPartition> partitions;
+};
+
+// Validates mirrored headers, disjoint partition bounds and metadata geometry.
+// Header-only inspection does not inventory files or establish allocation safety.
+[[nodiscard]] AXK_API Result<SfsLayout> inspect_sfs_layout(const RandomAccessReader &reader,
+                                                           const CancellationToken &cancellation = {});
 
 class AXK_API Container {
   public:

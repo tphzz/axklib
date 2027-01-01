@@ -2,12 +2,15 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <random>
 #include <span>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -47,11 +50,19 @@ class ThreadStopGuard {
     std::thread &thread_;
 };
 
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class SandboxTest : public testing::Test {
   protected:
     void SetUp() override {
-        root_ = std::filesystem::temp_directory_path() / "axklib-sandbox-test";
-        outside_ = std::filesystem::temp_directory_path() / "axklib-sandbox-outside-test";
+        root_ = unique_temp_path("axklib-sandbox-test");
+        outside_ = unique_temp_path("axklib-sandbox-outside-test");
         std::error_code error;
         std::filesystem::remove_all(root_, error);
         std::filesystem::remove_all(outside_, error);
@@ -102,6 +113,35 @@ TEST_F(SandboxTest, DiscoversRootsAndListsBoundedRelativeEntries) {
     const auto file = value.resolve_file({"workspace", "images/disk.hds"});
     ASSERT_TRUE(file) << file.error().message;
     EXPECT_EQ(*file, std::filesystem::canonical(root_ / "images" / "disk.hds"));
+}
+
+TEST_F(SandboxTest, DiscoveryScansBoundRawEntriesIncludingSkippedLinksAndHonorCancellation) {
+    std::filesystem::create_directory(root_ / "scan");
+    std::ofstream(root_ / "scan" / "one.img") << "one";
+    std::ofstream(root_ / "scan" / "two.img") << "two";
+    const auto created = axk::app::Sandbox::create({{"workspace", "Workspace", root_, false}});
+    ASSERT_TRUE(created);
+    const auto complete = created->scan_directory({"workspace", "scan"}, 2U);
+    ASSERT_TRUE(complete) << complete.error().message;
+    EXPECT_EQ(complete->size(), 2U);
+    const auto limited = created->scan_directory({"workspace", "scan"}, 1U);
+    ASSERT_FALSE(limited);
+    EXPECT_EQ(limited.error().code, "directory_scan_limit");
+    std::error_code error;
+    std::filesystem::create_symlink(root_ / "scan" / "one.img", root_ / "scan" / "link.img", error);
+    if (!error) {
+        const auto links_count = created->scan_directory({"workspace", "scan"}, 2U);
+        ASSERT_FALSE(links_count);
+        EXPECT_EQ(links_count.error().code, "directory_scan_limit");
+        const auto links_skipped = created->scan_directory({"workspace", "scan"}, 3U);
+        ASSERT_TRUE(links_skipped);
+        EXPECT_EQ(links_skipped->size(), 2U);
+    }
+    axk::CancellationSource cancelled;
+    cancelled.cancel();
+    const auto stopped = created->scan_directory({"workspace", "missing"}, 3U, cancelled.token());
+    ASSERT_FALSE(stopped);
+    EXPECT_EQ(stopped.error().code, "operation_cancelled");
 }
 
 TEST_F(SandboxTest, ReenteringAWorkspaceRootRestartsDirectoryEnumeration) {
@@ -638,6 +678,70 @@ TEST_F(SandboxTest, RejectsUnsafeEntryMutationsAndPreservesExistingData) {
     EXPECT_EQ(read_only->create_directory({"workspace", "images"}, "blocked").error().code, "read_only_root");
     EXPECT_EQ(read_only->rename_entry({"workspace", "images/alpha.hds"}, "blocked.hds").error().code, "read_only_root");
     EXPECT_EQ(read_only->delete_entry({"workspace", "images/alpha.hds"}).error().code, "read_only_root");
+}
+
+TEST_F(SandboxTest, ReviewedFileIsNotPublishedWhenSourceBecomesStaleOrCancellationWinsAtCommit) {
+    const auto value = sandbox();
+    const auto destination = value.bind_output_file({"workspace", "images/folder/sample.img"}, false);
+    ASSERT_TRUE(destination) << destination.error().message;
+    const axk::MemoryReader content{{std::byte{0x61}}};
+    const auto stale = value.publish_file(*destination, content, {}, []() -> axk::app::Result<void> {
+        return std::unexpected(axk::app::Error{"conversion_plan_stale", "Source revision changed"});
+    });
+    ASSERT_FALSE(stale);
+    EXPECT_EQ(stale.error().code, "conversion_plan_stale");
+    axk::CancellationSource stop;
+    const auto cancelled = value.publish_file(*destination, content, stop.token(), [&]() -> axk::app::Result<void> {
+        stop.cancel();
+        return {};
+    });
+    ASSERT_FALSE(cancelled);
+    EXPECT_EQ(cancelled.error().code, "operation_cancelled");
+    EXPECT_TRUE(std::filesystem::is_empty(root_ / "images" / "folder"));
+}
+
+TEST_F(SandboxTest, ReviewedFileCancellationStopsBetweenCopyChunks) {
+    struct CancellingReader final : axk::RandomAccessReader {
+        std::uint64_t size() const noexcept override { return 3U * 1024U * 1024U; }
+        axk::Result<void> read_exact_at(std::uint64_t, std::span<std::byte> out) const override {
+            std::ranges::fill(out, std::byte{});
+            ++calls;
+            stop.cancel();
+            return {};
+        }
+        mutable axk::CancellationSource stop;
+        mutable std::size_t calls{};
+    } source;
+    const auto value = sandbox();
+    const auto destination = value.bind_output_file({"workspace", "images/folder/sample.img"}, false);
+    ASSERT_TRUE(destination);
+    const auto cancelled = value.publish_file(*destination, source, source.stop.token(), {});
+    ASSERT_FALSE(cancelled);
+    EXPECT_EQ(cancelled.error().code, "operation_cancelled");
+    EXPECT_EQ(source.calls, 1U);
+    EXPECT_TRUE(std::filesystem::is_empty(root_ / "images" / "folder"));
+}
+
+TEST_F(SandboxTest, ReviewedFileRejectsRootRemapAndCompetingOutputAtCommit) {
+    auto value = sandbox();
+    const auto destination = value.bind_output_file({"workspace", "images/folder/sample.img"}, false);
+    ASSERT_TRUE(destination);
+    const axk::MemoryReader content{{std::byte{0x61}}};
+    std::filesystem::create_directories(outside_ / "images" / "folder");
+    const auto changed = value.publish_file(
+        *destination, content, {}, [&] { return value.replace_roots({{"workspace", "Workspace", outside_, true}}); });
+    ASSERT_FALSE(changed);
+    EXPECT_EQ(changed.error().code, "output_destination_changed");
+    EXPECT_TRUE(std::filesystem::is_empty(root_ / "images" / "folder"));
+    EXPECT_TRUE(std::filesystem::is_empty(outside_ / "images" / "folder"));
+    ASSERT_TRUE(value.replace_roots({{"workspace", "Workspace", root_, true}}));
+    const auto output = root_ / "images" / "folder" / "sample.img";
+    const auto occupied = value.publish_file(*destination, content, {}, [&]() -> axk::app::Result<void> {
+        std::ofstream(output) << "theirs";
+        return {};
+    });
+    ASSERT_FALSE(occupied);
+    EXPECT_EQ(read_text(output), "theirs");
 }
 
 #if !defined(_WIN32)

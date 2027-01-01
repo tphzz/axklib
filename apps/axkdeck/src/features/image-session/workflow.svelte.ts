@@ -1,6 +1,8 @@
-import { collectVolumes, findPartition, findSourceItem } from './sourceTree';
-import { findRefreshedVolume, refreshVolumeSelection } from './sourceTree';
-import { axkObjectDirectoryLocation } from '../../lib/storageLocations';
+import { DocumentSelection } from './documentSelection';
+import { loadIntegrityIssues } from './integrity';
+import { collectVolumes, findPartition, findSourceItem, noImageSource } from './sourceTree';
+import { imageLocation } from '../../lib/httpImageSources';
+import { serverDirectoryLocation, locationKey } from '../../lib/storageLocations';
 import type { DirectoryLocation, DirectoryRef, FileLocation, FileRef, ImageLocation } from '../../lib/storageLocations';
 import type {
     CompanionSelection,
@@ -15,56 +17,28 @@ import type { ObjectSelectionMode } from '../../lib/objectSelection';
 import { emptyVolumeSelection, updateVolumeSelection, type VolumeSelectionState } from '../../lib/volumeSelection';
 import { AxklibApiError } from '../../lib/httpErrors';
 import { userFacingMessage } from '../../lib/userFacingMessage';
-import { reportDiagnostic } from '../../lib/diagnostics';
-import type { AuditionWorkflow } from '../audition/workflow.svelte';
-import type { CatalogWorkflow } from '../catalog/workflow.svelte';
-import type { DeletionWorkflow } from '../deletion/workflow.svelte';
+import { ImageOpenDiagnostics } from './diagnostics';
+import type { SessionCollaborators } from './collaborators';
 import type { PickerController } from '../dialogs/picker';
-import type { ExportCompanionRetry, ExportWorkflow } from '../export/workflow.svelte';
-import type { MediaExportWorkflow } from '../export/mediaWorkflow.svelte';
-import type { VolumePackageExportWorkflow } from '../export/volumePackageWorkflow.svelte';
-import type { VolumeFloppyExportWorkflow } from '../export/volumeFloppyWorkflow.svelte';
-import { ImageSessionController } from './actions';
-import type { PackageImportWorkflow } from '../import/packageWorkflow.svelte';
-import type { FloppyImportWorkflow } from '../import/floppyWorkflow.svelte';
-import type { MutationWorkflow } from '../mutation/workflow.svelte';
-import type { ProgramGenerationWorkflow } from '../program-generation/workflow.svelte';
-import type { ExtentLayoutRepairWorkflow } from './extentLayoutRepairWorkflow.svelte';
-import { validationStatus } from './validationStatus';
-import { applyOpenedImageMetadata } from './openedImageMetadata';
+import type { ExportCompanionRetry } from '../export/workflow.svelte';
+import { ImageSessionController, type ImageSessionOpenOptions, type ImageSessionPreparation } from './actions';
+import { allocationBlockerKey } from './validationStatus';
+import { applyOpenedImage } from './openedImageMetadata';
 
 export type CompanionRetry =
-    { kind: 'audition'; objectId: string } | { kind: 'sample-bank'; bankId: string } | ExportCompanionRetry;
+    | { kind: 'audition'; objectId: string }
+    | { kind: 'sample-bank'; bankId: string }
+    | { kind: 'program'; programId: string }
+    | ExportCompanionRetry;
 
 type CompanionSourceKind = 'file' | 'directory';
 
-const allocationBlockerCodes = new Set([
-    'SFS_ALLOCATION_BITMAP_COPIES_DIFFER',
-    'SFS_ALLOCATION_CROSS_LINK',
-    'SFS_ALLOCATION_MISMATCH',
-    'SFS_EXTENT_BYTE_TOTAL_MISMATCH',
-]);
 const imageSessionKeepAliveIntervalMs = 5 * 60 * 1000;
 const imageOpenProgressDelayMs = 750;
 
-interface SessionCollaborators {
-    catalog: CatalogWorkflow;
-    audition: AuditionWorkflow;
-    mutation: MutationWorkflow;
-    exports: ExportWorkflow;
-    volumePackages: VolumePackageExportWorkflow;
-    volumeFloppies: VolumeFloppyExportWorkflow;
-    mediaExports: MediaExportWorkflow;
-    packageImport: PackageImportWorkflow;
-    floppyImport?: FloppyImportWorkflow;
-    deletion: DeletionWorkflow;
-    programGeneration: ProgramGenerationWorkflow;
-    extentRepairs: ExtentLayoutRepairWorkflow;
-    clearExportSelection: () => void;
-}
-
 export class ImageSessionWorkflow {
     confirmEditorLeave: () => Promise<boolean> = async () => true;
+    canSwitchDocument: () => boolean = () => true;
     sourceItems = $state<DiskTreeItem[]>([]);
     volumeSelection = $state<VolumeSelectionState>(emptyVolumeSelection());
     selectedSource = $state<DiskTreeItem>({
@@ -75,6 +49,13 @@ export class ImageSessionWorkflow {
     });
     location = $state<ImageLocation | null>(null);
     sessionId = $state<number | null>(null);
+    documents = $state<OpenedImage['documents']>([]);
+    documentId = $state<string | null>(null);
+    sources = $state<OpenedImage['sources']>([]);
+    activeSourceMemberId = $state<string | null>(null);
+    discovery = $state<OpenedImage['discovery']>({ selectionRequired: false, candidates: [] });
+    switchingDocument = $state(false);
+    private documentSelection = new DocumentSelection();
     companionSources = $state<ImageLocation[]>([]);
     floppySet = $state<FloppySetSummary | null>(null);
     opening = $state(false);
@@ -93,6 +74,8 @@ export class ImageSessionWorkflow {
         sourceKind: CompanionSourceKind;
         setLabel: string;
         nextRequiredIndex: number | null;
+        requirements: OpenedImage['documents'][number]['companions']['requirements'];
+        canSearchNearby: boolean;
         busy: boolean;
         error: string;
     } | null>(null);
@@ -128,6 +111,7 @@ export class ImageSessionWorkflow {
     private openProgressTimer: ReturnType<typeof setTimeout> | null = null;
     private openProgressActive = false;
     private openStartedAt = 0;
+    private readonly diagnostics = new ImageOpenDiagnostics();
     private leaseMaintenanceActive = false;
     private leaseTimer: number | null = null;
     private readonly renewVisibleLease = (): void => {
@@ -159,10 +143,21 @@ export class ImageSessionWorkflow {
         this.status = status;
     }
 
+    get documentSnapshot(): Pick<OpenedImage, 'sessionId' | 'documentId' | 'revision'> | null {
+        if (this.sessionId === null) return null;
+        return { sessionId: this.sessionId, documentId: this.documentId, revision: this.revision };
+    }
+
+    get activeLocation(): ImageLocation | null {
+        const member = this.sources.find((source) => source.id === this.activeSourceMemberId);
+        if (!member) return null;
+        return member.source.kind === 'DEVICE' ? this.location : imageLocation(member.source);
+    }
+
     async showIntegrity(): Promise<void> {
         if (this.sessionId === null) return;
         this.integrityDialogOpen = true;
-        await this.loadIntegrityIssues(this.sessionId);
+        await loadIntegrityIssues(this, this.transport, this.sessionId);
     }
 
     closeIntegrity(): void {
@@ -227,26 +222,37 @@ export class ImageSessionWorkflow {
         };
     }
 
-    async open(location: ImageLocation, preferred?: { partitionIndex: number; volumeName?: string }): Promise<void> {
+    async open(
+        locations: ImageLocation[],
+        preferred?: { partitionIndex: number; volumeName?: string },
+        prepare?: ImageSessionPreparation,
+        options?: ImageSessionOpenOptions,
+    ): Promise<void> {
         if (!(await this.confirmEditorLeave())) return;
+        const location = locations[0];
+        if (!location) return;
         const requestId = this.nextOpenRequestId++;
         this.beginOpenProgress(requestId, location);
         this.status = 'Opening image';
         try {
-            const opened = await this.controller.open(location, (job) => this.updateOpenProgress(requestId, job));
+            const opened = await this.controller.open(
+                locations,
+                (job) => this.updateOpenProgress(requestId, job),
+                prepare,
+                options,
+            );
             if (!opened || requestId !== this.nextOpenRequestId - 1) return;
             this.openProgressCancellable = false;
             this.openProgressCancelling = false;
             this.openProgressLabel = 'Preparing workspace';
-            reportDiagnostic('image_open_server_completed', {
-                requestId,
+            this.diagnostics.report('image_open_server_completed', {
                 sessionId: opened.sessionId,
                 elapsedMs: this.openElapsedMs(),
             });
             this.lastOpenedImageFile = location.kind === 'server-file' ? location.reference : null;
+            this.documentSelection.clear();
             await this.applyOpenedImage(opened, preferred);
-            reportDiagnostic('image_open_workspace_ready', {
-                requestId,
+            this.diagnostics.report('image_open_workspace_ready', {
                 sessionId: opened.sessionId,
                 elapsedMs: this.openElapsedMs(),
             });
@@ -254,12 +260,17 @@ export class ImageSessionWorkflow {
             if (requestId !== this.nextOpenRequestId - 1) return;
             if (error instanceof DOMException && error.name === 'AbortError') {
                 this.status = 'Image opening cancelled';
-                reportDiagnostic('image_open_cancelled', { requestId, elapsedMs: this.openElapsedMs() });
+                this.diagnostics.report('image_open_cancelled', {
+                    elapsedMs: this.openElapsedMs(),
+                });
             } else {
                 this.status = userFacingMessage(error);
-                reportDiagnostic(
+                this.diagnostics.report(
                     'image_open_failed',
-                    { requestId, elapsedMs: this.openElapsedMs(), message: userFacingMessage(error) },
+                    {
+                        elapsedMs: this.openElapsedMs(),
+                        message: userFacingMessage(error),
+                    },
                     'error',
                 );
             }
@@ -272,12 +283,20 @@ export class ImageSessionWorkflow {
         if (!this.openProgressCancellable || this.openProgressCancelling) return;
         this.openProgressCancelling = true;
         this.openProgressLabel = 'Cancelling image open';
-        reportDiagnostic('image_open_cancel_requested', { elapsedMs: this.openElapsedMs() });
+        this.diagnostics.report('image_open_cancel_requested', { elapsedMs: this.openElapsedMs() });
         this.controller.cancelOpen();
     }
 
+    cleanupOpen(): Promise<void> {
+        return this.controller.cleanupOpen();
+    }
+
     async reopen(preferred?: { partitionIndex: number; volumeName?: string }): Promise<void> {
-        if (this.location) await this.open(this.location, preferred);
+        if (this.sources.length)
+            await this.open(
+                this.sources.map((source) => imageLocation(source.source)),
+                preferred,
+            );
     }
 
     async refresh(
@@ -299,8 +318,20 @@ export class ImageSessionWorkflow {
         try {
             await this.controller.keepAlive();
         } catch (error) {
-            if (error instanceof AxklibApiError && error.code === 'image_not_found' && this.sessionId === sessionId) {
-                await this.reopen(this.currentSourcePreference());
+            if (error instanceof AxklibApiError && this.sessionId === sessionId) {
+                if (error.code === 'image_not_found' && this.location?.kind !== 'device') {
+                    await this.reopen(this.currentSourcePreference());
+                } else if (
+                    this.location?.kind === 'device' &&
+                    ['image_not_found', 'device_disconnected', 'device_session_missing'].includes(error.code)
+                ) {
+                    await this.closeOpenSession().catch(() => undefined);
+                    this.sourceItems = [];
+                    this.volumeSelection = emptyVolumeSelection();
+                    this.selectedSource = noImageSource();
+                    this.requireCollaborators().catalog.clear();
+                    this.status = 'USB device session expired or disconnected; reopen the device to continue.';
+                }
             }
         } finally {
             this.leaseMaintenanceActive = false;
@@ -312,9 +343,25 @@ export class ImageSessionWorkflow {
         if (selected) await this.open(selected);
     }
 
+    selectDocument(documentId: string | null | undefined, sourceMemberId?: string): Promise<void> {
+        return this.documentSelection.change(
+            this,
+            this.requireCollaborators(),
+            this.transport,
+            { documentId, sourceMemberId },
+            (opened, preferred) => this.applyOpenedImage(opened, preferred),
+        );
+    }
+    resolveDocuments(formats: string[]): Promise<void> {
+        return this.documentSelection.change(this, this.requireCollaborators(), this.transport, { formats }, (opened) =>
+            this.applyOpenedImage(opened),
+        );
+    }
+
     async chooseHardDiskDirectory(): Promise<void> {
         if (this.transport.storageMode !== 'server') return;
         const selection = await this.picker.chooseLocation('directory', 'Choose image location', [], '', {
+            parentDialog: 'create',
             initialDirectory: this.lastImageDirectory,
             ondirectorychange: (directory) => (this.lastImageDirectory = directory),
         });
@@ -323,14 +370,10 @@ export class ImageSessionWorkflow {
 
     finishHardDiskCreation(file: FileLocation): void {
         this.hardDiskDirectory = null;
-        void this.open(file);
+        void this.open([file]);
     }
 
-    cancelHardDiskCreation(): void {
-        this.hardDiskDirectory = null;
-    }
-
-    requestCompanionDisks(retry: CompanionRetry): void {
+    requestCompanionDisks(retry: CompanionRetry | null = null): void {
         if (this.sessionId === null || !this.location) return;
         this.openCompanionRequest(retry);
     }
@@ -347,10 +390,10 @@ export class ImageSessionWorkflow {
                 parentDialog: 'companion-disks',
                 initialDirectory:
                     this.lastCompanionDirectory ??
-                    (this.location
+                    (this.activeLocation && this.activeLocation.kind !== 'device'
                         ? {
-                              rootId: this.location.reference.rootId,
-                              relativePath: this.location.reference.relativePath.replace(/\/?[^/]+\/?$/, ''),
+                              rootId: this.activeLocation.reference.rootId,
+                              relativePath: this.activeLocation.reference.relativePath.replace(/\/?[^/]+\/?$/, ''),
                           }
                         : null),
                 ondirectorychange: (directory) => (this.lastCompanionDirectory = directory),
@@ -362,7 +405,7 @@ export class ImageSessionWorkflow {
             request.sourceKind === 'file' && selection.kind === 'server-file'
                 ? selection
                 : request.sourceKind === 'directory' && selection.kind === 'server-directory'
-                  ? axkObjectDirectoryLocation(selection.reference, selection.displayName)
+                  ? serverDirectoryLocation(selection.reference, selection.displayName)
                   : null;
         if (!source || request.sources.some((candidate) => sameImageSource(candidate, source))) return;
         this.companionRequest = {
@@ -399,8 +442,10 @@ export class ImageSessionWorkflow {
             if (this.sessionId !== sessionId || this.companionRequest?.requestId !== request.requestId) return;
             this.companionRequest = null;
             await this.applyOpenedImage(opened, preferred);
-            if (opened.floppySet?.status === 'INCOMPLETE') this.openCompanionRequest(request.retry);
-            else if (request.retry) await this.retryCompanionAction(request.retry);
+            const requirements =
+                this.documents.find((document) => document.id === this.documentId)?.companions.requirements ?? [];
+            if (requirements.some((item) => item.state === 'MISSING')) this.openCompanionRequest(request.retry);
+            else if (request.retry && requirements.length === 0) await this.retryCompanionAction(request.retry);
         } catch (error) {
             if (
                 this.sessionId === sessionId &&
@@ -442,6 +487,7 @@ export class ImageSessionWorkflow {
     private beginOpenProgress(requestId: number, location: ImageLocation): void {
         this.clearOpenProgressTimer();
         this.openStartedAt = performance.now();
+        this.diagnostics.begin(requestId);
         this.openProgressVisible = false;
         this.openProgressActive = true;
         this.openProgressLabel = 'Opening image source';
@@ -452,8 +498,7 @@ export class ImageSessionWorkflow {
         this.openProgressTimer = setTimeout(() => {
             if (requestId === this.nextOpenRequestId - 1 && this.openProgressActive) this.openProgressVisible = true;
         }, imageOpenProgressDelayMs);
-        reportDiagnostic('image_open_requested', {
-            requestId,
+        this.diagnostics.report('image_open_requested', {
             sourceKind: location.kind,
             displayName: location.displayName,
         });
@@ -471,16 +516,7 @@ export class ImageSessionWorkflow {
             this.openProgressTotal = job.progress.total;
         }
         this.openProgressCancelling = job.status === 'cancelling';
-        reportDiagnostic('image_open_progress', {
-            requestId,
-            jobId: job.jobId,
-            status: job.status,
-            phase: job.progress?.phase,
-            completed: job.progress?.completed,
-            total: job.progress?.total,
-            label: job.progress?.label,
-            elapsedMs: this.openElapsedMs(),
-        });
+        this.diagnostics.progress(job, this.openElapsedMs());
     }
 
     private finishOpenProgress(): void {
@@ -521,31 +557,32 @@ export class ImageSessionWorkflow {
         return this.collaborators;
     }
 
-    private async chooseImageLocation(): Promise<ImageLocation | null> {
+    private async chooseImageLocation(): Promise<ImageLocation[] | null> {
         if (this.transport.storageMode !== 'server') return null;
-        const selection = await this.picker.chooseLocation(
-            'media-source',
-            'Open image',
-            ['hds', 'hda', 'ima', 'img', 'iso', 'a3k', 'zip'],
-            '',
-            {
-                initialDirectory: this.lastImageDirectory,
-                initialFile: this.lastOpenedImageFile,
-                ondirectorychange: (directory) => (this.lastImageDirectory = directory),
-            },
-        );
-        return selection?.kind === 'server-file' || selection?.kind === 'axk-object-directory' ? selection : null;
+        const selection = await this.picker.chooseSources({
+            purpose: 'open-source',
+            initialDirectory: this.lastImageDirectory,
+            initialFile: this.lastOpenedImageFile,
+            ondirectorychange: (directory) => (this.lastImageDirectory = directory),
+        });
+        return selection;
     }
 
     private openCompanionRequest(retry: CompanionRetry | null): void {
-        if (!this.location) return;
+        const document = this.documents.find((document) => document.id === this.documentId);
+        if (!document?.companions.canAttach) return;
+        const memberId = document.sourceMemberIds[0];
+        const source = this.sources.find((member) => member.id === memberId)?.source;
+        if (!source || source.kind === 'DEVICE') return;
         this.companionRequest = {
             requestId: this.nextCompanionRequestId++,
             sources: [...this.companionSources],
             retry,
-            sourceKind: this.location.kind === 'server-file' ? 'file' : 'directory',
-            setLabel: this.floppySet?.setLabel.trim() || this.location.displayName,
+            sourceKind: source.kind === 'FILE' ? 'file' : 'directory',
+            setLabel: this.floppySet?.setLabel.trim() || imageLocation(source).displayName.split(/[\\/]/).at(-1) || '',
             nextRequiredIndex: this.floppySet?.nextRequiredIndex ?? null,
+            requirements: document.companions.requirements,
+            canSearchNearby: document.companions.canSearchNearby,
             busy: false,
             error: '',
         };
@@ -556,41 +593,24 @@ export class ImageSessionWorkflow {
         preferred?: { partitionIndex: number; volumeName?: string },
         preserve = false,
     ): Promise<void> {
-        const { catalog, mutation, clearExportSelection } = this.requireCollaborators();
-        const previous = this.selectedSource;
-        const preferredItem = preserve
-            ? findRefreshedVolume(opened.tree, previous)
-            : preferred
-              ? findSourceItem(opened.tree, preferred.partitionIndex, preferred.volumeName)
-              : null;
-        if (preserve) {
-            if (!preferredItem) throw new Error('The edited volume is no longer available');
-            await catalog.refreshVolume(previous.id, preferredItem.id, preferredItem.partitionIndex ?? null);
-            if (this.sessionId !== opened.sessionId || this.selectedSource.id !== previous.id)
-                throw new Error('The workspace changed during refresh');
-            this.volumeSelection = refreshVolumeSelection(this.volumeSelection, opened.tree);
-        } else clearExportSelection();
-        applyOpenedImageMetadata(this, opened);
-        mutation.setCapabilities(opened);
-        this.selectedSource = preferredItem ?? opened.initialVolume ?? opened.tree[0] ?? this.selectedSource;
-        if (!preserve) {
-            this.volumeSelection =
-                this.selectedSource.kind === 'volume'
-                    ? { items: [this.selectedSource], anchorId: this.selectedSource.id }
-                    : emptyVolumeSelection();
-            if (this.selectedSource.kind === 'volume')
-                await catalog.loadVolume(this.selectedSource.id, this.selectedSource.partitionIndex ?? null);
-            else catalog.clear();
-        }
-        this.status = validationStatus(opened.validation);
-        if (opened.validation.errorCount > 0 || (opened.format === 'ex5-disk' && opened.validation.warningCount > 0))
+        await applyOpenedImage(this, this.requireCollaborators(), opened, preferred, preserve);
+        if (
+            opened.validation.errorCount > 0 ||
+            opened.validation.warningCount > 0 ||
+            opened.sources.some((source) => source.diagnostics.length)
+        )
             await this.showAutomaticIntegrityIssues(opened);
         else this.automaticCapacityWarnings.clear();
-        if (opened.floppySet?.status === 'INCOMPLETE') this.openCompanionRequest(null);
+        if (
+            this.documents
+                .find((document) => document.id === this.documentId)
+                ?.companions.requirements.some((item) => item.state === 'MISSING')
+        )
+            this.openCompanionRequest(null);
     }
 
     private async showAutomaticIntegrityIssues(opened: OpenedImage): Promise<void> {
-        await this.loadIntegrityIssues(opened.sessionId, opened.revision);
+        await loadIntegrityIssues(this, this.transport, opened.sessionId, opened.revision);
         if (this.sessionId !== opened.sessionId || this.revision !== opened.revision || this.integrityError) return;
         const capacityWarnings = new Set<string>();
         for (const issue of this.integrityIssues) {
@@ -600,45 +620,27 @@ export class ImageSessionWorkflow {
             capacityWarnings.add(key);
         }
         this.automaticCapacityWarnings = capacityWarnings;
-        const blockerCodes = [...new Set(this.integrityIssues.map((issue) => issue.code))]
-            .filter((code) => allocationBlockerCodes.has(code))
-            .sort();
-        if (blockerCodes.length === 0) return;
-        const automaticKey = `${opened.sessionId}:${opened.revision}:${blockerCodes.join(',')}`;
+        const automaticKey = allocationBlockerKey(this.integrityIssues, opened.sessionId, opened.revision);
+        if (!automaticKey) return;
         if (automaticKey === this.lastAutomaticIntegrityKey) return;
         this.lastAutomaticIntegrityKey = automaticKey;
         this.integrityDialogOpen = true;
     }
 
-    private async loadIntegrityIssues(sessionId: number, revision = this.revision): Promise<void> {
-        this.integrityLoading = true;
-        this.integrityError = '';
-        try {
-            const issues = await this.transport.validationIssues(sessionId);
-            if (this.sessionId === sessionId && this.revision === revision) this.integrityIssues = issues;
-        } catch (error) {
-            if (this.sessionId === sessionId && this.revision === revision)
-                this.integrityError = userFacingMessage(error);
-        } finally {
-            if (this.sessionId === sessionId && this.revision === revision) this.integrityLoading = false;
-        }
-    }
-
     private async retryCompanionAction(retry: CompanionRetry): Promise<void> {
         const { audition, catalog, exports } = this.requireCollaborators();
-        if (retry.kind === 'audition') {
-            audition.playObject(retry.objectId);
-            return;
-        }
+        if (retry.kind === 'audition') return audition.playObject(retry.objectId);
         if (retry.kind === 'sample-bank') {
             const bank = catalog.sampleBanks.find((candidate) => candidate.objectId === retry.bankId);
             if (bank) await audition.playSampleBank(bank);
             return;
         }
-        if (retry.kind === 'package-export') {
-            await exports.runPackage(retry.destination, retry.localDestination);
+        if (retry.kind === 'program') {
+            const program = catalog.programs.find((candidate) => candidate.objectId === retry.programId);
+            if (program) await audition.playProgram(program);
             return;
         }
+        if (retry.kind === 'package-export') return exports.runPackage(retry.destination, retry.localDestination);
         await exports.runAudio(retry.destination, retry.format, retry.localDestination);
     }
 
@@ -656,6 +658,11 @@ export class ImageSessionWorkflow {
         await this.controller.close();
         collaborators.clearExportSelection();
         this.companionSources = [];
+        this.documents = [];
+        this.documentId = null;
+        this.sources = [];
+        this.activeSourceMemberId = null;
+        this.documentSelection.clear();
         this.floppySet = null;
         this.integrityDialogOpen = false;
         this.integrityIssues = [];
@@ -685,13 +692,5 @@ export class ImageSessionWorkflow {
 }
 
 function sameImageSource(left: ImageLocation, right: ImageLocation): boolean {
-    return (
-        left.kind === right.kind &&
-        left.reference.rootId === right.reference.rootId &&
-        left.reference.relativePath === right.reference.relativePath
-    );
-}
-
-function noImageSource(): DiskTreeItem {
-    return { id: 'none', name: 'No image', kind: 'disk', childCount: 0 };
+    return left.kind === right.kind && locationKey(left) === locationKey(right);
 }

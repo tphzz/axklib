@@ -40,6 +40,27 @@ import type {
 import type { DirectoryListing, DirectoryRef, FileRef, SandboxRoot } from './storageLocations';
 
 class UnavailableTransport implements ImageTransport {
+    audioIdentity(): ReturnType<ImageTransport['audioIdentity']> {
+        throw new Error('No server connection');
+    }
+    selectDocument(): Promise<OpenedImage> {
+        return this.unavailable();
+    }
+    resolveDocuments(): Promise<OpenedImage> {
+        return this.unavailable();
+    }
+    nativeContent(): ReturnType<ImageTransport['nativeContent']> {
+        return this.unavailable();
+    }
+    nativeObjects(): ReturnType<ImageTransport['nativeObjects']> {
+        return this.unavailable();
+    }
+    nativeRelationships(): ReturnType<ImageTransport['nativeRelationships']> {
+        return this.unavailable();
+    }
+    nativeObjectDetail(): ReturnType<ImageTransport['nativeObjectDetail']> {
+        return this.unavailable();
+    }
     inspectImportCapacity(): Promise<import('./importCapacity').CapacityAdmission> {
         return this.unavailable();
     }
@@ -95,7 +116,7 @@ class UnavailableTransport implements ImageTransport {
     sandboxDirectory(_directory: DirectoryRef, _cursor?: string): Promise<DirectoryListing> {
         return this.unavailable();
     }
-    inspectSandboxMediaSource(_directory: DirectoryRef): Promise<'AXK_OBJECT_DIRECTORY' | null> {
+    inspectSandboxMediaSource(_directory: DirectoryRef): Promise<'DIRECTORY' | null> {
         return this.unavailable();
     }
     createSandboxDirectory(_parent: DirectoryRef, _name: string): Promise<void> {
@@ -125,8 +146,23 @@ class UnavailableTransport implements ImageTransport {
     inspectMidi(): Promise<never> {
         return this.unavailable();
     }
-    inspectTx16wDiskSet(): Promise<never> {
-        return this.unavailable();
+    resolveCompanionSources = (): Promise<never> => this.unavailable();
+    conversionProfiles = (): Promise<never> => this.unavailable();
+    inspectConversion = (): Promise<never> => this.unavailable();
+    readConversionDownload = (): Promise<never> => this.unavailable();
+    prepareConversion = (): Promise<never> => this.unavailable();
+    conversionPlan = (): Promise<never> => this.unavailable();
+    releaseConversion = (): Promise<never> => this.unavailable();
+    executeConversion = (): Promise<never> => this.unavailable();
+    conversionExecution = (): Promise<never> => this.unavailable();
+    convertWithMossSettings = (): Promise<never> => this.unavailable();
+    updateConvertWithMossSettings = (): Promise<never> => this.unavailable();
+    refreshConvertWithMossSettings = (): Promise<never> => this.unavailable();
+    startConvertWithMossImport = (): Promise<never> => this.unavailable();
+    releaseConvertWithMossStagedImport = (): Promise<void> => Promise.resolve();
+    startImageConvertWithMossExport = (): Promise<never> => this.unavailable();
+    adoptServerJob(): JobState {
+        throw new Error('No server connection');
     }
 
     startAudioImport(): Promise<never> {
@@ -139,9 +175,6 @@ class UnavailableTransport implements ImageTransport {
         return this.unavailable();
     }
     startSequenceImport(): Promise<never> {
-        return this.unavailable();
-    }
-    startTx16wDiskSetImport(): Promise<never> {
         return this.unavailable();
     }
     downloadFile(): Promise<ClientDownload> {

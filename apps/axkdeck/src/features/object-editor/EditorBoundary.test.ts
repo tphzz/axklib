@@ -7,6 +7,7 @@ import type { ImageTransport, JobState, ObjectDetail } from '../../lib/transport
 import { sampleSnapshot, type ObjectParameterEdit } from '../../lib/objectEditing';
 import SampleSaveHarness from '../../test/SampleSaveHarness.svelte';
 import { ObjectEditorWorkflow } from './workflow.svelte';
+import { SelectionReadScheduler } from '../../lib/audio/selectionReadScheduler';
 
 const native = vi.hoisted(() => ({
     invoke: vi.fn().mockResolvedValue(undefined),
@@ -27,11 +28,14 @@ vi.mock('@tauri-apps/api/window', () => ({
     }),
 }));
 vi.mock('@tauri-apps/api/event', () => ({
-    listen: async (_: string, callback: typeof native.quit) => {
-        native.quit = callback;
-        return () => {
-            native.quit = null;
-        };
+    listen: async (event: string, callback: typeof native.quit) => {
+        if (event === 'editor-exit-requested') {
+            native.quit = callback;
+            return () => {
+                native.quit = null;
+            };
+        }
+        return () => {};
     },
 }));
 
@@ -42,8 +46,10 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-function setup() {
+function setup(operationBlocked = () => false) {
     let current = {
+        formatId: 'yamaha.a-series',
+        profile: 'a-series',
         image: { revision: 1 },
         object: { id: 'sample', key: 'sample', name: 'Sample' },
         editing: {
@@ -109,6 +115,11 @@ function setup() {
         confirmEditorLeave: async () => true,
     };
     const audition = {
+        state: { objectId: null, status: 'idle', playheadFrame: 0 },
+        selectionReads: new SelectionReadScheduler(
+            () => {},
+            () => {},
+        ),
         refreshEditorWorkspace: async (refresh: () => Promise<void>) => refresh(),
         stop: vi.fn().mockResolvedValue(undefined),
     };
@@ -116,6 +127,7 @@ function setup() {
         transport: transport as unknown as ImageTransport,
         imageSession: imageSession as unknown as ImageSessionWorkflow,
         audition: audition as unknown as AuditionWorkflow,
+        operationBlocked,
     });
     return { view, transport, imageSession, complete: () => complete() };
 }
@@ -131,6 +143,17 @@ async function dirtyDraft() {
 }
 
 describe('Unsaved editor exit confirmation', () => {
+    it('reads operation ownership synchronously without waiting for a Svelte prop update', async () => {
+        let blocked = false;
+        const { imageSession } = setup(() => blocked);
+        expect(await imageSession.confirmEditorLeave()).toBe(true);
+        blocked = true;
+        expect(await imageSession.confirmEditorLeave()).toBe(false);
+        expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false);
+        blocked = false;
+        expect(await imageSession.confirmEditorLeave()).toBe(true);
+        expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true);
+    });
     it.each(['Discard', 'Save'] as const)(
         '%s keeps the mounted selection tracked when the structural action is cancelled',
         async (action) => {

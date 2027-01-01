@@ -1,7 +1,8 @@
 use super::{
     ConnectionFile, FrontendConnection, PrivateRuntimeDirectory, RotatingLogWriter, ServerSidecar,
-    prepare_persistent_state_directory, request_shutdown, require_http_status, sidecar_arguments,
-    validate_connection, wait_for_connection,
+    normalize_windows_verbatim_str, prepare_persistent_state_directory, request_shutdown,
+    require_http_status, sidecar_arguments, signal_shutdown, validate_connection,
+    wait_for_connection,
 };
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -76,7 +77,7 @@ fn connection(pid: u32) -> ConnectionFile {
 fn sidecar_arguments_never_expose_the_bearer_token() {
     let arguments = sidecar_arguments(
         std::path::Path::new("state"),
-        std::path::Path::new("config/tphzz/axkdeck/axklib-server/workspaces.json"),
+        std::path::Path::new("config/app.axkdeck.desktop/axklib-server/workspaces.json"),
         std::path::Path::new("state/connection.json"),
     );
     let rendered = arguments
@@ -86,12 +87,79 @@ fn sidecar_arguments_never_expose_the_bearer_token() {
         .join(" ");
     assert!(!rendered.contains("--token"));
     assert!(!rendered.contains("--config"));
+    assert!(!rendered.contains("--parent-window"));
     assert!(rendered.contains("--connection-file"));
     assert!(
-        rendered.contains("--workspace-store config/tphzz/axkdeck/axklib-server/workspaces.json")
+        rendered
+            .contains("--workspace-store config/app.axkdeck.desktop/axklib-server/workspaces.json")
     );
     assert!(rendered.contains("--port 0"));
+    assert!(rendered.contains("--enable-devices"));
     assert!(rendered.contains(&format!("--parent-pid {}", std::process::id())));
+}
+
+#[test]
+fn windows_verbatim_prefix_normalization_cleans_shell_paths() {
+    let sep = '\\';
+    let verbatim = format!("{sep}{sep}?{sep}");
+    let local_path = format!("C:{sep}Program Files{sep}axkdeck{sep}axklib_helper.exe");
+    assert_eq!(
+        normalize_windows_verbatim_str(&format!("{verbatim}{local_path}")),
+        local_path
+    );
+    let unc_tail = format!("fileserver{sep}share{sep}axklib_helper.exe");
+    assert_eq!(
+        normalize_windows_verbatim_str(&format!("{verbatim}UNC{sep}{unc_tail}")),
+        format!("{sep}{sep}{unc_tail}")
+    );
+    let volume_guid = format!("{verbatim}Volume{{01234567-89ab-cdef-0123-456789abcdef}}{sep}");
+    assert_eq!(normalize_windows_verbatim_str(&volume_guid), volume_guid);
+    let plain_path = format!("C:{sep}axkdeck{sep}axklib_helper.exe");
+    assert_eq!(normalize_windows_verbatim_str(&plain_path), plain_path);
+}
+
+#[test]
+fn private_shutdown_signal_is_repeatable_and_cleaned_after_reaping() {
+    let base = temporary_directory("shutdown-signal");
+    std::fs::create_dir_all(&base).expect("create base");
+    let runtime = PrivateRuntimeDirectory::create(&base).expect("private runtime");
+    let path = runtime.connection_path();
+    let connection = FrontendConnection {
+        base_url: "http://127.0.0.1:1/api/v1".to_owned(),
+        bearer_token: "0123456789abcdef0123456789abcdef".to_owned(),
+        mode: "local".to_owned(),
+    };
+    signal_shutdown(&path, &connection).expect("publish signal");
+    signal_shutdown(&path, &connection).expect("repeat signal");
+    assert_eq!(
+        std::fs::read(path.with_extension("shutdown")).expect("signal"),
+        connection.bearer_token.as_bytes()
+    );
+    assert!(request_shutdown(&connection).is_err());
+    drop(runtime);
+    assert!(!path.parent().expect("runtime parent").exists());
+    std::fs::remove_dir(base).expect("remove base");
+}
+
+#[test]
+fn failed_shutdown_signal_publication_removes_pending_file_and_allows_retry() {
+    let base = temporary_directory("shutdown-publication-failure");
+    std::fs::create_dir_all(&base).expect("create base");
+    let runtime = PrivateRuntimeDirectory::create(&base).expect("private runtime");
+    let path = runtime.connection_path();
+    let final_path = path.with_extension("shutdown");
+    let connection = FrontendConnection {
+        base_url: "http://127.0.0.1:1/api/v1".to_owned(),
+        bearer_token: "0123456789abcdef0123456789abcdef".to_owned(),
+        mode: "local".to_owned(),
+    };
+    std::fs::create_dir(&final_path).expect("block publication");
+    assert!(signal_shutdown(&path, &connection).is_err());
+    assert!(!path.with_extension("shutdown.pending").exists());
+    std::fs::remove_dir(&final_path).expect("remove publication blocker");
+    signal_shutdown(&path, &connection).expect("retry publication");
+    drop(runtime);
+    std::fs::remove_dir(base).expect("remove base");
 }
 
 #[test]
@@ -286,7 +354,6 @@ fn crashed_sidecar_is_reported_and_drop_reaps_the_child_and_state() {
             bearer_token: "0123456789abcdef0123456789abcdef".to_owned(),
             mode: "local".to_owned(),
         },
-        shutdown_timeout: Duration::from_millis(20),
     };
 
     let error = sidecar

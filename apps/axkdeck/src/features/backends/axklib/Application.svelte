@@ -1,4 +1,12 @@
 <script lang="ts">
+    import { documentBindings } from '../../image-session/documentSelection';
+    import { captureASeriesWorkspace, resetASeriesWorkspace } from '../../devices/a-series/workspaceState';
+    import {
+        checkRetainedDeviceOperations,
+        requestNativeDocumentConversion,
+        sessionCapabilities,
+    } from './sessionCapabilities';
+    import { exportActions } from './exportActions';
     import { onDestroy, onMount } from 'svelte';
     import type { AppProps } from '../../../appProps';
     import { AuditionWorkflow } from '../../../features/audition/workflow.svelte';
@@ -32,27 +40,27 @@
     import WorkspaceShell from './Workspace.svelte';
     import EditorBoundary from '../../object-editor/EditorBoundary.svelte';
     import { createFilesystemBindings } from './filesBindings';
+    import { hasOpenFloatingOverlay, isSettingsShortcut } from '../../../features/workspace/shortcuts';
+    import { hasOpenModal } from '../../../lib/modal';
     import { workspaceTabs } from '../../../features/workspace/tabs';
     import ExperimentalWarningDialog from '../../../lib/components/ExperimentalWarningDialog.svelte';
-    import ImageIntegrityDialog from '../../../lib/components/ImageIntegrityDialog.svelte';
-    import ImageOpenProgressDialog from '../../../lib/components/ImageOpenProgressDialog.svelte';
+    import SessionDialogs from '../../image-session/SessionDialogs.svelte';
+    import { provideDevices } from '../../physical-devices/workflow.svelte';
+    import { CreateWorkflow } from '../../create/workflow.svelte';
+    import { createConvertWithMossBundle } from '../../convert-with-moss/bundle';
+    import ConvertWithMossDialogs from '../../convert-with-moss/ConvertWithMossDialogs.svelte';
+    import DeviceDialog from '../../physical-devices/DeviceDialog.svelte';
+    import DeviceImagingDialogs from '../../physical-devices/DeviceImagingDialogs.svelte';
     import WorkspaceGuard from '../../../lib/components/WorkspaceGuard.svelte';
     import { createCapacityConnection } from './capacityConnection';
-    import type { RemoteServerSettingsView } from '../../../lib/serverSettings';
     import { reportMutationTiming } from '../../../lib/diagnostics';
     import {
         emptyPackageExportSelection,
         maximumPackageExportRoots,
         type PackageExportSelectionState,
     } from '../../../lib/objectSelection';
-    import { userFacingMessage } from '../../../lib/userFacingMessage';
     import { useASeriesPreferences } from '../../../lib/aSeriesPreferences.svelte';
-    import type {
-        InspectorSelection,
-        PackageExportObject,
-        PackageExportSelection,
-        WorkspaceView,
-    } from '../../../lib/types';
+    import type { InspectorSelection, PackageExportObject, WorkspaceView } from '../../../lib/types';
 
     let {
         interfaceScaling = null,
@@ -68,7 +76,7 @@
     let workspaceView = $state<WorkspaceView>('programs');
     let inspectorOpen = $state(true);
     let workspaceMode = $state<'device' | 'files'>('device');
-    let connectionSettings = $state<RemoteServerSettingsView | null>(null);
+    let settingsTab = $state<'general' | 'external-tools' | 'server' | null>(null);
     let workspaceManagerOpen = $state(false);
     let audioFileInput = $state<HTMLInputElement>();
     let sequenceFileInput = $state<HTMLInputElement>();
@@ -80,6 +88,8 @@
     });
     const packagePickerHistory = new PackagePickerHistory();
     const imageSessionWorkflow = new ImageSessionWorkflow(transport, pickerController);
+    const physicalDevices = provideDevices(transport.devices, imageSessionWorkflow, pickerController);
+    const createWorkflow = new CreateWorkflow(transport.devices, imageSessionWorkflow);
     const fileBindings = createFilesystemBindings({
         imageFormat: () => imageSessionWorkflow.imageFormat,
         transport,
@@ -97,7 +107,7 @@
         picker: pickerController,
         isDesktop,
         sessionId: () => imageSessionWorkflow.sessionId,
-        imageLocation: () => imageSessionWorkflow.location,
+        imageLocation: () => imageSessionWorkflow.activeLocation,
         setStatus: (status) => imageSessionWorkflow.setStatus(status),
         requestCompanionDisks: (retry) => imageSessionWorkflow.requestCompanionDisks(retry),
     });
@@ -115,7 +125,7 @@
         picker: pickerController,
         isDesktop,
         sessionId: () => imageSessionWorkflow.sessionId,
-        imageLocation: () => imageSessionWorkflow.location,
+        imageLocation: () => imageSessionWorkflow.activeLocation,
         setStatus: (status) => imageSessionWorkflow.setStatus(status),
         closeDialog: () => imageSessionWorkflow.closeIntegrity(),
     });
@@ -124,7 +134,7 @@
         jobs: jobController,
         picker: pickerController,
         isDesktop,
-        sessionId: () => imageSessionWorkflow.sessionId,
+        session: () => imageSessionWorkflow.documentSnapshot,
         setStatus: (status) => imageSessionWorkflow.setStatus(status),
     });
     const volumeFloppyExportWorkflow = new VolumeFloppyExportWorkflow({
@@ -170,7 +180,7 @@
         workspaceView: () => workspaceView,
         setWorkspaceView: (view) => (workspaceView = view),
         clearSelection: () => (packageExportSelection = emptyPackageExportSelection()),
-        refreshSession: (preferred) => imageSessionWorkflow.refresh(preferred),
+        refreshSession: (preferred, mode) => imageSessionWorkflow.refresh(preferred, mode),
         setStatus: (status) => imageSessionWorkflow.setStatus(status),
         reportTiming: reportMutationTiming,
     });
@@ -187,13 +197,13 @@
         mutationsAvailable: () => imageSessionWorkflow.packageImportAvailable,
         selectedSource: () => imageSessionWorkflow.importDestinationSource(),
         sourceItems: () => imageSessionWorkflow.sourceItems,
-        otherFormat: async (format, sources, target) => {
-            if (format === 'TX16W')
+        otherFormat: async (format, sources, target, claimUpload) => {
+            if (format === 'TX16W' || format === 'TYPHOON')
                 await tx16wImportWorkflow.requestDroppedFiles(
                     sources,
-                    target?.kind === 'volume' && target.partitionIndex !== undefined
-                        ? { partitionIndex: target.partitionIndex, volumeName: target.name }
-                        : null,
+                    target,
+                    claimUpload,
+                    format === 'TYPHOON' ? 'nuedge.typhoon' : 'yamaha.tx16w',
                 );
             else
                 imageSessionWorkflow.setStatus(
@@ -253,7 +263,7 @@
         jobs: jobController,
         picker: pickerController,
         sessionId: () => imageSessionWorkflow.sessionId,
-        imageLocation: () => imageSessionWorkflow.location,
+        imageLocation: () => imageSessionWorkflow.activeLocation,
         imageFormat: () => imageSessionWorkflow.imageFormat,
         mutationsAvailable: () => mutationWorkflow.volumeAvailable,
         selectedSource: () => imageSessionWorkflow.selectedSource,
@@ -276,7 +286,7 @@
         jobs: jobController,
         picker: pickerController,
         sessionId: () => imageSessionWorkflow.sessionId,
-        imageLocation: () => imageSessionWorkflow.location,
+        imageLocation: () => imageSessionWorkflow.activeLocation,
         imageFormat: () => imageSessionWorkflow.imageFormat,
         mutationsAvailable: () => mutationWorkflow.volumeAvailable,
         selectedSource: () => imageSessionWorkflow.importDestinationSource(),
@@ -297,10 +307,11 @@
         reportTiming: reportMutationTiming,
     });
     const tx16wImportWorkflow = new Tx16wImportWorkflow({
+        picker: pickerController,
         transport,
         jobs: jobController,
         sessionId: () => imageSessionWorkflow.sessionId,
-        imageLocation: () => imageSessionWorkflow.location,
+        imageLocation: () => imageSessionWorkflow.activeLocation,
         mutationsAvailable: () => imageSessionWorkflow.packageImportAvailable,
         selectedSource: () => imageSessionWorkflow.selectedSource,
         sourceItems: () => imageSessionWorkflow.sourceItems,
@@ -311,9 +322,22 @@
         reportTiming: reportMutationTiming,
     });
     const directComputerWorkflow = new DirectComputerWorkflow(isDesktop, transport.connectionMode);
+    const convertWithMoss = createConvertWithMossBundle({
+        transport,
+        jobs: jobController,
+        picker: pickerController,
+        isDesktop,
+        imageSession: imageSessionWorkflow,
+        packageBatchImport: packageBatchImportWorkflow,
+    });
     const pendingDirectComputerOperation = directComputerWorkflow.pendingOperation;
+    const { requestObjectPackageExport, requestAudioExport, requestWavExport, requestSequenceExport } = exportActions(
+        imageSessionWorkflow,
+        directComputerWorkflow,
+        exportWorkflow,
+    );
     const mediaDropWorkflow = new MediaDropWorkflow({
-        enabled: () => workspaceMode === 'device',
+        enabled: () => workspaceMode === 'device' || imageSessionWorkflow.sessionId === null,
         interfaceZoom: () => interfaceScaling?.state().appliedZoom ?? 1,
         isDesktop,
         workspaceView: () => workspaceView,
@@ -357,6 +381,15 @@
         programGeneration: programGenerationWorkflow,
         extentRepairs: extentLayoutRepairWorkflow,
         clearExportSelection: clearPackageExportSelection,
+        captureDocumentState: () =>
+            imageSessionWorkflow.documents.find((item) => item.id === imageSessionWorkflow.documentId)?.formatId ===
+            'yamaha.a-series'
+                ? captureASeriesWorkspace(catalog, auditionWorkflow, workspaceView, (view) => (workspaceView = view))
+                : undefined,
+        resetDocumentState: () => {
+            convertWithMoss.dispose();
+            resetASeriesWorkspace(auditionWorkflow, (view) => (workspaceView = view));
+        },
     });
     const programs = $derived(catalog.programs);
     const sampleBanks = $derived(catalog.sampleBanks);
@@ -378,7 +411,9 @@
         void packageImportWorkflow.dispose();
         void floppyImportWorkflow.dispose();
         void packageBatchImportWorkflow.close();
-        void tx16wImportWorkflow.close();
+        convertWithMoss.dispose();
+        void tx16wImportWorkflow.dispose();
+        void interfaceScaling?.dispose();
         void jobController.dispose();
         void imageSessionWorkflow
             .dispose()
@@ -387,13 +422,19 @@
     });
 
     onMount(() => {
+        void convertWithMoss.load();
+        checkRetainedDeviceOperations(physicalDevices, imageSessionWorkflow);
         const unmountNativeDrops = mediaDropWorkflow.mountNativeDrops();
-        if (openConnectionSettingsOnStart) void openConnectionSettings();
+        if (openConnectionSettingsOnStart) settingsTab = 'server';
         return unmountNativeDrops;
     });
 
     const selectedProgram = $derived(programs.find((item) => item.objectId === catalog.selectedProgramId));
-    const activeWorkspaceId = $derived(imageSessionWorkflow.location?.reference.rootId ?? null);
+    const activeWorkspaceId = $derived(
+        imageSessionWorkflow.location?.kind !== 'device'
+            ? (imageSessionWorkflow.location?.reference.rootId ?? null)
+            : null,
+    );
     const selectedBank = $derived(sampleBanks.find((item) => item.objectId === catalog.selectedBankId));
     const selectedSample = $derived(samples.find((item) => item.objectId === catalog.selectedSampleId));
     const auditionableSampleObjectIds = $derived(auditionWorkflow.auditionableSampleObjectIds);
@@ -401,8 +442,9 @@
     const appDialogsOpen = $derived(
         hasOpenAppDialog({
             pickerRequest,
+            create: createWorkflow,
             imageSession: imageSessionWorkflow,
-            connectionSettings,
+            settingsTab,
             mutation: mutationWorkflow,
             packageImport: packageImportWorkflow,
             floppyImport: floppyImportWorkflow,
@@ -417,9 +459,17 @@
             audioImport: audioImportWorkflow,
             sequenceImport: sequenceImportWorkflow,
             tx16wImport: tx16wImportWorkflow,
+            convertWithMossImport: convertWithMoss.importWorkflow,
+            convertWithMossExport: convertWithMoss.exportWorkflow,
             mediaDrop: mediaDropWorkflow,
         }),
     );
+    imageSessionWorkflow.canSwitchDocument = () =>
+        !appDialogsOpen &&
+        !pickerRequest &&
+        !imageSessionWorkflow.integrityDialogOpen &&
+        !workspaceManagerOpen &&
+        !physicalDevices?.hasOpenDialog;
     const bankMembers = $derived(selectedBank ? catalog.membersForBank(selectedBank.objectId) : []);
     const bankMemberWaveData = $derived(
         catalog.selectedBankMemberId ? catalog.waveDataForSample(catalog.selectedBankMemberId) : [],
@@ -460,17 +510,6 @@
         }
     });
 
-    function requestObjectPackageExport(items: PackageExportObject[]): void {
-        if (
-            !imageSessionWorkflow.packageExportAvailable ||
-            items.length === 0 ||
-            items.length > maximumPackageExportRoots
-        ) {
-            return;
-        }
-        directComputerWorkflow.exportPackage(exportWorkflow, items);
-    }
-
     function clearPackageExportSelection(): void {
         packageExportSelection = emptyPackageExportSelection();
     }
@@ -480,52 +519,28 @@
         );
     }
 
-    async function requestAudioExport(items: PackageExportSelection[]): Promise<void> {
-        if (!imageSessionWorkflow.audioExportAvailable) return;
-        await directComputerWorkflow.exportAudio(exportWorkflow, items);
-    }
-    async function requestWavExport(items: PackageExportSelection[]): Promise<void> {
-        if (!imageSessionWorkflow.audioExportAvailable) return;
-        await directComputerWorkflow.exportWav(exportWorkflow, items);
-    }
-    function requestSequenceExport(items: PackageExportObject[]): void {
-        if (!imageSessionWorkflow.sequenceExportAvailable) return;
-        directComputerWorkflow.exportMidi(exportWorkflow, items);
-    }
-
     function requestObjectDeletion(targets: PackageExportObject[]): void {
-        if (!imageSessionWorkflow.objectDeletionAvailable) return;
-        deletionWorkflow.requestObjects(targets);
+        if (imageSessionWorkflow.objectDeletionAvailable) deletionWorkflow.requestObjects(targets);
     }
     function requestWaveDataCleanup(): void {
-        if (!imageSessionWorkflow.waveDataCleanupAvailable) return;
-        deletionWorkflow.requestCleanup();
+        if (imageSessionWorkflow.waveDataCleanupAvailable) deletionWorkflow.requestCleanup();
     }
-
-    function suppressDesktopContextMenu(event: MouseEvent): void {
-        if (isDesktop) event.preventDefault();
-    }
-    async function openConnectionSettings(): Promise<void> {
-        try {
-            connectionSettings = await connectionActions.load();
-        } catch (error) {
-            imageSessionWorkflow.setStatus(userFacingMessage(error));
-        }
+    const canDropMedia = () => workspaceMode === 'device' || imageSessionWorkflow.sessionId === null;
+    function handleWindowKeydown(event: KeyboardEvent): void {
+        if (!isDesktop || experimentalWarningOpen || !isSettingsShortcut(event)) return;
+        if (hasOpenModal() || hasOpenFloatingOverlay() || !imageSessionWorkflow.canSwitchDocument()) return;
+        event.preventDefault();
+        settingsTab = 'general';
     }
 </script>
 
 <svelte:window
-    oncontextmenu={suppressDesktopContextMenu}
-    ondragenter={(event) => {
-        if (workspaceMode === 'device') mediaDropWorkflow.drag(event);
-    }}
-    ondragover={(event) => {
-        if (workspaceMode === 'device') mediaDropWorkflow.drag(event);
-    }}
+    oncontextmenu={(event) => isDesktop && event.preventDefault()}
+    onkeydown={handleWindowKeydown}
+    ondragenter={(event) => canDropMedia() && mediaDropWorkflow.drag(event)}
+    ondragover={(event) => canDropMedia() && mediaDropWorkflow.drag(event)}
     ondragleave={(event) => mediaDropWorkflow.leave(event)}
-    ondrop={(event) => {
-        if (workspaceMode === 'device') mediaDropWorkflow.drop(event);
-    }}
+    ondrop={(event) => canDropMedia() && mediaDropWorkflow.drop(event)}
 />
 
 <ClientFileInputs
@@ -537,18 +552,25 @@
     sequenceCancelled={() => directComputerWorkflow.cancelMidiSelection(sequenceImportWorkflow)}
 />
 
-<EditorBoundary {transport} imageSession={imageSessionWorkflow} audition={auditionWorkflow} selection={editorSelection}>
+<EditorBoundary
+    {transport}
+    imageSession={imageSessionWorkflow}
+    audition={auditionWorkflow}
+    selection={editorSelection}
+    operationBlocked={() =>
+        createWorkflow.locked || createWorkflow.imageBusy || Boolean(physicalDevices?.operationBlocked)}
+>
     <WorkspaceShell
         bind:mode={workspaceMode}
         revision={imageSessionWorkflow.revision}
+        {...documentBindings(imageSessionWorkflow)}
         {transport}
         {...fileBindings}
-        {interfaceScaling}
         {isDesktop}
         {workspaceTabs}
         {workspaceView}
         bind:inspectorOpen
-        imageLocation={imageSessionWorkflow.location}
+        imageLocation={imageSessionWorkflow.activeLocation}
         sourceItems={imageSessionWorkflow.sourceItems}
         selectedSource={imageSessionWorkflow.selectedSource}
         selectedVolumeIds={imageSessionWorkflow.volumeSelection.items.map((item) => item.id)}
@@ -561,6 +583,7 @@
         sequenceImport={sequenceImportWorkflow}
         importAudio={() => directComputerWorkflow.importAudio(audioImportWorkflow, audioFileInput)}
         importMidi={() => directComputerWorkflow.importMidi(sequenceImportWorkflow, sequenceFileInput)}
+        convertDocument={() => requestNativeDocumentConversion(imageSessionWorkflow, tx16wImportWorkflow)}
         {programs}
         {sampleBanks}
         {samples}
@@ -574,22 +597,10 @@
         {editorSelection}
         sourceStatus={imageSessionWorkflow.status}
         packageSelection={packageExportSelection}
-        objectDeletionAvailable={imageSessionWorkflow.objectDeletionAvailable}
-        waveDataCleanupAvailable={imageSessionWorkflow.waveDataCleanupAvailable}
-        programGenerationAvailable={imageSessionWorkflow.programGenerationAvailable}
-        programAssignmentCleanupAvailable={imageSessionWorkflow.programAssignmentCleanupAvailable}
-        packageImportAvailable={imageSessionWorkflow.packageImportAvailable}
-        packageExportAvailable={imageSessionWorkflow.packageExportAvailable}
-        volumePackageExportAvailable={imageSessionWorkflow.volumePackageExportAvailable}
-        volumeFloppyExportAvailable={imageSessionWorkflow.volumeFloppyExportAvailable}
-        audioExportAvailable={imageSessionWorkflow.audioExportAvailable}
-        sequenceExportAvailable={imageSessionWorkflow.sequenceExportAvailable}
-        mediaConversionAvailable={imageSessionWorkflow.mediaConversionAvailable}
-        allocationInspectionAvailable={imageSessionWorkflow.allocationInspectionAvailable}
-        samplerOrderingEnabled={imageSessionWorkflow.imageFormat === 'sfs'}
-        openConnectionSettings={() => void openConnectionSettings()}
+        {...sessionCapabilities(imageSessionWorkflow)}
+        openSettings={() => (settingsTab = 'general')}
         openImage={() => void imageSessionWorkflow.chooseAndOpen()}
-        createImage={() => void imageSessionWorkflow.chooseHardDiskDirectory()}
+        createImage={() => void createWorkflow.show()}
         closeImage={() => void imageSessionWorkflow.close().catch(() => undefined)}
         showImageIntegrity={() => void imageSessionWorkflow.showIntegrity()}
         manageLocations={() => (workspaceManagerOpen = true)}
@@ -617,40 +628,19 @@
     <ExperimentalWarningDialog onacknowledge={() => (experimentalWarningAcknowledged = true)} />
 {/if}
 
-{#if !experimentalWarningOpen && imageSessionWorkflow.integrityDialogOpen}
-    <ImageIntegrityDialog
-        issues={imageSessionWorkflow.integrityIssues}
-        loading={imageSessionWorkflow.integrityLoading}
-        error={imageSessionWorkflow.integrityError}
-        repairAvailable={imageSessionWorkflow.extentLayoutRepairAvailable}
-        repairing={extentLayoutRepairWorkflow.busy}
-        repairLabel={extentLayoutRepairWorkflow.progressLabel}
-        repairError={extentLayoutRepairWorkflow.error}
-        onrepair={() => void extentLayoutRepairWorkflow.repair()}
-        onclose={() => imageSessionWorkflow.closeIntegrity()}
-    />
-{/if}
-
 <WorkspaceGuard enabled={!experimentalWarningOpen} bind:open={workspaceManagerOpen} {activeWorkspaceId} />
 
 {#if !experimentalWarningOpen}
+    <SessionDialogs workflow={imageSessionWorkflow} repairs={extentLayoutRepairWorkflow} />
+    {#if physicalDevices?.mode}<DeviceDialog workflow={physicalDevices} />{/if}
+    <DeviceImagingDialogs workflow={physicalDevices} {pickerRequest} />
     <MutationCapacityDialog workflow={mutationCapacity} />
+    <ConvertWithMossDialogs bundle={convertWithMoss} {pickerRequest} />
     <PickerDialogHost
         {transport}
         request={pickerRequest}
         finish={(selection) => pickerController.finish(selection)}
         manageLocations={() => (workspaceManagerOpen = true)}
-    />
-{/if}
-
-{#if !experimentalWarningOpen && imageSessionWorkflow.openProgressVisible}
-    <ImageOpenProgressDialog
-        label={imageSessionWorkflow.openProgressLabel}
-        completed={imageSessionWorkflow.openProgressCompleted}
-        total={imageSessionWorkflow.openProgressTotal}
-        cancellable={imageSessionWorkflow.openProgressCancellable}
-        cancelling={imageSessionWorkflow.openProgressCancelling}
-        oncancel={() => imageSessionWorkflow.cancelOpen()}
     />
 {/if}
 
@@ -667,13 +657,16 @@
             removeCompanion={(source) => imageSessionWorkflow.removeCompanionDiskSource(source)}
             attachCompanions={(selection) => void imageSessionWorkflow.attachCompanionDisks(selection)}
             cancelCompanions={() => imageSessionWorkflow.cancelCompanionDisks()}
-            hardDiskDirectory={imageSessionWorkflow.hardDiskDirectory}
+            create={createWorkflow}
+            createDirectory={imageSessionWorkflow.hardDiskDirectory}
+            chooseCreateDirectory={() => void imageSessionWorkflow.chooseHardDiskDirectory()}
             finishHardDisk={(file) => imageSessionWorkflow.finishHardDiskCreation(file)}
-            cancelHardDisk={() => imageSessionWorkflow.cancelHardDiskCreation()}
-            {connectionSettings}
-            saveRemoteConnection={(input) => connectionActions.saveRemote(input)}
-            switchToLocalConnection={() => connectionActions.useLocal()}
-            closeConnectionSettings={() => (connectionSettings = null)}
+            openDeviceRecovery={() => void physicalDevices?.show()}
+            {settingsTab}
+            {preferences}
+            {interfaceScaling}
+            {connectionActions}
+            closeSettings={() => (settingsTab = null)}
             mutation={mutationWorkflow}
             packageImport={packageImportWorkflow}
             floppyImport={floppyImportWorkflow}

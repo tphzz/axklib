@@ -15,6 +15,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <variant>
 
 #include <nlohmann/json.hpp>
 
@@ -339,6 +340,52 @@ std::map<std::string, const ObjectSnapshot *, std::less<>> catalog_objects(const
     return objects;
 }
 
+Result<void> populate_selected_sfs_payloads(const Container &sfs, ObjectCatalog &catalog,
+                                            std::span<const SelectedRoot> selected, const RelationshipGraph &graph,
+                                            const CancellationToken &cancellation) {
+    std::map<std::string, ObjectSnapshot *, std::less<>> mutable_objects;
+    std::map<std::string, const ObjectSnapshot *, std::less<>> const_objects;
+    for (auto &object : catalog.objects) {
+        mutable_objects.emplace(object.key, &object);
+        const_objects.emplace(object.key, &object);
+    }
+
+    std::set<std::string, std::less<>> included_keys;
+    std::vector<const ObjectSnapshot *> queue;
+    for (const auto &root : selected)
+        queue.insert(queue.end(), root.seeds.begin(), root.seeds.end());
+
+    for (std::size_t cursor = 0; cursor < queue.size(); ++cursor) {
+        if (const auto checked = cancellation.check(); !checked)
+            return std::unexpected{checked.error()};
+        const auto *object = queue[cursor];
+        if (!included_keys.emplace(object->key).second)
+            continue;
+        auto required = package_internal::required_relationships(*object, graph, const_objects);
+        if (!required)
+            return std::unexpected{required.error()};
+        for (const auto *relationship : *required) {
+            const auto found = const_objects.find(*relationship->target_key);
+            if (found == const_objects.end())
+                return std::unexpected{package_error("package relationship target is absent from catalog")};
+            queue.push_back(found->second);
+        }
+    }
+
+    for (const auto &key : included_keys) {
+        if (const auto checked = cancellation.check(); !checked)
+            return std::unexpected{checked.error()};
+        auto *snapshot = mutable_objects.at(key);
+        if (!snapshot->raw_payload.empty())
+            continue;
+        auto bytes = sfs.read_record_data(snapshot->partition, snapshot->sfs_id, 64U * 1024U * 1024U, cancellation);
+        if (!bytes)
+            return std::unexpected{bytes.error()};
+        snapshot->raw_payload = std::move(*bytes);
+    }
+    return {};
+}
+
 } // namespace
 
 Result<PortablePackage> build_portable_graph(const MediaContainer &source,
@@ -346,6 +393,21 @@ Result<PortablePackage> build_portable_graph(const MediaContainer &source,
                                              const CancellationToken &cancellation) {
     if (const auto checked = cancellation.check(); !checked)
         return std::unexpected{checked.error()};
+    if (const auto *sfs = std::get_if<Container>(&source.storage())) {
+        auto inventory =
+            build_media_inventory(source, MediaObjectReadMode::decoded_metadata, 64U * 1024U * 1024U, cancellation);
+        if (!inventory)
+            return std::unexpected{inventory.error()};
+        const auto graph = build_relationship_graph(inventory->catalog);
+        auto selected = select_roots(inventory->catalog, root_selectors);
+        if (!selected)
+            return std::unexpected{selected.error()};
+        if (auto loaded = populate_selected_sfs_payloads(*sfs, inventory->catalog, *selected, graph, cancellation);
+            !loaded) {
+            return std::unexpected{loaded.error()};
+        }
+        return build_selected_graph(source.kind(), *selected, graph, catalog_objects(inventory->catalog), cancellation);
+    }
     auto catalog = build_object_catalog(source, 64U * 1024U * 1024U, cancellation);
     if (!catalog)
         return std::unexpected{catalog.error()};
@@ -390,11 +452,22 @@ Result<PackageBatchBuild> build_portable_packages(const MediaContainer &source,
             package_error("at least one package root selector is required", ErrorCode::invalid_argument)};
     if (const auto checked = cancellation.check(); !checked)
         return std::unexpected{checked.error()};
-    auto catalog = build_object_catalog(source, 64U * 1024U * 1024U, cancellation);
-    if (!catalog)
-        return std::unexpected{catalog.error()};
-    const auto graph = build_relationship_graph(*catalog);
-    const auto objects = catalog_objects(*catalog);
+    const auto *sfs = std::get_if<Container>(&source.storage());
+    ObjectCatalog catalog;
+    if (sfs != nullptr) {
+        auto inventory =
+            build_media_inventory(source, MediaObjectReadMode::decoded_metadata, 64U * 1024U * 1024U, cancellation);
+        if (!inventory)
+            return std::unexpected{inventory.error()};
+        catalog = std::move(inventory->catalog);
+    } else {
+        auto loaded = build_object_catalog(source, 64U * 1024U * 1024U, cancellation);
+        if (!loaded)
+            return std::unexpected{loaded.error()};
+        catalog = std::move(*loaded);
+    }
+    const auto graph = build_relationship_graph(catalog);
+    const auto objects = catalog_objects(catalog);
 
     PackageBatchBuild result;
     result.packages.reserve(root_selectors.size());
@@ -402,10 +475,18 @@ Result<PackageBatchBuild> build_portable_packages(const MediaContainer &source,
         if (const auto checked = cancellation.check(); !checked)
             return std::unexpected{checked.error()};
         const auto selector = root_selectors.subspan(index, 1U);
-        auto selected = select_roots(*catalog, selector);
+        auto selected = select_roots(catalog, selector);
         if (!selected) {
             result.failures.push_back({index, selected.error()});
             continue;
+        }
+        if (sfs != nullptr) {
+            if (auto loaded = populate_selected_sfs_payloads(*sfs, catalog, *selected, graph, cancellation); !loaded) {
+                if (loaded.error().code == ErrorCode::operation_cancelled)
+                    return std::unexpected{loaded.error()};
+                result.failures.push_back({index, loaded.error()});
+                continue;
+            }
         }
         auto package = build_selected_graph(source.kind(), *selected, graph, objects, cancellation);
         if (!package) {

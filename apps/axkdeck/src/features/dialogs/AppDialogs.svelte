@@ -17,7 +17,8 @@
     import type { ProgramAssignmentCleanupWorkflow } from '../program-assignment-cleanup/workflow.svelte';
     import AudioImportDialog from '../../lib/components/AudioImportDialog.svelte';
     import CompanionDiskDialog from '../../lib/components/CompanionDiskDialog.svelte';
-    import CreateHardDiskImageDialog from '../../lib/components/CreateHardDiskImageDialog.svelte';
+    import CreateDialog from '../create/CreateDialog.svelte';
+    import type { CreateWorkflow } from '../create/workflow.svelte';
     import AssignSampleBankDialog from '../../lib/components/AssignSampleBankDialog.svelte';
     import Icon from '../../lib/components/Icon.svelte';
     import ImportUnavailableDialog from '../../lib/components/ImportUnavailableDialog.svelte';
@@ -28,7 +29,7 @@
     import PackageImportDialog from '../../lib/components/PackageImportDialog.svelte';
     import FloppyImportDialog from '../../lib/components/FloppyImportDialog.svelte';
     import type { FloppyImportWorkflow } from '../import/floppyWorkflow.svelte';
-    import PackageBatchImportDialog from '../../lib/components/PackageBatchImportDialog.svelte';
+    import PackageBatchImportHost from './PackageBatchImportHost.svelte';
     import PlacementRepairDialog from '../../lib/components/PlacementRepairDialog.svelte';
     import ProgramGenerationDialog from '../../lib/components/ProgramGenerationDialog.svelte';
     import ProgramAssignmentCleanupDialog from '../../lib/components/ProgramAssignmentCleanupDialog.svelte';
@@ -36,13 +37,15 @@
     import MidiImportDialog from '../../lib/components/MidiImportDialog.svelte';
     import Tx16wImportDialog from '../../lib/components/Tx16wImportDialog.svelte';
     import MediaExportDialog from '../../lib/components/MediaExportDialog.svelte';
-    import ServerConnectionSettings from '../../lib/components/ServerConnectionSettings.svelte';
+    import SettingsDialog, { type SettingsTab } from '../../lib/components/SettingsDialog.svelte';
     import SfzExportDialog from '../../lib/components/SfzExportDialog.svelte';
     import VolumeActionDialog from '../../lib/components/VolumeActionDialog.svelte';
     import VolumePackageExportDialog from '../../lib/components/VolumePackageExportDialog.svelte';
     import VolumeFloppyExportDialog from '../../lib/components/VolumeFloppyExportDialog.svelte';
     import WaveDataCleanupDialog from '../../lib/components/WaveDataCleanupDialog.svelte';
-    import type { RemoteServerSettingsInput, RemoteServerSettingsView } from '../../lib/serverSettings';
+    import type { ASeriesPreferences } from '../../lib/aSeriesPreferences.svelte';
+    import type { ConnectionActions } from '../connection/actions';
+    import type { InterfaceScaleController } from '../../lib/interfaceScale';
     import type { DirectoryLocation, FileLocation, ImageLocation } from '../../lib/storageLocations';
     import type { CompanionSelection, ImageTransport } from '../../lib/transport';
     import {
@@ -56,6 +59,8 @@
         sourceKind: 'file' | 'directory';
         setLabel: string;
         nextRequiredIndex: number | null;
+        requirements: import('../../lib/transport').NativeDocumentSummary['companions']['requirements'];
+        canSearchNearby: boolean;
         busy: boolean;
         error: string;
     }
@@ -70,13 +75,16 @@
         removeCompanion: (source: ImageLocation) => void;
         attachCompanions: (selection: CompanionSelection) => void;
         cancelCompanions: () => void;
-        hardDiskDirectory: DirectoryLocation | null;
+        create: CreateWorkflow;
+        createDirectory: DirectoryLocation | null;
+        chooseCreateDirectory: () => void;
         finishHardDisk: (file: FileLocation) => void;
-        cancelHardDisk: () => void;
-        connectionSettings: RemoteServerSettingsView | null;
-        saveRemoteConnection: (input: RemoteServerSettingsInput) => Promise<void>;
-        switchToLocalConnection: () => Promise<void>;
-        closeConnectionSettings: () => void;
+        openDeviceRecovery: () => void;
+        settingsTab: SettingsTab | null;
+        preferences: ASeriesPreferences;
+        interfaceScaling: InterfaceScaleController | null;
+        connectionActions: ConnectionActions;
+        closeSettings: () => void;
         mutation: MutationWorkflow;
         packageImport: PackageImportWorkflow;
         floppyImport: FloppyImportWorkflow;
@@ -109,13 +117,16 @@
         removeCompanion,
         attachCompanions,
         cancelCompanions,
-        hardDiskDirectory,
+        create,
+        createDirectory,
+        chooseCreateDirectory,
         finishHardDisk,
-        cancelHardDisk,
-        connectionSettings,
-        saveRemoteConnection,
-        switchToLocalConnection,
-        closeConnectionSettings,
+        openDeviceRecovery,
+        settingsTab,
+        preferences,
+        interfaceScaling,
+        connectionActions,
+        closeSettings,
         mutation,
         packageImport,
         floppyImport,
@@ -152,6 +163,37 @@
         return directChoiceVisible('audio-export', Boolean(request.error));
     }
 
+    function volumePackageDialogVisible(): boolean {
+        const request = volumePackages.request;
+        if (!request || request.busy || request.picking || pickerRequest?.parentDialog === 'volume-package-export')
+            return false;
+        if (request.destinationFlow === 'DIRECT_COMPUTER') {
+            return request.loading || Boolean(request.error) || request.inspection?.exportableCount === 0;
+        }
+        return directChoiceVisible('volume-package-export', Boolean(request.error));
+    }
+
+    function volumeFloppyDialogVisible(): boolean {
+        const request = volumeFloppies.request;
+        if (!request || request.busy || pickerRequest?.parentDialog === 'volume-floppy-export') return false;
+        if (request.destinationFlow === 'DIRECT_COMPUTER') {
+            return !request.loading && (Boolean(request.error) || request.inspection?.exportableCount === 0);
+        }
+        return directChoiceVisible('volume-floppy-export', Boolean(request.error));
+    }
+
+    function mediaExportDialogVisible(): boolean {
+        const request = mediaExports.request;
+        if (!request || request.busy || pickerRequest?.parentDialog === 'media-export') return false;
+        if (request.destinationFlow === 'DIRECT_COMPUTER') {
+            return (
+                !request.loading &&
+                (Boolean(request.error) || Boolean(request.inspection && !request.inspection.canExport))
+            );
+        }
+        return directChoiceVisible('media-export', Boolean(request.error));
+    }
+
     const exportProgressVisibility = new DelayedExportProgressVisibility();
 
     function busyExportOperation(): ExportProgressOperation | null {
@@ -174,6 +216,8 @@
         sourceKind={companionRequest.sourceKind}
         setLabel={companionRequest.setLabel}
         nextRequiredIndex={companionRequest.nextRequiredIndex}
+        requirements={companionRequest.requirements}
+        canSearchNearby={companionRequest.canSearchNearby}
         busy={companionRequest.busy}
         error={companionRequest.error}
         onadd={addCompanion}
@@ -183,20 +227,27 @@
         oncancel={cancelCompanions}
     />
 {/if}
-{#if hardDiskDirectory}
-    <CreateHardDiskImageDialog
+{#if create.visible}
+    <CreateDialog
         {transport}
-        directory={hardDiskDirectory}
+        workflow={create}
+        directory={createDirectory}
+        onbrowse={chooseCreateDirectory}
         onsuccess={finishHardDisk}
-        oncancel={cancelHardDisk}
+        onrecovery={openDeviceRecovery}
     />
 {/if}
-{#if connectionSettings}
-    <ServerConnectionSettings
-        settings={connectionSettings}
-        onsave={saveRemoteConnection}
-        onuselocal={switchToLocalConnection}
-        oncancel={closeConnectionSettings}
+{#if settingsTab}
+    <SettingsDialog
+        {isDesktop}
+        {transport}
+        initialTab={settingsTab}
+        {preferences}
+        {interfaceScaling}
+        loadServerSettings={() => connectionActions.load()}
+        saveRemoteConnection={(input) => connectionActions.saveRemote(input)}
+        switchToLocalConnection={() => connectionActions.useLocal()}
+        onclose={closeSettings}
     />
 {/if}
 {#if mutation.volumeAction}
@@ -235,26 +286,40 @@
     {#key mutation.objectRenameRequest.target.object.key}
         <ObjectRenameDialog
             target={mutation.objectRenameRequest.target}
-            busy={mutation.objectRenameRequest.busy}
-            error={mutation.objectRenameRequest.error}
+            busy={mutation.objectRenameBusy}
+            phase={mutation.objectRenamePhase}
+            canDismiss={mutation.objectRenameCanDismiss}
+            recovery={mutation.objectRenameRecovery}
+            error={mutation.objectRenameError}
+            onrecover={() => void mutation.recoverObjectRename()}
             oncancel={() => mutation.cancelObjectRename()}
             onsubmit={(name) => void mutation.submitObjectRename(name)}
         />
     {/key}
 {/if}
 {#if mutation.sampleBankAssignmentRequest}
-    <AssignSampleBankDialog
-        initialSampleFormat={mutation.sampleBankAssignmentRequest.initialSampleFormat}
-        volumeName={mutation.sampleBankAssignmentRequest.volumeName}
-        sampleCount={mutation.sampleBankAssignmentRequest.samples.length}
-        assignedSampleCount={mutation.sampleBankAssignmentRequest.assignedSampleCount}
-        options={mutation.sampleBankAssignmentRequest.options}
-        blockers={mutation.sampleBankAssignmentRequest.blockers}
-        busy={mutation.sampleBankAssignmentRequest.busy}
-        error={mutation.sampleBankAssignmentRequest.error}
-        oncancel={() => mutation.cancelSampleBankAssignment()}
-        onsubmit={(target) => void mutation.submitSampleBankAssignment(target)}
-    />
+    {#key mutation.sampleBankAssignmentRequest}
+        <AssignSampleBankDialog
+            initialSampleFormat={mutation.sampleBankAssignmentRequest.initialSampleFormat}
+            volumeName={mutation.sampleBankAssignmentRequest.volumeName}
+            sampleCount={mutation.sampleBankAssignmentRequest.samples.length}
+            assignedSampleCount={mutation.sampleBankAssignmentRequest.assignedSampleCount}
+            options={mutation.sampleBankAssignmentRequest.options}
+            blockers={mutation.sampleBankAssignmentRequest.blockers}
+            busy={mutation.sampleBankAssignmentRequest.busy}
+            error={mutation.sampleBankAssignmentRequest.error}
+            capacityAvailable={mutation.sampleBankAssignmentRequest.capacityAvailable}
+            capacityTarget={mutation.sampleBankAssignmentRequest.capacityTarget}
+            capacityStatus={mutation.sampleBankAssignmentRequest.capacityStatus}
+            capacityAdmission={mutation.sampleBankAssignmentRequest.capacityAdmission}
+            capacityError={mutation.sampleBankAssignmentRequest.capacityError}
+            capacityKey={mutation.sampleBankAssignmentRequest.capacityKey}
+            oninspectcapacity={(check, target, options) =>
+                void mutation.inspectSampleBankAssignmentCapacity(check, target, options)}
+            oncancel={() => mutation.cancelSampleBankAssignment()}
+            onsubmit={(target) => void mutation.submitSampleBankAssignment(target)}
+        />
+    {/key}
 {/if}
 {#if floppyImport.request && pickerRequest?.parentDialog !== 'floppy-import'}<FloppyImportDialog
         workflow={floppyImport}
@@ -299,50 +364,7 @@
     />
 {/if}
 {#if packageBatchImport.request && pickerRequest?.parentDialog !== 'package-import' && directChoiceVisible('package-batch-import', packageBatchImport.request.status !== 'choosing' || packageBatchImport.request.items.length > 0 || Boolean(packageBatchImport.request.error))}
-    <PackageBatchImportDialog
-        completion={packageBatchImport.completion}
-        onrecover={() => void packageBatchImport.recoverCompletion()}
-        desktop={isDesktop}
-        canChangeSources={packageBatchImport.request.canChangeSources}
-        items={packageBatchImport.request.items}
-        plan={packageBatchImport.request.plan}
-        destinationStrategy={packageBatchImport.request.destinationStrategy}
-        destinationMode={packageBatchImport.request.destinationMode}
-        destinationPartitionIndex={packageBatchImport.request.destinationPartitionIndex}
-        destinationVolumeName={packageBatchImport.request.destinationVolumeName}
-        partitionOptions={packageBatchImport.partitionOptions()}
-        volumeOptions={packageBatchImport.volumeOptions()}
-        separateVolumesAvailable={packageBatchImport.canUseSeparateVolumes()}
-        volumeNames={packageBatchImport.request.volumeNames}
-        renames={packageBatchImport.request.renames}
-        programSlots={packageBatchImport.request.programSlots}
-        opaqueSequenceActions={packageBatchImport.request.opaqueSequenceActions}
-        hasUnvalidatedChanges={packageBatchImport.request.hasUnvalidatedChanges}
-        status={packageBatchImport.request.status}
-        completedFiles={packageBatchImport.request.completedFiles}
-        totalFiles={packageBatchImport.request.totalFiles}
-        progress={packageBatchImport.request.progress}
-        error={packageBatchImport.request.error}
-        onchooseworkspace={() => void packageBatchImport.chooseWorkspace()}
-        onchooselocal={() => void packageBatchImport.chooseLocal()}
-        ondestinationstrategy={(strategy) => packageBatchImport.setDestinationStrategy(strategy)}
-        ondestinationmode={(mode) => packageBatchImport.setDestinationMode(mode)}
-        ondestinationvolume={(partitionIndex, volumeName) =>
-            packageBatchImport.setExistingVolume(partitionIndex, volumeName)}
-        ondestinationpartition={(partitionIndex) => packageBatchImport.setDestinationPartition(partitionIndex)}
-        ondestinationname={(name) => packageBatchImport.setDestinationVolumeName(name)}
-        onrenamevolume={(itemId, name) => packageBatchImport.renameVolume(itemId, name)}
-        onrename={(itemId, nodeId, name) => packageBatchImport.rename(itemId, nodeId, name)}
-        onprogramslot={(itemId, nodeId, slot) => packageBatchImport.programSlot(itemId, nodeId, slot)}
-        onprogramstart={(placementId, start) => packageBatchImport.programStart(placementId, start)}
-        ontoggleselected={(itemId, selected) => packageBatchImport.setSelected(itemId, selected)}
-        ontoggleall={(selected) => packageBatchImport.setAllSelected(selected)}
-        onopaquesequenceaction={(itemId, nodeId, action) =>
-            packageBatchImport.opaqueSequenceAction(itemId, nodeId, action)}
-        onreplan={() => packageBatchImport.replan()}
-        oncancel={() => void packageBatchImport.close()}
-        onconfirm={() => void packageBatchImport.apply()}
-    />
+    <PackageBatchImportHost desktop={isDesktop} workflow={packageBatchImport} />
 {/if}
 {#if exports.packageRequest && !exports.packageRequest.busy && pickerRequest?.parentDialog !== 'package-export' && !companionRequest && directChoiceVisible('package-export', Boolean(exports.packageRequest.error))}
     <PackageExportDialog
@@ -354,23 +376,27 @@
         oncancel={() => exports.closePackage()}
     />
 {/if}
-{#if volumePackages.request && !volumePackages.request.busy && pickerRequest?.parentDialog !== 'volume-package-export' && directChoiceVisible('volume-package-export', Boolean(volumePackages.request.error))}
+{#if volumePackages.request && volumePackageDialogVisible()}
     <VolumePackageExportDialog
         scopeName={volumePackages.request.scope.name}
         inspection={volumePackages.request.inspection}
         desktop={isDesktop}
+        destinationFlow={volumePackages.request.destinationFlow}
         loading={volumePackages.request.loading}
+        picking={volumePackages.request.picking}
         error={volumePackages.request.error}
         onworkspace={() => void volumePackages.toWorkspace()}
         onlocal={() => void volumePackages.toComputer()}
+        onretry={() => void volumePackages.retryToComputer()}
         oncancel={() => volumePackages.cancel()}
     />
 {/if}
-{#if volumeFloppies.request && !volumeFloppies.request.busy && pickerRequest?.parentDialog !== 'volume-floppy-export' && directChoiceVisible('volume-floppy-export', Boolean(volumeFloppies.request.error))}
+{#if volumeFloppies.request && volumeFloppyDialogVisible()}
     <VolumeFloppyExportDialog
         scopeName={volumeFloppies.request.scope.name}
         inspection={volumeFloppies.request.inspection}
         desktop={isDesktop}
+        destinationFlow={volumeFloppies.request.destinationFlow}
         loading={volumeFloppies.request.loading}
         error={volumeFloppies.request.error}
         onworkspace={() => void volumeFloppies.toWorkspace()}
@@ -404,7 +430,7 @@
         oncancel={() => exports.cancelSequence()}
     />
 {/if}
-{#if mediaExports.request && !mediaExports.request.busy && pickerRequest?.parentDialog !== 'media-export' && directChoiceVisible('media-export', Boolean(mediaExports.request.error))}
+{#if mediaExports.request && mediaExportDialogVisible()}
     <MediaExportDialog
         request={mediaExports.request}
         desktop={isDesktop}
@@ -568,16 +594,20 @@
         oncancel={() => (sequenceImport.request = null)}
     />
 {/if}
-{#if tx16wImport.request}
+{#if tx16wImport.request && pickerRequest?.parentDialog !== 'conversion-destination'}
     <Tx16wImportDialog
         completion={tx16wImport.completion}
         onrecover={() => void tx16wImport.recoverCompletion()}
         request={tx16wImport.request}
-        volumeOptions={tx16wImport.volumeOptions()}
-        ontarget={(target) => void tx16wImport.selectTarget(target)}
+        destinations={tx16wImport.destinations()}
+        ontarget={(target, typing) => void tx16wImport.selectTarget(target, typing)}
+        onbrowse={() => void tx16wImport.browseNativeDestination()}
         onmode={(mode) => void tx16wImport.selectImportMode(mode)}
+        onfidelity={(fidelity) => void tx16wImport.selectFidelity(fidelity)}
+        onsources={(ids) => void tx16wImport.selectSources(ids)}
+        onprepare={() => void tx16wImport.reprepare()}
         onadd={(files) => void tx16wImport.addFiles(files)}
-        onremove={(memberId) => void tx16wImport.removeMember(memberId)}
+        onremove={(memberId) => tx16wImport.removeMember(memberId)}
         onconfirm={() => void tx16wImport.commit()}
         oncancel={() => void tx16wImport.close()}
     />

@@ -5,17 +5,19 @@
     import { provideEditorWidth } from './editorWidth';
     import type { InspectorSelection, ProgramSampleSelectRow } from '../../lib/types';
     import { objectEditors } from './context';
+    import { useDevices } from '../physical-devices/workflow.svelte';
     import { objectEditorAdapter } from './registry';
     import type { ObjectEditorDocument } from './workflow.svelte';
     import SampleEditor from '../devices/a-series/sample/SampleEditor.svelte';
     import ProgramEditor from '../devices/a-series/program/ProgramEditor.svelte';
     import { programTabs } from '../devices/a-series/program/fields';
-    import EditorTabs from '../../lib/components/EditorTabs.svelte';
+    import TabStrip from '../../lib/components/TabStrip.svelte';
     import Icon from '../../lib/components/Icon.svelte';
-    import EditorHeader from '../../lib/components/EditorHeader.svelte';
+    import TabBar from '../../lib/components/TabBar.svelte';
     import { sampleConversionTitle } from '../../lib/sampleFormatLabels';
     import { userFacingMessage } from '../../lib/userFacingMessage';
     import SampleNavigation from '../devices/a-series/sample/SampleNavigation.svelte';
+    import { useLowerZone } from '../lower-zone/context';
     let {
         sessionId,
         selection,
@@ -34,6 +36,8 @@
         fallback?: Snippet;
     } = $props();
     const editors = objectEditors();
+    const devices = useDevices();
+    const lowerZone = useLowerZone();
     const panelId = $props.id();
     let width = $state(0);
     provideEditorWidth(() => Math.max(0, width - 16));
@@ -44,6 +48,8 @@
     let resolved = $state.raw<ObjectEditorDocument | null>(null);
     const editing = $derived(document?.detail && objectEditorAdapter(document.detail) ? document.detail.editing : null);
     const navigation = $derived(editing && editors?.navigation(editing.profile));
+    const activeSessionId = $derived(sessionId);
+    const selectionKind = $derived(selection?.kind ?? null);
     const sampleId = $derived(
         selection?.kind === 'sample' || selection?.kind === 'sample-bank'
             ? selection.item.objectId
@@ -64,11 +70,12 @@
         if (editors) editors.visible = !!navigation;
     });
     onDestroy(() => {
-        if (editors) editors.visible = false;
+        if (editors && !lowerZone?.detached) editors.visible = false;
     });
     $effect(() => {
         const id = sampleId;
-        const session = sessionId;
+        const session = activeSessionId;
+        void devices?.live.capabilityVersion;
         let current = true;
         resolved = null;
         if (!editors || session === null || !id) {
@@ -79,7 +86,7 @@
             return;
         }
         pending = true;
-        message = `Loading ${selection?.kind === 'program' ? 'Program' : 'Sample'} parameters`;
+        message = `Loading ${selectionKind === 'program' ? 'Program' : 'Sample'} parameters`;
         if (editors && session !== null && id)
             void untrack(() => editors.load(session, id))
                 .then((value) => {
@@ -145,9 +152,9 @@
             use:inertEditor={inactive}
             aria-hidden={inactive ? 'true' : undefined}
         >
-            <EditorHeader>
+            <TabBar>
                 {#if editing?.profile === 'a-series/program'}
-                    <EditorTabs
+                    <TabStrip
                         tabs={programTabs}
                         active={navigation.tab}
                         onselect={(id) => navigation.selectTab(id)}
@@ -220,9 +227,19 @@
                                 ><Icon name="save" size={14} /><span class="action-label">Save</span></button
                             >
                         {/if}
+                        {#if lowerZone?.canDetach}
+                            <span class="actions-divider" aria-hidden="true"></span>
+                            <button
+                                class="icon-button detach-button"
+                                type="button"
+                                title="Detach editor to window"
+                                aria-label="Detach editor to window"
+                                onclick={() => lowerZone.detach()}><Icon name="window-detach" size={14} /></button
+                            >
+                        {/if}
                     </div>
                 {/snippet}
-            </EditorHeader>
+            </TabBar>
             {#key document}
                 {#if editing?.profile === 'a-series/program'}
                     <ProgramEditor
@@ -241,7 +258,22 @@
         </div>
         {#if inactive}<div class="transition-status" role="status">{message}</div>{/if}
     {:else if !pending && fallback}{@render fallback()}
-    {:else}<p role="status">{message}</p>{/if}
+    {:else}
+        {#if lowerZone?.canDetach}
+            <TabBar>
+                {#snippet tools()}
+                    <button
+                        class="icon-button detach-button"
+                        type="button"
+                        title="Detach editor to window"
+                        aria-label="Detach editor to window"
+                        onclick={() => lowerZone.detach()}><Icon name="window-detach" size={14} /></button
+                    >
+                {/snippet}
+            </TabBar>
+        {/if}
+        <p role="status">{message}</p>
+    {/if}
 </section>
 
 <style>
@@ -271,7 +303,7 @@
         white-space: nowrap;
         padding: 2px 6px;
         background: var(--color-panel-raised);
-        color: var(--color-text-muted);
+        color: var(--color-text);
     }
     .comparison,
     p {
@@ -306,6 +338,20 @@
     }
     .save {
         border-color: var(--color-accent);
+    }
+    .actions-divider {
+        width: 1px;
+        height: 16px;
+        margin: 0 2px;
+        background: var(--color-border);
+        flex: none;
+    }
+    .detach-button {
+        width: 26px;
+        min-width: 26px;
+        height: var(--density-control);
+        padding: 0;
+        flex: none;
     }
     .compact-icon {
         display: none;

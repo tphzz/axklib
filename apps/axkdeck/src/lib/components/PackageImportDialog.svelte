@@ -122,6 +122,18 @@
         importDestination(destinationMode, destinationPartitionIndex, destinationVolumeName) !== null,
     );
     const canCheckConflicts = $derived(!busy && destinationReady && !!inspection);
+    const needsReview = $derived(
+        status !== 'applying' &&
+            completion.phase !== 'importing' &&
+            (status === 'loading' ||
+                status === 'planning' ||
+                hasUnvalidatedChanges ||
+                !inspection ||
+                !plan ||
+                !destinationReady ||
+                Boolean(error) ||
+                plan.capacity.target !== completion.capacity.target),
+    );
     const footerStatus = $derived(
         completion.message ||
             error ||
@@ -135,7 +147,7 @@
                       ? 'Choose a package'
                       : !destinationReady
                         ? 'Choose a valid destination'
-                        : hasUnvalidatedChanges || !plan
+                        : hasUnvalidatedChanges || !plan || plan.capacity.target !== completion.capacity.target
                           ? 'Review changes before importing'
                           : canImport
                             ? 'Ready to import'
@@ -321,18 +333,21 @@
                     >{['unconfirmed', 'checking'].includes(completion.phase) ? 'Check status' : 'Refresh'}</button
                 >
             {:else if sourceName}
-                <button class="secondary-button" type="button" disabled={!canCheckConflicts} onclick={onreplan}
-                    >Review</button
-                >
-                <button
-                    class="primary-button"
-                    type="button"
-                    disabled={!canImport}
-                    title={importDisabledReason}
-                    onclick={onconfirm}
-                >
-                    Import
-                </button>
+                {#if needsReview}
+                    <button class="primary-button" type="button" disabled={!canCheckConflicts} onclick={onreplan}
+                        >Review to proceed</button
+                    >
+                {:else}
+                    <button
+                        class="primary-button"
+                        type="button"
+                        disabled={!canImport}
+                        title={importDisabledReason}
+                        onclick={onconfirm}
+                    >
+                        Import
+                    </button>
+                {/if}
             {/if}
         </footer>
     </div>

@@ -1,27 +1,31 @@
 use std::ffi::OsString;
-use std::fs::{File, OpenOptions};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use url::{Host, Url};
 
+#[path = "server_sidecar_logs.rs"]
+mod logs;
 #[path = "server_sidecar_runtime.rs"]
 mod runtime;
+#[path = "server_sidecar_shutdown.rs"]
+mod shutdown;
+#[cfg(test)]
+use logs::RotatingLogWriter;
+use logs::{capture_child_logs, join_log_threads};
+use shutdown::{request_shutdown, signal_shutdown};
 
 use crate::startup_diagnostics::{ServerOutcome, StartupDiagnostics, StartupMilestone};
 use runtime::PrivateRuntimeDirectory;
 
 const CONNECTION_SCHEMA_VERSION: u32 = 1;
 const API_VERSION: &str = "v1";
-const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
-const LOG_FILE_SIZE: u64 = 5 * 1024 * 1024;
-const RETAINED_LOG_FILES: usize = 3;
 const ALLOWED_ORIGINS: [&str; 3] = [
     "http://localhost:5173",
     "tauri://localhost",
@@ -29,7 +33,7 @@ const ALLOWED_ORIGINS: [&str; 3] = [
 ];
 
 #[cfg(windows)]
-fn suppress_child_console(command: &mut Command) {
+pub(crate) fn suppress_child_console(command: &mut Command) {
     use std::os::windows::process::CommandExt;
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -37,7 +41,7 @@ fn suppress_child_console(command: &mut Command) {
 }
 
 #[cfg(not(windows))]
-fn suppress_child_console(_command: &mut Command) {}
+pub(crate) fn suppress_child_console(_command: &mut Command) {}
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -108,7 +112,6 @@ pub struct ServerSidecar {
     log_threads: Vec<JoinHandle<()>>,
     _runtime_directory: PrivateRuntimeDirectory,
     connection: FrontendConnection,
-    shutdown_timeout: Duration,
 }
 
 impl ServerSidecar {
@@ -185,7 +188,24 @@ impl ServerSidecar {
         let runtime_directory = PrivateRuntimeDirectory::create(&std::env::temp_dir())?;
         record_startup(startup, StartupMilestone::SidecarStatePrepared);
         let connection_path = runtime_directory.connection_path();
-        let arguments = sidecar_arguments(state_directory, workspace_store, &connection_path);
+        let state_directory_arg = strip_windows_verbatim_prefix(state_directory);
+        let mut arguments =
+            sidecar_arguments(&state_directory_arg, workspace_store, &connection_path);
+        if cfg!(windows) {
+            let directory = binary.parent().ok_or("server binary has no directory")?;
+            let packaged = directory.join("axklib_helper.exe");
+            let helper = if packaged.is_file() {
+                packaged
+            } else {
+                directory.join("../../devices/axklib_helper.exe")
+            };
+            let helper = helper.canonicalize().map_err(|error| {
+                format!("device helper is missing at {}: {error}", helper.display())
+            })?;
+            let helper = strip_windows_verbatim_prefix(&helper);
+            arguments.push("--device-helper".into());
+            arguments.push(helper.into_os_string());
+        }
         let mut command = Command::new(binary);
         command
             .args(arguments)
@@ -244,12 +264,32 @@ impl ServerSidecar {
             log_threads,
             _runtime_directory: runtime_directory,
             connection,
-            shutdown_timeout: SHUTDOWN_TIMEOUT,
         })
     }
 
     pub fn connection(&self) -> &FrontendConnection {
         &self.connection
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(base_directory: &Path, base_url: &str) -> (Self, PathBuf) {
+        let runtime = PrivateRuntimeDirectory::create(base_directory).expect("create test runtime");
+        let runtime_path = runtime
+            .connection_path()
+            .parent()
+            .expect("runtime dir")
+            .to_path_buf();
+        let sidecar = Self {
+            child: Mutex::new(None),
+            log_threads: Vec::new(),
+            _runtime_directory: runtime,
+            connection: FrontendConnection {
+                base_url: base_url.to_owned(),
+                bearer_token: "0123456789abcdef0123456789abcdef".to_owned(),
+                mode: "local".to_owned(),
+            },
+        };
+        (sidecar, runtime_path)
     }
 
     pub fn check_running(&self) -> Result<(), String> {
@@ -288,174 +328,31 @@ fn complete_sidecar_startup(startup: Option<&StartupDiagnostics>, outcome: Serve
 
 impl Drop for ServerSidecar {
     fn drop(&mut self) {
-        if let Ok(mut child) = self.child.lock() {
-            if let Some(mut child) = child.take() {
-                let _ = request_shutdown(&self.connection);
-                let deadline = Instant::now() + self.shutdown_timeout;
-                while Instant::now() < deadline {
-                    if child.try_wait().is_ok_and(|status| status.is_some()) {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(20));
+        if let Ok(mut child) = self.child.lock()
+            && let Some(mut child) = child.take()
+        {
+            let path = self._runtime_directory.connection_path();
+            loop {
+                if child.try_wait().ok().flatten().is_some() {
+                    break;
                 }
-                if child.try_wait().is_ok_and(|status| status.is_none()) {
-                    let _ = child.kill();
+                let signalled = signal_shutdown(&path, &self.connection);
+                let requested = request_shutdown(&self.connection);
+                if signalled.is_ok() || requested.is_ok() {
+                    break;
                 }
-                let _ = child.wait();
+                log::warn!(
+                    "{}",
+                    serde_json::json!({"event":"sidecar_shutdown_pending", "source":"application",
+                        "level":"warning", "message":"graceful shutdown not acknowledged; retaining sidecar ownership and retrying"})
+                );
+                std::thread::sleep(Duration::from_secs(1));
             }
+            // The server cancels queued work and drains any write/restoration.
+            // A timeout must never kill it in the middle of a physical write.
+            let _ = child.wait();
         }
         join_log_threads(std::mem::take(&mut self.log_threads));
-    }
-}
-
-struct RotatingLogWriter {
-    path: PathBuf,
-    file: File,
-    size: u64,
-    maximum_size: u64,
-    retained_files: usize,
-}
-
-impl RotatingLogWriter {
-    fn open(directory: &Path, maximum_size: u64, retained_files: usize) -> Result<Self, String> {
-        std::fs::create_dir_all(directory)
-            .map_err(|error| format!("create sidecar log directory: {error}"))?;
-        let path = directory.join("axklib-server.log");
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-            .map_err(|error| format!("open sidecar log: {error}"))?;
-        let size = file
-            .metadata()
-            .map_err(|error| format!("inspect sidecar log: {error}"))?
-            .len();
-        Ok(Self {
-            path,
-            file,
-            size,
-            maximum_size,
-            retained_files: retained_files.max(1),
-        })
-    }
-
-    fn write_line(&mut self, stream: &str, line: &str) -> Result<(), String> {
-        let timestamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis();
-        let entry = format!("{timestamp} [{stream}] {line}\n");
-        let entry_size = u64::try_from(entry.len()).unwrap_or(u64::MAX);
-        if self.size > 0 && self.size.saturating_add(entry_size) > self.maximum_size {
-            self.rotate()?;
-        }
-        self.file
-            .write_all(entry.as_bytes())
-            .and_then(|()| self.file.flush())
-            .map_err(|error| format!("write sidecar log: {error}"))?;
-        self.size = self.size.saturating_add(entry_size);
-        Ok(())
-    }
-
-    fn rotate(&mut self) -> Result<(), String> {
-        self.file
-            .flush()
-            .map_err(|error| format!("flush sidecar log before rotation: {error}"))?;
-        if self.retained_files > 1 {
-            let _ = std::fs::remove_file(numbered_log_path(&self.path, self.retained_files - 1));
-        }
-        for index in (1..self.retained_files.saturating_sub(1)).rev() {
-            let source = numbered_log_path(&self.path, index);
-            let destination = numbered_log_path(&self.path, index + 1);
-            if !source.exists() {
-                continue;
-            }
-            let _ = std::fs::remove_file(&destination);
-            std::fs::rename(&source, &destination)
-                .map_err(|error| format!("rotate sidecar log archive: {error}"))?;
-        }
-        if self.retained_files > 1 {
-            let destination = numbered_log_path(&self.path, 1);
-            let _ = std::fs::remove_file(&destination);
-            std::fs::rename(&self.path, destination)
-                .map_err(|error| format!("rotate active sidecar log: {error}"))?;
-        } else {
-            std::fs::remove_file(&self.path)
-                .map_err(|error| format!("replace active sidecar log: {error}"))?;
-        }
-        self.file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
-            .map_err(|error| format!("reopen sidecar log: {error}"))?;
-        self.size = 0;
-        Ok(())
-    }
-}
-
-fn numbered_log_path(path: &Path, index: usize) -> PathBuf {
-    let mut filename = path.as_os_str().to_os_string();
-    filename.push(format!(".{index}"));
-    PathBuf::from(filename)
-}
-
-fn capture_child_logs(
-    child: &mut Child,
-    log_directory: &Path,
-) -> Result<Vec<JoinHandle<()>>, String> {
-    let writer = Arc::new(Mutex::new(RotatingLogWriter::open(
-        log_directory,
-        LOG_FILE_SIZE,
-        RETAINED_LOG_FILES,
-    )?));
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "axklib-server stdout pipe is unavailable".to_owned())?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| "axklib-server stderr pipe is unavailable".to_owned())?;
-    Ok(vec![
-        spawn_log_reader("stdout", stdout, Arc::clone(&writer)),
-        spawn_log_reader("stderr", stderr, writer),
-    ])
-}
-
-fn spawn_log_reader<R>(
-    stream: &'static str,
-    reader: R,
-    writer: Arc<Mutex<RotatingLogWriter>>,
-) -> JoinHandle<()>
-where
-    R: Read + Send + 'static,
-{
-    std::thread::spawn(move || {
-        for result in BufReader::new(reader).lines() {
-            let line = match result {
-                Ok(line) => line,
-                Err(error) => {
-                    eprintln!("read axklib-server {stream}: {error}");
-                    break;
-                }
-            };
-            #[cfg(debug_assertions)]
-            if log::log_enabled!(log::Level::Debug) {
-                eprintln!("axklib-server[{stream}]: {line}");
-            }
-            if let Ok(mut writer) = writer.lock() {
-                if let Err(error) = writer.write_line(stream, &line) {
-                    eprintln!("{error}");
-                    break;
-                }
-            }
-        }
-    })
-}
-
-fn join_log_threads(threads: Vec<JoinHandle<()>>) {
-    for thread in threads {
-        let _ = thread.join();
     }
 }
 
@@ -473,18 +370,18 @@ fn require_http_status(response: &[u8], expected: u16, operation: &str) -> Resul
     if status == expected {
         return Ok(());
     }
-    if let Ok(value) = serde_json::from_str::<serde_json::Value>(body) {
-        if let Some(error) = value.get("error") {
-            let message = error.get("message").and_then(serde_json::Value::as_str);
-            let request_id = error.get("requestId").and_then(serde_json::Value::as_str);
-            if let Some(message) = message {
-                return Err(match request_id {
-                    Some(request_id) => format!(
-                        "axklib-server could not {operation}: {message} (request {request_id})"
-                    ),
-                    None => format!("axklib-server could not {operation}: {message}"),
-                });
-            }
+    if let Ok(value) = serde_json::from_str::<serde_json::Value>(body)
+        && let Some(error) = value.get("error")
+    {
+        let message = error.get("message").and_then(serde_json::Value::as_str);
+        let request_id = error.get("requestId").and_then(serde_json::Value::as_str);
+        if let Some(message) = message {
+            return Err(match request_id {
+                Some(request_id) => {
+                    format!("axklib-server could not {operation}: {message} (request {request_id})")
+                }
+                None => format!("axklib-server could not {operation}: {message}"),
+            });
         }
     }
     Err(format!(
@@ -503,37 +400,29 @@ fn prepare_persistent_state_directory(state_directory: &Path) -> Result<(), Stri
     }
     Ok(())
 }
-fn request_shutdown(connection: &FrontendConnection) -> Result<(), String> {
-    let parsed = parse_loopback_endpoint(&connection.base_url, "http", "/api/v1")?;
-    let authority = format!(
-        "127.0.0.1:{}",
-        parsed
-            .port()
-            .ok_or_else(|| "sidecar base URL requires an explicit port".to_owned())?
-    );
-    let mut stream = TcpStream::connect(&authority)
-        .map_err(|error| format!("connect for sidecar shutdown: {error}"))?;
-    stream
-        .set_read_timeout(Some(Duration::from_secs(2)))
-        .map_err(|error| format!("set sidecar shutdown read timeout: {error}"))?;
-    stream
-        .set_write_timeout(Some(Duration::from_secs(2)))
-        .map_err(|error| format!("set sidecar shutdown write timeout: {error}"))?;
-    let request = format!(
-        "POST /api/v1/system/shutdown HTTP/1.1\r\nHost: {authority}\r\nAuthorization: Bearer {}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-        connection.bearer_token
-    );
-    stream
-        .write_all(request.as_bytes())
-        .map_err(|error| format!("write sidecar shutdown request: {error}"))?;
-    let mut response = Vec::new();
-    stream
-        .read_to_end(&mut response)
-        .map_err(|error| format!("read sidecar shutdown response: {error}"))?;
-    if !response.starts_with(b"HTTP/1.1 202 ") {
-        return Err("axklib-server rejected the sidecar shutdown request".to_owned());
+fn normalize_windows_verbatim_str(path: &str) -> String {
+    if let Some(rest) = path.strip_prefix(r"\\?\") {
+        if rest.len() >= 4
+            && rest.as_bytes()[0].eq_ignore_ascii_case(&b'u')
+            && rest.as_bytes()[1].eq_ignore_ascii_case(&b'n')
+            && rest.as_bytes()[2].eq_ignore_ascii_case(&b'c')
+            && rest.as_bytes()[3] == b'\\'
+        {
+            return format!(r"\\{}", &rest[4..]);
+        }
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            return rest.to_owned();
+        }
     }
-    Ok(())
+    path.to_owned()
+}
+
+pub(crate) fn strip_windows_verbatim_prefix(path: &Path) -> PathBuf {
+    match path.to_str() {
+        Some(text) => PathBuf::from(normalize_windows_verbatim_str(text)),
+        None => path.to_path_buf(),
+    }
 }
 
 fn sidecar_arguments(
@@ -544,6 +433,7 @@ fn sidecar_arguments(
     let mut arguments = vec![
         "--port".into(),
         "0".into(),
+        "--enable-devices".into(),
         "--state-directory".into(),
         state_directory.as_os_str().into(),
         "--workspace-store".into(),
@@ -639,7 +529,7 @@ fn validate_connection(
     Ok(())
 }
 
-fn server_binary() -> Option<PathBuf> {
+pub(crate) fn server_binary() -> Option<PathBuf> {
     if let Some(configured) = std::env::var_os("AXKLIB_SERVER_BINARY") {
         let path = PathBuf::from(configured);
         return path.is_file().then_some(path);
@@ -649,12 +539,12 @@ fn server_binary() -> Option<PathBuf> {
     } else {
         "axklib-server"
     };
-    if let Ok(executable) = std::env::current_exe() {
-        if let Some(directory) = executable.parent() {
-            let path = directory.join(filename);
-            if path.is_file() {
-                return Some(path);
-            }
+    if let Ok(executable) = std::env::current_exe()
+        && let Some(directory) = executable.parent()
+    {
+        let path = directory.join(filename);
+        if path.is_file() {
+            return Some(path);
         }
     }
     let development = Path::new(env!("CARGO_MANIFEST_DIR"))

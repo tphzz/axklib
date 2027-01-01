@@ -2,8 +2,10 @@ import type { DirectoryLocation, DirectoryRef, FileLocation, FileRef, ImageLocat
 
 export type PickerMode = 'file' | 'directory' | 'save-file' | 'save-directory' | 'media-source' | 'floppy-source';
 export type PickerParentDialog =
+    | 'create'
     | 'audio-import'
     | 'companion-disks'
+    | 'conversion-destination'
     | 'package-import'
     | 'floppy-import'
     | 'package-export'
@@ -15,10 +17,15 @@ export type PickerParentDialog =
     | 'sequence-export'
     | 'media-export'
     | 'integrity-repair'
-    | 'sequence-import';
-export type PickerSelection = ImageLocation | DirectoryLocation | FileLocation[];
+    | 'sequence-import'
+    | 'convert-with-moss-import'
+    | 'convert-with-moss-export'
+    | 'device-backup'
+    | 'device-write-image';
+export type PickerSelection = ImageLocation | DirectoryLocation | ImageLocation[];
 
 export interface PickerNavigation {
+    purpose?: 'open-source';
     parentDialog?: PickerParentDialog;
     requireWritableDirectory?: boolean;
     initialDirectory?: DirectoryRef | null;
@@ -43,6 +50,21 @@ export class PickerController {
     private pending: PendingPicker | null = null;
 
     constructor(private readonly onChange: (request: PickerRequest | null) => void) {}
+
+    chooseSources(navigation: PickerNavigation = {}): Promise<ImageLocation[] | null> {
+        return this.begin(
+            {
+                mode: 'media-source',
+                title: 'Open',
+                extensions: [],
+                suggestedName: '',
+                multiple: true,
+                ...navigation,
+                purpose: 'open-source',
+            },
+            (selection) => (Array.isArray(selection) ? selection : null),
+        );
+    }
 
     chooseLocation(
         mode: PickerMode,
@@ -70,7 +92,8 @@ export class PickerController {
                 multiple: true,
                 ...navigation,
             },
-            (selection) => (Array.isArray(selection) ? selection : null),
+            (selection) =>
+                Array.isArray(selection) && selection.every((item) => item.kind === 'server-file') ? selection : null,
         );
     }
 
@@ -84,7 +107,14 @@ export class PickerController {
                 multiple: true,
                 ...navigation,
             },
-            (selection) => (Array.isArray(selection) || selection?.kind === 'server-directory' ? selection : null),
+            (selection) =>
+                Array.isArray(selection)
+                    ? selection.every((item) => item.kind === 'server-file')
+                        ? selection
+                        : null
+                    : selection?.kind === 'server-directory'
+                      ? selection
+                      : null,
         );
     }
 

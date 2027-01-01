@@ -8,6 +8,7 @@
 namespace axk::app {
 
 class AlterationJournalStore;
+class ConvertWithMossStagingStore;
 class DownloadArchiveStore;
 class ImageSessionManager;
 
@@ -20,10 +21,10 @@ class ImageSessionManager;
 make_application_registry(const Sandbox &sandbox, UploadStore &uploads,
                           OperationRegistry registry = make_operation_registry(),
                           const axk::MediaBuildLimits &media_limits = {});
-[[nodiscard]] Result<void> bind_session_application_operations(OperationRegistry &registry, const Sandbox &sandbox,
-                                                               UploadStore &uploads, ImageSessionManager &images,
-                                                               AlterationJournalStore &journals,
-                                                               DownloadArchiveStore &downloads,
-                                                               const axk::MediaBuildLimits &media_limits = {});
+[[nodiscard]] Result<void>
+bind_session_application_operations(OperationRegistry &registry, const Sandbox &sandbox, UploadStore &uploads,
+                                    ImageSessionManager &images, AlterationJournalStore &journals,
+                                    DownloadArchiveStore &downloads, const axk::MediaBuildLimits &media_limits = {},
+                                    ConvertWithMossStagingStore *convert_with_moss_staging = nullptr);
 
 } // namespace axk::app

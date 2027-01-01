@@ -63,16 +63,21 @@ window.runSampleEditorRegression = async function () {
     document.querySelector('[aria-label="Undo Sample edit"]').click(); await settle();
     assert(JSON.stringify(tabs()) === cleanTabs, 'undo moves tabs');
     if (location.search.includes('short-stereo')) {
-        const help = document.querySelector('.attribute-help-label[aria-label="Portamento type"]');
-        help.focus(); await settle();
-        assert(document.querySelector('[role=tooltip]')?.textContent.includes('full parameter layout'), 'short-layout conversion is explained on focus');
-        help.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await settle();
-        assert(!document.querySelector('[role=tooltip]'), 'conversion help closes with Escape');
+        assert(!document.querySelector('[aria-label="Portamento type"][role=combobox]').disabled, 'A3000 portamento choices remain available');
+        assert(!document.querySelector('input[aria-label="Portamento rate"]'), 'A3000-only browsing does not expose unsupported portamento editing');
     }
     await page('Map/Out', 'Expansion & Velocity');
     if (location.search.includes('short-stereo')) {
         assert(!document.querySelector('input[aria-label="Detune"]').disabled, 'true stereo supports scalar detune editing');
-        assert(!document.querySelector('input[aria-label="Low crossfade"]').disabled, 'short-layout crossfade is editable through conversion');
+        assert(!document.querySelector('input[aria-label="Low crossfade"]'), 'A3000 crossfade requires explicit conversion');
+        const help = document.querySelector('.attribute-help-label[aria-label="Low crossfade: Unavailable"]');
+        assert(!!help, 'unavailable crossfade has accessible help');
+        if (help) {
+            help.focus(); await settle();
+            assert(document.querySelector('[role=tooltip]')?.textContent.includes('Convert explicitly'), 'format conversion is explained on focus');
+            help.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await settle();
+            assert(!document.querySelector('[role=tooltip]'), 'conversion help closes with Escape');
+        }
     }
     await page('Map/Out', 'Level scaling');
     const scaling = document.querySelector('.breakpoint-graph button');
@@ -132,8 +137,8 @@ window.runSampleEditorRegression = async function () {
     assert(document.querySelector('input[aria-label="Velocity Offset"]'), 'MIDI Set owns Velocity Offset');
     await page('MIDI/CTRL', 'Control');
     assert(document.querySelectorAll('tbody tr').length === 6, 'MIDI controls are not six rows');
-    assert(document.querySelectorAll('[role=combobox]').length === 18, 'MIDI selectors are not all searchable');
-    const controller = document.querySelector('[role=combobox]');
+    assert(document.querySelectorAll('input[role=combobox]').length === 18, 'MIDI selectors are not all searchable');
+    const controller = document.querySelector('input[role=combobox]');
     controller.scrollIntoView({ block: 'nearest' }); await settle();
     controller.click(); await settle();
     const upwards = document.querySelector('[role=listbox]').getBoundingClientRect().bottom <= controller.getBoundingClientRect().top;

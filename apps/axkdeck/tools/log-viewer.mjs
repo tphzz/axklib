@@ -1,3 +1,4 @@
+import { selectValue } from './select-control.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -5,6 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { createServer } from 'vite';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { createServer as createSocketServer } from 'node:net';
 
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE ? pathToFileURL(process.env.PLAYWRIGHT_MODULE).href : 'playwright');
 const output = resolve(process.argv[2] ?? '../../../build/logs/log-viewer/00001/browser');
@@ -76,7 +78,14 @@ try {
             await page.evaluate(() => window.logFixture.append(3));
             await page.getByText('Entry 254:', { exact: false }).waitFor();
             assert.equal(await page.locator('.log-record').count(), 3);
-            await page.getByRole('combobox', { name: 'Minimum level' }).selectOption('warning');
+            await selectValue(page.getByRole('combobox', { name: 'Level', exact: true }), 'warning');
+            const sourceBounds = await page.getByRole('button', { name: 'Sources', exact: true }).boundingBox();
+            const levelBounds = await page.getByRole('combobox', { name: 'Level', exact: true }).boundingBox();
+            assert(sourceBounds.x < levelBounds.x && sourceBounds.y <= levelBounds.y, 'Sources must be leftmost');
+            assert.equal(await page.locator('.log-record').first().locator(':scope > span').first().getAttribute('class'), 'log-time');
+            await page.getByRole('button', { name: 'Sources', exact: true }).click();
+            await page.getByRole('menuitemcheckbox', { name: 'Application', exact: true }).press('Escape');
+            assert.equal(await page.getByRole('button', { name: 'Sources', exact: true }).evaluate((el) => el === document.activeElement), true);
             await page.waitForFunction(() => document.querySelectorAll('.log-record').length === 1);
             await page.getByRole('button', { name: 'Save logs' }).click();
             await page.getByRole('menuitem', { name: 'Save view...' }).press('Enter');
@@ -134,5 +143,12 @@ try {
 } finally {
     clearTimeout(deadline); process.removeListener('SIGINT', onSignal); process.removeListener('SIGTERM', onSignal);
     await stop();
-    await writeFile(resolve(output, 'results.json'), JSON.stringify({ port, serverStopped: true, results }, null, 2) + '\n');
+    if (port) await new Promise((done, reject) => {
+        const socket = createSocketServer(); socket.once('error', reject);
+        socket.listen(port, '127.0.0.1', () => socket.close(error => error ? reject(error) : done()));
+    });
+    await writeFile(resolve(output, 'results.json'), JSON.stringify({ port, serverStopped: true, browserStopped: !browser?.isConnected(), portReleased: !!port, results }, null, 2) + '\n');
 }
+
+// Vite plugins may retain worker handles after their browser and port have closed.
+process.exit(process.exitCode ?? 0);

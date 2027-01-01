@@ -5,11 +5,13 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "axklib/object.hpp"
+#include "axklib/sfs.hpp"
 #include "axklib/volume_capacity.hpp"
 
 namespace axk::detail {
@@ -89,6 +91,29 @@ struct CapacityVolume {
     std::vector<VolumeCapacityReason> issues;
 };
 
+struct ScannedCategorySlot {
+    DirectoryEntryState state{DirectoryEntryState::live};
+    std::string name;
+    std::optional<SfsId> sfs_id;
+    std::optional<CapacityObject> object;
+};
+
+struct ScannedCategory {
+    std::string name;
+    std::vector<ScannedCategorySlot> slots;
+};
+
+struct ScannedCapacityVolume {
+    CapacityVolume volume;
+    std::vector<ScannedCategory> categories;
+};
+
+[[nodiscard]] bool canonical_capacity_path_name(std::string_view name);
+[[nodiscard]] Result<CapacityObject> decode_capacity_object_bytes(std::span<const std::byte> payload);
+[[nodiscard]] Result<ScannedCapacityVolume> scan_volume_capacity_volume(const Container &container,
+                                                                        PartitionIndex partition_index,
+                                                                        SfsId volume_directory,
+                                                                        const CancellationToken &cancellation = {});
 [[nodiscard]] Result<VolumeCapacityReport> analyze_volume_capacity(const CapacityVolume &volume);
 [[nodiscard]] Result<void> replay_native_capacity(const CapacityVolume &volume, VolumeCapacityProfile &profile);
 

@@ -29,6 +29,18 @@ struct JobProgress {
     std::string message;
 };
 
+struct JobOutputLine {
+    std::uint64_t line_number{};
+    JobOutputStream stream{JobOutputStream::stdout_stream};
+    std::string text;
+};
+
+struct JobOutputSnapshot {
+    std::vector<JobOutputLine> lines;
+    std::uint64_t total_line_count{};
+    bool truncated{};
+};
+
 struct JobEvent {
     std::string event_id;
     std::uint64_t sequence{};
@@ -39,6 +51,7 @@ struct JobEvent {
     JobState state{JobState::queued};
     std::uint64_t timestamp_unix_ms{};
     std::optional<JobProgress> progress;
+    std::vector<JobOutputLine> output_lines{};
 };
 
 struct JobSnapshot {
@@ -49,6 +62,7 @@ struct JobSnapshot {
     std::optional<JobProgress> progress;
     std::optional<nlohmann::json> result;
     std::optional<Error> error;
+    std::optional<JobOutputSnapshot> output{};
 };
 
 struct JobRuntimeMetrics {
@@ -95,16 +109,20 @@ class JobManager {
 
     [[nodiscard]] SubscriptionId subscribe(EventSink sink);
     void unsubscribe(SubscriptionId subscription_id) noexcept;
+    // Drains resource admission and workers. In-flight subscriber notifications
+    // can finish afterward and retain the runtime. Call from a non-worker
+    // thread; queued notifications on a submitting thread may reenter it.
     void shutdown() noexcept;
 
   private:
     friend class JobManagerTestAccess;
 
     struct Impl;
-    std::unique_ptr<Impl> impl_;
+    std::shared_ptr<Impl> impl_;
 };
 
 [[nodiscard]] std::string_view job_state_name(JobState state) noexcept;
+[[nodiscard]] std::string_view job_output_stream_name(JobOutputStream stream) noexcept;
 [[nodiscard]] bool is_terminal(JobState state) noexcept;
 
 } // namespace axk::app

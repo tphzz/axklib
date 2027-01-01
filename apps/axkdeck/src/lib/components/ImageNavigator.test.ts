@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 
 import { fireEvent, render, screen, within } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
+import { convertWithMossContextKey, type ConvertWithMossContext } from '../../features/convert-with-moss/state.svelte';
 import { serverFileLocation } from '../storageLocations';
 import ImageNavigator from './ImageNavigator.svelte';
 
@@ -44,11 +45,11 @@ describe('ImageNavigator', () => {
 
         const emptyActions = container.querySelector('.image-empty-actions');
         expect(emptyActions).toBeTruthy();
-        expect(screen.getByRole('button', { name: 'Open image' }).closest('.image-empty-actions')).toBe(emptyActions);
-        expect(screen.getByRole('button', { name: 'Create image' }).closest('.image-empty-actions')).toBe(emptyActions);
+        expect(screen.getByRole('button', { name: 'Open' }).closest('.image-empty-actions')).toBe(emptyActions);
+        expect(screen.getByRole('button', { name: 'Create' }).closest('.image-empty-actions')).toBe(emptyActions);
 
-        await fireEvent.click(screen.getByRole('button', { name: 'Open image' }));
-        await fireEvent.click(screen.getByRole('button', { name: 'Create image' }));
+        await fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+        await fireEvent.click(screen.getByRole('button', { name: 'Create' }));
         expect(onopen).toHaveBeenCalledOnce();
         expect(oncreate).toHaveBeenCalledOnce();
 
@@ -82,10 +83,10 @@ describe('ImageNavigator', () => {
         expect(screen.getByText('Yamaha/images')).toBeTruthy();
         const imageRow = container.querySelector('.active-image');
         expect(imageRow).toBeTruthy();
-        expect(screen.getByRole('button', { name: 'Open another image' }).closest('.active-image')).toBe(imageRow);
+        expect(screen.getByRole('button', { name: 'Open' }).closest('.active-image')).toBe(imageRow);
         expect(screen.getByRole('button', { name: 'Eject image' }).closest('.active-image')).toBe(imageRow);
 
-        await fireEvent.click(screen.getByRole('button', { name: 'Open another image' }));
+        await fireEvent.click(screen.getByRole('button', { name: 'Open' }));
         await fireEvent.click(screen.getByRole('button', { name: 'Eject image' }));
         expect(onopen).toHaveBeenCalledOnce();
         expect(onclose).toHaveBeenCalledOnce();
@@ -95,7 +96,7 @@ describe('ImageNavigator', () => {
         expect(onintegrity).toHaveBeenCalledOnce();
 
         await fireEvent.click(screen.getByRole('button', { name: 'Image options' }));
-        await fireEvent.click(screen.getByRole('menuitem', { name: 'Create new image' }));
+        await fireEvent.click(screen.getByRole('menuitem', { name: 'Create' }));
         expect(oncreate).toHaveBeenCalledOnce();
 
         await fireEvent.click(screen.getByRole('button', { name: 'Image options' }));
@@ -112,7 +113,7 @@ describe('ImageNavigator', () => {
             },
         });
 
-        expect((screen.getByRole('button', { name: 'Open another image' }) as HTMLButtonElement).disabled).toBe(true);
+        expect((screen.getByRole('button', { name: 'Open' }) as HTMLButtonElement).disabled).toBe(true);
         expect((screen.getByRole('button', { name: 'Eject image' }) as HTMLButtonElement).disabled).toBe(true);
         expect((screen.getByRole('button', { name: 'Image options' }) as HTMLButtonElement).disabled).toBe(true);
     });
@@ -724,5 +725,84 @@ describe('ImageNavigator', () => {
         expect(oncontextselect).toHaveBeenCalledOnce();
         expect(screen.queryByRole('menu')).toBeNull();
         expect(screen.queryByRole('menuitem', { name: /Delete/ })).toBeNull();
+    });
+
+    it('closes the volume context menu and invokes onconvert with the selected volume item', async () => {
+        const onconvert = vi.fn();
+        const volume = {
+            id: 'volume-1',
+            name: 'foo',
+            kind: 'volume' as const,
+            partitionIndex: 0,
+            childCount: 0,
+        };
+        render(ImageNavigator, {
+            props: {
+                ...common,
+                image: serverFileLocation({ rootId: 'workspace', relativePath: 'disk.hds' }),
+                items: [volume],
+                onconvert,
+            },
+        });
+
+        await fireEvent.contextMenu(screen.getByRole('button', { name: 'foo [Volume]' }));
+        await fireEvent.click(screen.getByRole('menuitem', { name: 'Convert...' }));
+
+        expect(onconvert).toHaveBeenCalledOnce();
+        expect(onconvert).toHaveBeenCalledWith(volume);
+        expect(screen.queryByRole('menu')).toBeNull();
+    });
+
+    it('invokes ConvertWithMoss import and export with the active tree item before clearing menu state', async () => {
+        const akai = { id: 's1000', label: 'Akai S1000 / S3000', group: 'Akai' };
+        const sfz = { id: 'sfz', label: 'SFZ (.sfz)', group: 'Software & Open' };
+        const startImport = vi.fn();
+        const startTreeExport = vi.fn();
+        const cwmContext: ConvertWithMossContext = {
+            state: {
+                importGroups: [{ group: 'Akai', formats: [akai] }],
+                exportGroups: [{ group: 'Software & Open', formats: [sfz] }],
+            } as unknown as ConvertWithMossContext['state'],
+            isDesktop: true,
+            transport: {} as ConvertWithMossContext['transport'],
+            startImport,
+            startTreeExport,
+            startObjectExport: vi.fn(),
+        };
+        const partition = {
+            id: 'partition-0',
+            name: 'PARTITION 1',
+            kind: 'partition' as const,
+            partitionIndex: 0,
+            childCount: 0,
+        };
+        render(ImageNavigator, {
+            props: {
+                ...common,
+                image: serverFileLocation({ rootId: 'workspace', relativePath: 'disk.hds' }),
+                items: [partition],
+                packageImportEnabled: true,
+                volumePackageExportEnabled: true,
+            },
+            context: new Map([[convertWithMossContextKey, cwmContext]]),
+        });
+
+        await fireEvent.contextMenu(screen.getByRole('button', { name: 'PARTITION 1 [Partition 0]' }));
+        await fireEvent.mouseEnter(screen.getByRole('menuitem', { name: 'Import' }));
+        await fireEvent.mouseEnter(await screen.findByRole('menuitem', { name: 'Import via ConvertWithMoss' }));
+        await fireEvent.mouseEnter(await screen.findByRole('menuitem', { name: 'Akai' }));
+        await fireEvent.click(await screen.findByRole('menuitem', { name: /Akai S1000 \/ S3000/ }));
+
+        expect(startImport).toHaveBeenCalledExactlyOnceWith(akai, partition);
+        expect(screen.queryByRole('menu')).toBeNull();
+
+        await fireEvent.contextMenu(screen.getByRole('button', { name: 'PARTITION 1 [Partition 0]' }));
+        await fireEvent.mouseEnter(screen.getByRole('menuitem', { name: 'Export' }));
+        await fireEvent.mouseEnter(await screen.findByRole('menuitem', { name: 'Export via ConvertWithMoss' }));
+        await fireEvent.mouseEnter(await screen.findByRole('menuitem', { name: 'Software & Open' }));
+        await fireEvent.click(await screen.findByRole('menuitem', { name: /SFZ/ }));
+
+        expect(startTreeExport).toHaveBeenCalledExactlyOnceWith(sfz, partition);
+        expect(screen.queryByRole('menu')).toBeNull();
     });
 });

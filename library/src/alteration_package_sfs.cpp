@@ -10,6 +10,7 @@
 #include <tuple>
 
 #include "axklib/bytes.hpp"
+#include "axklib/catalog_internal.hpp"
 #include "axklib/object.hpp"
 #include "axklib/package_archive.hpp"
 #include "axklib/utf8.hpp"
@@ -262,20 +263,49 @@ class PatchedReader final : public RandomAccessReader {
     [[nodiscard]] std::uint64_t size() const noexcept override { return source_->size(); }
 
     [[nodiscard]] Result<void> read_exact_at(std::uint64_t offset, std::span<std::byte> destination) const override {
-        if (auto read = source_->read_exact_at(offset, destination); !read)
-            return read;
+        if (destination.empty())
+            return {};
+        const auto total_size = source_->size();
+        if (offset > total_size || destination.size() > total_size - offset)
+            return std::unexpected{
+                make_error(ErrorCode::out_of_bounds, ErrorCategory::io, "patched read exceeds source bounds")};
         const auto end = offset + destination.size();
-        for (const auto &patch : patches_) {
-            const auto patch_end = patch.offset + patch.replacement.size();
-            const auto overlap_begin = std::max(offset, patch.offset);
+        // Patches from collect_patches() are sorted by offset and non-overlapping.
+        // Only read unpatched gaps from source_ so fully patched writes avoid source I/O.
+        auto it = std::lower_bound(patches_.begin(), patches_.end(), offset,
+                                   [](const detail::AlterationPatch &patch, std::uint64_t target) {
+                                       return patch.offset + patch.replacement.size() <= target;
+                                   });
+        std::uint64_t cursor = offset;
+        while (it != patches_.end() && it->offset < end) {
+            if (it->offset > cursor) {
+                const auto gap = static_cast<std::size_t>(it->offset - cursor);
+                if (auto read = source_->read_exact_at(
+                        cursor, destination.subspan(static_cast<std::size_t>(cursor - offset), gap));
+                    !read) {
+                    return read;
+                }
+                cursor = it->offset;
+            }
+            const auto patch_end = it->offset + it->replacement.size();
             const auto overlap_end = std::min(end, patch_end);
-            if (overlap_begin >= overlap_end)
-                continue;
-            const auto source_offset = static_cast<std::size_t>(overlap_begin - patch.offset);
-            const auto destination_offset = static_cast<std::size_t>(overlap_begin - offset);
-            const auto count = static_cast<std::size_t>(overlap_end - overlap_begin);
-            std::ranges::copy(std::span{patch.replacement}.subspan(source_offset, count),
-                              destination.begin() + static_cast<std::ptrdiff_t>(destination_offset));
+            if (overlap_end > cursor) {
+                const auto source_offset = static_cast<std::size_t>(cursor - it->offset);
+                const auto destination_offset = static_cast<std::size_t>(cursor - offset);
+                const auto count = static_cast<std::size_t>(overlap_end - cursor);
+                std::ranges::copy(std::span{it->replacement}.subspan(source_offset, count),
+                                  destination.begin() + static_cast<std::ptrdiff_t>(destination_offset));
+                cursor = overlap_end;
+            }
+            ++it;
+        }
+        if (cursor < end) {
+            const auto tail = static_cast<std::size_t>(end - cursor);
+            if (auto read = source_->read_exact_at(
+                    cursor, destination.subspan(static_cast<std::size_t>(cursor - offset), tail));
+                !read) {
+                return read;
+            }
         }
         return {};
     }
@@ -290,16 +320,17 @@ std::shared_ptr<const RandomAccessReader> patched_reader(std::shared_ptr<const R
     return std::make_shared<PatchedReader>(std::move(source), patches);
 }
 
-Result<void> validate_package_result(std::shared_ptr<const RandomAccessReader> reader,
-                                     const std::filesystem::path &source_path,
-                                     std::span<const PortablePackage> packages, const PackageImportPlan &plan,
-                                     const CancellationToken &cancellation) {
-    auto media = open_media(std::move(reader), source_path, cancellation);
-    if (!media)
-        return std::unexpected{media.error()};
-    if (media->kind() != MediaKind::sfs)
-        return std::unexpected{transaction_error("package result is not an SFS image")};
-    auto catalog = build_object_catalog(*media, 64U * 1024U * 1024U, cancellation);
+Result<Container> validate_package_result(std::shared_ptr<const RandomAccessReader> reader,
+                                          const std::filesystem::path &source_path,
+                                          std::span<const PortablePackage> packages, const PackageImportPlan &plan,
+                                          const CancellationToken &cancellation) {
+    OpenOptions options;
+    options.cancellation = cancellation;
+    auto container = open_image(std::move(reader), source_path, options);
+    if (!container)
+        return std::unexpected{container.error()};
+    auto catalog = detail::build_object_catalog(*container, 64U * 1024U * 1024U, cancellation,
+                                                MediaObjectReadMode::decoded_metadata);
     if (!catalog)
         return std::unexpected{catalog.error()};
     for (const auto &preserved : plan.preserved_target_objects) {
@@ -312,14 +343,21 @@ Result<void> validate_package_result(std::shared_ptr<const RandomAccessReader> r
             found->object.header.name != preserved.object_name ||
             found->placement->volume_name != preserved.volume_name ||
             found->placement->category_name != preserved.category_name ||
-            found->placement->entry_name != preserved.entry_name ||
-            package_internal::hex_digest(package_internal::sha256(found->raw_payload)) != preserved.payload_sha256) {
+            found->placement->entry_name != preserved.entry_name) {
+            return std::unexpected{
+                transaction_error("an unrelated opaque target object changed during package import")};
+        }
+        auto payload = container->read_record_data(found->partition, found->sfs_id, 64U * 1024U * 1024U, cancellation);
+        if (!payload)
+            return std::unexpected{payload.error()};
+        if (package_internal::hex_digest(package_internal::sha256(*payload)) != preserved.payload_sha256) {
             return std::unexpected{
                 transaction_error("an unrelated opaque target object changed during package import")};
         }
     }
     const auto graph = build_relationship_graph(*catalog);
     std::map<std::string, const ObjectSnapshot *, std::less<>> actual_by_action;
+    std::map<std::pair<std::uint8_t, std::uint32_t>, std::string> normalized_digests;
     for (const auto &object : plan.objects) {
         std::vector<const ObjectSnapshot *> matches;
         for (const auto &snapshot : catalog->objects) {
@@ -336,10 +374,19 @@ Result<void> validate_package_result(std::shared_ptr<const RandomAccessReader> r
             return std::unexpected{transaction_error("post-write package object does not match "
                                                      "its planned placement")};
         }
-        auto normalized = normalized_payload_digest(matches.front()->raw_payload);
-        if (!normalized)
-            return std::unexpected{normalized.error()};
-        if (*normalized != object.normalized_sha256) {
+        const auto record_key = std::pair{matches.front()->partition.value, matches.front()->sfs_id.value};
+        auto digest_it = normalized_digests.find(record_key);
+        if (digest_it == normalized_digests.end()) {
+            auto payload = container->read_record_data(matches.front()->partition, matches.front()->sfs_id,
+                                                       64U * 1024U * 1024U, cancellation);
+            if (!payload)
+                return std::unexpected{payload.error()};
+            auto normalized = normalized_payload_digest(*payload);
+            if (!normalized)
+                return std::unexpected{normalized.error()};
+            digest_it = normalized_digests.emplace(record_key, std::move(*normalized)).first;
+        }
+        if (digest_it->second != object.normalized_sha256) {
             return std::unexpected{transaction_error("post-write package object changed normalized identity")};
         }
         if (object.target_wave_data_reference_value) {
@@ -425,7 +472,7 @@ Result<void> validate_package_result(std::shared_ptr<const RandomAccessReader> r
             }
         }
     }
-    return {};
+    return container;
 }
 
 Result<void> validate_package_result(const std::filesystem::path &temporary, std::span<const PortablePackage> packages,
@@ -433,7 +480,10 @@ Result<void> validate_package_result(const std::filesystem::path &temporary, std
     auto reader = FileReader::open(temporary);
     if (!reader)
         return std::unexpected{reader.error()};
-    return validate_package_result(std::move(*reader), temporary, packages, plan, cancellation);
+    auto validated = validate_package_result(std::move(*reader), temporary, packages, plan, cancellation);
+    if (!validated)
+        return std::unexpected{validated.error()};
+    return {};
 }
 
 Result<std::string> file_snapshot_id(const std::filesystem::path &path, const CancellationToken &cancellation) {

@@ -1,4 +1,6 @@
 #include "floppy_import_operations.hpp"
+#include "axklib/application/formats/a_series/session_read.hpp"
+#include "axklib/application/image_session_contracts.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -14,9 +16,10 @@
 #include <vector>
 
 #include "axklib/application/secure_random.hpp"
+#include "axklib/conversion/tx16w_to_a_series/source.hpp"
 #include "axklib/floppy_import.hpp"
+#include "axklib/formats/typhoon/document.hpp"
 #include "axklib/su700.hpp"
-#include "axklib/tx16w.hpp"
 #include "content_digest.hpp"
 #include "filesystem_inputs.hpp"
 #include "floppy_import_directories.hpp"
@@ -220,16 +223,20 @@ Result<Json> inspect(const Json &request, const OperationContext &context, const
             logical_bytes += file.size;
         }
         bool recognized = member->yamaha_catalog().has_value();
+        bool native_typhoon = false;
         for (const auto &file : member->files()) {
             if (recognized)
                 break;
-            auto prefix = member->read_file_prefix(file, 12U, context.cancellation);
+            auto prefix = member->read_file_prefix(file, 36U, context.cancellation);
             if (!prefix)
                 return std::unexpected(core_error(prefix.error()));
             recognized = AxkObjectDirectory::recognizes_entry_prefix(*prefix, false);
+            native_typhoon |= !axk::typhoon::item_kind(file.name, *prefix).empty();
         }
         if (recognized) {
             formats.insert("A_SERIES");
+        } else if (native_typhoon) {
+            formats.insert("TYPHOON");
         } else {
             auto su700 = inspect_su700_floppy(*member, context.cancellation);
             if (su700 && su700->status != Su700ImportStatus::unrelated)
@@ -321,7 +328,8 @@ Result<void> bind_floppy_import_operations(OperationRegistry &registry, const Sa
                     const auto identity = parse_session_identity(request);
                     if (!identity)
                         return std::unexpected(identity.error());
-                    auto session = images.begin_read(identity->first, context.owner_id, identity->second);
+                    auto session = axk::app::formats::a_series::SessionReader::acquire(
+                        images, image_document_ref(request), context.owner_id, identity->second);
                     if (!session)
                         return std::unexpected(session.error());
                     if (session->media->kind() != MediaKind::sfs)

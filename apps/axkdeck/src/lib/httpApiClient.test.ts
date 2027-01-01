@@ -212,11 +212,11 @@ describe('AxklibHttpApiClient', () => {
     it('inspects one selected directory as a media source', async () => {
         const fetchMock = vi
             .spyOn(globalThis, 'fetch')
-            .mockResolvedValueOnce(jsonResponse({ data: { mediaSourceKind: 'AXK_OBJECT_DIRECTORY' } }));
+            .mockResolvedValueOnce(jsonResponse({ data: { mediaSourceKind: 'DIRECTORY' } }));
         const client = new AxklibHttpApiClient({ baseUrl: 'http://localhost/api/v1', bearerToken: 'token' });
         const directory = { rootId: 'workspace', relativePath: 'objects' };
 
-        await expect(client.inspectMediaSource(directory)).resolves.toBe('AXK_OBJECT_DIRECTORY');
+        await expect(client.inspectMediaSource(directory)).resolves.toBe('DIRECTORY');
         expect(fetchMock).toHaveBeenCalledWith(
             'http://localhost/api/v1/files/media-source/inspect',
             expect.objectContaining({ body: JSON.stringify({ directory }) }),
@@ -555,6 +555,7 @@ describe('AxklibHttpApiClient', () => {
                 timestampUnixMs: 1,
                 state: 'RUNNING',
                 progress: null,
+                outputLines: [],
                 jobUrl: '/api/v1/jobs/job-1',
             }),
         ],
@@ -569,6 +570,23 @@ describe('AxklibHttpApiClient', () => {
                 timestampUnixMs: 1,
                 state: 'COMPLETED',
                 progress: null,
+                outputLines: [],
+                jobUrl: '/api/v1/jobs/job-1',
+            }),
+        ],
+        [
+            'invalid outputLines stream',
+            JSON.stringify({
+                schemaVersion: '1',
+                eventId: 'event-3',
+                sequence: 1,
+                jobId: 'job-1',
+                operationId: 'create.hds',
+                type: 'output',
+                timestampUnixMs: 1,
+                state: 'RUNNING',
+                progress: null,
+                outputLines: [{ lineNumber: 1, stream: 'INVALID', text: 'bad' }],
                 jobUrl: '/api/v1/jobs/job-1',
             }),
         ],
@@ -592,5 +610,100 @@ describe('AxklibHttpApiClient', () => {
         socket.message(payload);
 
         expect(socket.close).toHaveBeenCalledWith(1002, 'Invalid job event');
+    });
+
+    it('tracks physical device writes via options.trackedImageId when request input omits imageId', async () => {
+        vi.spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce(
+                jsonResponse({
+                    data: {
+                        apiVersion: 'v1',
+                        operations: [
+                            {
+                                id: 'images.package_import',
+                                method: 'POST',
+                                route: '/api/v1/image-session-package-imports',
+                                operationClass: 'WRITE',
+                                implemented: true,
+                            },
+                        ],
+                    },
+                }),
+            )
+            .mockResolvedValueOnce(jsonResponse({ data: { jobId: 'job-usb-1' } }, 202));
+        const client = new AxklibHttpApiClient(
+            { baseUrl: 'http://localhost/api/v1', bearerToken: 'token' },
+            localStorage,
+        );
+        client.deviceWrites.bind('usb-image-1', {
+            kind: 'device',
+            reference: { sessionId: 'dev-1', targetId: 'target-1' },
+            displayName: 'USB Disk',
+        });
+
+        await client.invoke(
+            'images.package_import',
+            { planToken: 'plan-1' },
+            { idempotencyKey: 'idem-usb-1', trackedImageId: 'usb-image-1' },
+        );
+
+        expect(client.deviceWrites.pending()).toEqual([
+            expect.objectContaining({
+                operationId: 'idem-usb-1',
+                operation: 'images.package_import',
+                jobId: 'job-usb-1',
+            }),
+        ]);
+        client.deviceWrites.terminal('job-usb-1');
+    });
+
+    it('reconciles device write tracking on definite HTTP 4xx refusals so subsequent writes stay unblocked', async () => {
+        vi.spyOn(globalThis, 'fetch')
+            .mockResolvedValueOnce(
+                jsonResponse({
+                    data: {
+                        apiVersion: 'v1',
+                        operations: [
+                            {
+                                id: 'images.package_import',
+                                method: 'POST',
+                                route: '/api/v1/image-session-package-imports',
+                                operationClass: 'WRITE',
+                                implemented: true,
+                            },
+                        ],
+                    },
+                }),
+            )
+            .mockResolvedValueOnce(
+                jsonResponse({ error: { code: 'revision_conflict', message: 'Stale revision' } }, 409),
+            )
+            .mockResolvedValueOnce(jsonResponse({ data: { jobId: 'job-usb-2' } }, 202));
+        const client = new AxklibHttpApiClient(
+            { baseUrl: 'http://localhost/api/v1', bearerToken: 'token' },
+            localStorage,
+        );
+        client.deviceWrites.bind('usb-image-1', {
+            kind: 'device',
+            reference: { sessionId: 'dev-1', targetId: 'target-1' },
+            displayName: 'USB Disk',
+        });
+
+        await expect(
+            client.invoke(
+                'images.package_import',
+                { planToken: 'plan-stale' },
+                { idempotencyKey: 'idem-409', trackedImageId: 'usb-image-1' },
+            ),
+        ).rejects.toMatchObject({ code: 'revision_conflict', status: 409 });
+        expect(client.deviceWrites.pending()).toEqual([]);
+
+        await client.invoke(
+            'images.package_import',
+            { planToken: 'plan-fresh' },
+            { idempotencyKey: 'idem-ok', trackedImageId: 'usb-image-1' },
+        );
+        expect(client.deviceWrites.pending()).toHaveLength(1);
+        client.deviceWrites.terminal('job-usb-2');
     });
 });

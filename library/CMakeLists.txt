@@ -1,5 +1,8 @@
 cmake_minimum_required(VERSION 3.22.1...3.28)
 
+# These sources use headers, not C++ modules.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/AxkVcpkgDefaults.cmake")
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
@@ -106,6 +109,7 @@ add_library(
   src/volume_capacity_replay.cpp
   src/volume_capacity_scan.cpp
   src/capacity_admission.cpp
+  src/planned_package_capacity.cpp
   src/capacity_filesystem.cpp
   src/error.cpp
   src/effects.cpp
@@ -181,6 +185,7 @@ add_library(
   src/sfs_files_publication.cpp
   src/sfs_files_state.cpp
   src/sfs_geometry.cpp
+  src/sfs_layout.cpp
   src/sfs_repair.cpp
   src/system_file.cpp
   src/system_file_patch.cpp
@@ -208,8 +213,6 @@ add_library(
   src/system_recording_configuration_write.cpp
   src/system_file_preparation.cpp
   src/system_file_publication.cpp
-  src/tx16w.cpp
-  src/tx16w_a_series.cpp
   src/utf8.cpp
   src/version.cpp
   "${AXK_BUILD_INFO_CPP}"
@@ -222,6 +225,7 @@ target_compile_features(axk_core PUBLIC cxx_std_23)
 if(AXK_BUILD_BENCHMARKS)
   add_executable(axk_workflow_benchmark benchmarks/workflow_benchmark.cpp)
   target_compile_features(axk_workflow_benchmark PRIVATE cxx_std_23)
+  target_include_directories(axk_workflow_benchmark PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/internal")
   target_link_libraries(axk_workflow_benchmark PRIVATE axklib::audio nlohmann_json::nlohmann_json)
   axk_set_project_warnings(axk_workflow_benchmark)
 
@@ -258,6 +262,67 @@ if(WIN32)
   target_link_libraries(axk_core PRIVATE ntdll)
 endif()
 
+add_library(axk_native STATIC src/native/source.cpp src/native/document.cpp src/native/registry.cpp
+                              src/filesystems/fat/view.cpp)
+add_library(axklib::native ALIAS axk_native)
+target_compile_features(axk_native PUBLIC cxx_std_23)
+target_link_libraries(axk_native PUBLIC axklib::core)
+set_target_properties(axk_native PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON
+  VISIBILITY_INLINES_HIDDEN ON CXX_VISIBILITY_PRESET hidden)
+axk_set_project_warnings(axk_native)
+axk_enable_sanitizers(axk_native)
+axk_enable_coverage(axk_native)
+
+add_library(axk_format_a_series STATIC src/formats/a_series/document.cpp src/formats/a_series/floppy_companions.cpp
+                                       src/formats/a_series/native_document.cpp)
+add_library(axklib::format_a_series ALIAS axk_format_a_series)
+target_compile_features(axk_format_a_series PUBLIC cxx_std_23)
+target_include_directories(axk_format_a_series PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/internal")
+target_link_libraries(axk_format_a_series PUBLIC axklib::native)
+set_target_properties(axk_format_a_series PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON
+                      CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+axk_set_project_warnings(axk_format_a_series)
+axk_enable_sanitizers(axk_format_a_series)
+axk_enable_coverage(axk_format_a_series)
+
+add_library(axk_format_tx16w STATIC src/formats/typhoon/wave.cpp src/formats/typhoon/document.cpp
+  src/formats/typhoon/companions.cpp src/formats/typhoon/instrument.cpp src/formats/tx16w/codec.cpp src/formats/tx16w/document.cpp
+                                  src/formats/tx16w/relationships.cpp src/formats/tx16w/dependencies.cpp
+                                  src/formats/tx16w/discovery.cpp src/formats/tx16w/wave_writer.cpp)
+add_library(axklib::format_tx16w ALIAS axk_format_tx16w)
+target_compile_features(axk_format_tx16w PUBLIC cxx_std_23)
+target_include_directories(axk_format_tx16w PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/internal")
+target_link_libraries(axk_format_tx16w PUBLIC axklib::native)
+set_target_properties(axk_format_tx16w PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON
+                       VISIBILITY_INLINES_HIDDEN ON CXX_VISIBILITY_PRESET hidden)
+axk_set_project_warnings(axk_format_tx16w)
+axk_enable_sanitizers(axk_format_tx16w)
+axk_enable_coverage(axk_format_tx16w)
+
+add_library(axk_disk_inspection STATIC src/inspection/disk_inspection.cpp src/inspection/disk_files.cpp
+  src/inspection/sfs_disk_sources.cpp)
+add_library(axklib::disk_inspection ALIAS axk_disk_inspection)
+target_compile_features(axk_disk_inspection PUBLIC cxx_std_23)
+target_include_directories(axk_disk_inspection PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/internal")
+target_link_libraries(axk_disk_inspection PUBLIC axklib::native nlohmann_json::nlohmann_json PRIVATE axklib::format_tx16w axklib::format_a_series)
+set_target_properties(axk_disk_inspection PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON
+                      CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+axk_set_project_warnings(axk_disk_inspection)
+axk_enable_sanitizers(axk_disk_inspection)
+axk_enable_coverage(axk_disk_inspection)
+
+add_library(axk_conversion_tx16w_to_a_series STATIC src/conversion/tx16w_to_a_series/source.cpp
+                                                  src/conversion/tx16w_to_a_series/document.cpp
+                                                  src/conversion/tx16w_to_a_series/plan.cpp)
+add_library(axklib::conversion_tx16w_to_a_series ALIAS axk_conversion_tx16w_to_a_series)
+target_compile_features(axk_conversion_tx16w_to_a_series PUBLIC cxx_std_23)
+target_link_libraries(axk_conversion_tx16w_to_a_series PUBLIC axklib::format_tx16w)
+set_target_properties(axk_conversion_tx16w_to_a_series PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON
+                       VISIBILITY_INLINES_HIDDEN ON CXX_VISIBILITY_PRESET hidden)
+axk_set_project_warnings(axk_conversion_tx16w_to_a_series)
+axk_enable_sanitizers(axk_conversion_tx16w_to_a_series)
+axk_enable_coverage(axk_conversion_tx16w_to_a_series)
+
 add_library(
   axk_audio
   STATIC
@@ -266,8 +331,10 @@ add_library(
   adapters/audio_import.cpp
   adapters/audio_resample_soxr.cpp
   adapters/pcm16_quantizer.cpp
+  adapters/terminal_loop_resample.cpp
   adapters/wav_sampler_metadata.cpp
   src/alteration.cpp
+  src/formats/a_series/authoring/prepare.cpp
   src/alteration_manifest.cpp
   src/alteration_manifest_json.cpp
   src/alteration_manifest_template.cpp
@@ -308,19 +375,20 @@ add_library(
   src/alteration_sequence.cpp
   src/alteration_support.cpp
   src/alteration_record_layout.cpp
-  src/alteration_tx16w.cpp
   src/alteration_validation.cpp
   src/alteration_volume.cpp
   src/deletion.cpp
   src/deletion_contract.cpp
   src/deletion_manifest.cpp
   src/media_build.cpp
+  src/media_bundle_hds.cpp
   src/media_conversion.cpp
   src/media_floppy_set.cpp
   src/media_floppy_archive.cpp
   src/volume_floppy_export.cpp
   src/media_iso9660_layout.cpp
   src/media_format_fat12.cpp
+  src/filesystems/fat/floppy_writer.cpp
   src/media_write_fat12.cpp
   src/media_write_iso9660.cpp
   src/object_write_codec.cpp
@@ -334,6 +402,7 @@ add_library(
   src/sfs_write_codec.cpp
   src/writer.cpp
   src/writer_image.cpp
+  src/writer_sfs_initialization.cpp
   src/writer_manifest_template.cpp
   src/writer_profiles.cpp
 )
@@ -370,6 +439,69 @@ axk_set_project_warnings(axk_audio)
 axk_enable_sanitizers(axk_audio)
 axk_enable_coverage(axk_audio)
 
+add_library(axk_conversion STATIC src/conversion/plan.cpp src/conversion/image_set.cpp src/conversion/image_set_publication.cpp)
+if(WIN32)
+  target_compile_definitions(axk_conversion PRIVATE NOMINMAX)
+endif()
+add_library(axklib::conversion ALIAS axk_conversion)
+target_compile_features(axk_conversion PUBLIC cxx_std_23)
+target_include_directories(axk_conversion PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/internal")
+target_link_libraries(axk_conversion PUBLIC axklib::native nlohmann_json::nlohmann_json)
+set_target_properties(axk_conversion PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON
+                       VISIBILITY_INLINES_HIDDEN ON CXX_VISIBILITY_PRESET hidden)
+axk_set_project_warnings(axk_conversion)
+axk_enable_sanitizers(axk_conversion)
+axk_enable_coverage(axk_conversion)
+
+add_library(axk_profile_tx16w_to_a_series STATIC src/conversion/tx16w_to_a_series/profile.cpp
+  src/conversion/a_series_destination.cpp src/conversion/typhoon_to_a_series.cpp src/conversion/typhoon_instruments.cpp
+                                                 src/conversion/tx16w_to_a_series/selection.cpp)
+add_library(axklib::profile_tx16w_to_a_series ALIAS axk_profile_tx16w_to_a_series)
+target_compile_features(axk_profile_tx16w_to_a_series PUBLIC cxx_std_23)
+target_include_directories(axk_profile_tx16w_to_a_series PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/internal")
+target_link_libraries(axk_profile_tx16w_to_a_series PUBLIC axklib::conversion axklib::conversion_tx16w_to_a_series PRIVATE axklib::audio)
+set_target_properties(axk_profile_tx16w_to_a_series PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON
+  CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+axk_set_project_warnings(axk_profile_tx16w_to_a_series)
+axk_enable_sanitizers(axk_profile_tx16w_to_a_series)
+axk_enable_coverage(axk_profile_tx16w_to_a_series)
+
+add_library(axk_wave_reader_a_series STATIC src/conversion/a_series/wave_reader.cpp)
+add_library(axklib::wave_reader_a_series ALIAS axk_wave_reader_a_series)
+target_link_libraries(axk_wave_reader_a_series PUBLIC axklib::conversion PRIVATE axklib::format_a_series axklib::audio)
+add_library(axk_wave_writer_tx16w STATIC src/conversion/tx16w/wave_mapping.cpp src/conversion/tx16w/wave_disk_writer.cpp)
+add_library(axklib::wave_writer_tx16w ALIAS axk_wave_writer_tx16w)
+target_link_libraries(axk_wave_writer_tx16w PUBLIC axklib::conversion PRIVATE axklib::format_tx16w axklib::audio)
+foreach(target IN ITEMS axk_wave_reader_a_series axk_wave_writer_tx16w)
+  target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/internal")
+  set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON
+    CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+  axk_set_project_warnings(${target})
+  axk_enable_sanitizers(${target})
+  axk_enable_coverage(${target})
+endforeach()
+
+add_library(axk_conversion_profiles STATIC src/conversion/builtin_profiles.cpp)
+add_library(axklib::conversion_profiles ALIAS axk_conversion_profiles)
+target_link_libraries(axk_conversion_profiles PUBLIC axklib::conversion PRIVATE axklib::profile_tx16w_to_a_series
+  axklib::wave_reader_a_series axklib::wave_writer_tx16w)
+set_target_properties(axk_conversion_profiles PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON
+  CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+axk_set_project_warnings(axk_conversion_profiles)
+axk_enable_sanitizers(axk_conversion_profiles)
+axk_enable_coverage(axk_conversion_profiles)
+
+add_library(axk_conversion_files STATIC src/conversion/file_sources.cpp src/conversion/file_plan.cpp)
+add_library(axklib::conversion_files ALIAS axk_conversion_files)
+target_compile_features(axk_conversion_files PUBLIC cxx_std_23)
+target_include_directories(axk_conversion_files PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/internal")
+target_link_libraries(axk_conversion_files PUBLIC axklib::conversion_profiles PRIVATE axklib::disk_inspection axklib::format_tx16w axklib::audio)
+set_target_properties(axk_conversion_files PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON
+  CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+axk_set_project_warnings(axk_conversion_files)
+axk_enable_sanitizers(axk_conversion_files)
+axk_enable_coverage(axk_conversion_files)
+
 include(cmake/AxkHeaderSelfContainment.cmake)
 file(GLOB_RECURSE AXK_LIBRARY_PUBLIC_HEADERS CONFIGURE_DEPENDS
      "${CMAKE_CURRENT_SOURCE_DIR}/include/axklib/*.hpp")
@@ -380,7 +512,7 @@ axk_add_header_self_containment_target(
   INCLUDE_DIRECTORIES
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${CMAKE_CURRENT_BINARY_DIR}/generated/include"
-  LINK_LIBRARIES axklib::audio
+  LINK_LIBRARIES axklib::audio axklib::conversion
 )
 
 if(AXK_BUILD_SHARED_SDK)
@@ -389,6 +521,8 @@ if(AXK_BUILD_SHARED_SDK)
     src/sdk.cpp
     src/sdk_image.cpp
     src/sdk_package.cpp
+    src/sdk_conversion.cpp
+    src/sdk_source_set.cpp
     src/sdk_writer.cpp
   )
   add_library(axklib::axklib ALIAS axklib_shared)
@@ -402,7 +536,10 @@ if(AXK_BUILD_SHARED_SDK)
       $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/generated/include>
       $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
   )
-  target_link_libraries(axklib_shared PRIVATE axklib::audio)
+  target_link_libraries(axklib_shared PRIVATE axklib::audio axklib::format_a_series axklib::conversion_files axklib::disk_inspection)
+  if(NOT AXK_BUILD_DEVICES)
+    target_sources(axklib_shared PRIVATE src/sdk_devices_stub.cpp)
+  endif()
   if(APPLE)
     set(_axk_macos_exports "${CMAKE_CURRENT_BINARY_DIR}/axklib-macos-exports.txt")
     file(WRITE "${_axk_macos_exports}" "__Z*3axk*\n")
@@ -433,10 +570,13 @@ if(AXK_BUILD_SHARED_SDK)
   # every installed SDK header is consumable as C++17.
   add_library(axk_sdk_header_tests OBJECT
     tests/sdk_header_test.cpp
+    tests/sdk_devices_header_test.cpp
     tests/sdk_result_header_test.cpp
     tests/sdk_export_header_test.cpp
     tests/sdk_build_info_header_test.cpp
     tests/sdk_version_header_test.cpp
+    tests/sdk_conversion_header_test.cpp
+    tests/sdk_source_set_header_test.cpp
   )
   target_compile_features(axk_sdk_header_tests PRIVATE cxx_std_17)
   target_include_directories(axk_sdk_header_tests PRIVATE
@@ -616,6 +756,7 @@ if(BUILD_TESTING)
     tests/hardening_test.cpp
     tests/media_a3k_archive_test.cpp
     tests/media_fat12_test.cpp
+    tests/fat_floppy_writer_test.cpp
     tests/media_object_directory_set_test.cpp
     tests/su700_test.cpp
     tests/media_ex5_test.cpp
@@ -624,6 +765,7 @@ if(BUILD_TESTING)
     tests/media_semantics_test.cpp
     tests/media_conversion_test.cpp
     tests/media_floppy_catalog_test.cpp
+    tests/floppy_companions_test.cpp
     tests/media_yamaha_test.cpp
     tests/object_test.cpp
     tests/prog_codec_test.cpp
@@ -666,11 +808,11 @@ if(BUILD_TESTING)
     tests/system_registered_sample_write_test.cpp
     tests/system_file_write_test.cpp
     tests/sample_parameter_decode_test.cpp
-    tests/tx16w_test.cpp
-    tests/utf8_test.cpp
+        tests/utf8_test.cpp
     tests/native_contract_test.cpp
     tests/version_test.cpp
     tests/writer_test.cpp
+    tests/hds_initialization_test.cpp
     tests/hds_capacity_test.cpp
     tests/partition_name_test.cpp
     tests/fresh_object_graph_test.cpp
@@ -702,8 +844,11 @@ if(BUILD_TESTING)
   )
   target_link_libraries(
     axk_core_tests
-    PRIVATE axklib::audio axk_test_support GTest::gtest_main SndFile::sndfile
+    PRIVATE axklib::audio axklib::format_a_series axk_test_support GTest::gtest_main SndFile::sndfile
   )
+  if(WIN32)
+    target_compile_definitions(axk_core_tests PRIVATE NOMINMAX _WIN32_WINNT=0x0A00)
+  endif()
   if(UNIX)
     find_program(AXK_TEST_ISOINFO NAMES isoinfo)
     find_program(AXK_TEST_XORRISO NAMES xorriso)
@@ -722,12 +867,38 @@ if(BUILD_TESTING)
   axk_enable_sanitizers(axk_core_tests)
   axk_enable_coverage(axk_core_tests)
   gtest_discover_tests(axk_core_tests DISCOVERY_TIMEOUT 30)
+  add_executable(axk_conversion_tests tests/tx16w_test.cpp tests/tx16w_wave_writer_test.cpp tests/conversion/plan_test.cpp tests/conversion/tx16w_document_test.cpp tests/conversion/file_plan_test.cpp tests/conversion/tx16w_wave_mapping_test.cpp tests/conversion/tx16w_timbre_mapping_test.cpp tests/conversion/tx16w_piano_touch_test.cpp tests/conversion/tx16w_stereo_octave_test.cpp)
+  target_include_directories(axk_conversion_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/internal")
+  target_link_libraries(axk_conversion_tests PRIVATE axklib::profile_tx16w_to_a_series axklib::conversion_files axklib::audio GTest::gtest_main)
+  if(TARGET axklib::axklib)
+    target_link_libraries(axk_conversion_tests PRIVATE axklib::axklib)
+    target_compile_definitions(axk_conversion_tests PRIVATE AXK_TEST_SHARED_SDK=1)
+    if(WIN32)
+      add_custom_command(TARGET axk_conversion_tests POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy -t "$<TARGET_FILE_DIR:axk_conversion_tests>" "$<TARGET_RUNTIME_DLLS:axk_conversion_tests>"
+        COMMAND_EXPAND_LISTS)
+    endif()
+  endif()
+  axk_set_project_warnings(axk_conversion_tests)
+  axk_enable_sanitizers(axk_conversion_tests)
+  axk_enable_coverage(axk_conversion_tests)
+  gtest_discover_tests(axk_conversion_tests DISCOVERY_TIMEOUT 30)
   add_executable(axk_core_reader_tests tests/core_reader_test.cpp)
   target_link_libraries(axk_core_reader_tests PRIVATE axklib::core GTest::gtest_main)
   axk_set_project_warnings(axk_core_reader_tests)
   axk_enable_sanitizers(axk_core_reader_tests)
   axk_enable_coverage(axk_core_reader_tests)
   gtest_discover_tests(axk_core_reader_tests DISCOVERY_TIMEOUT 30)
+  add_executable(axk_native_tests tests/native/source_test.cpp tests/native/registry_test.cpp tests/native/disk_inspection_test.cpp
+                                 tests/native/a_series_document_test.cpp
+                                 tests/native/tx16w_document_test.cpp tests/native/tx16w_performance_test.cpp
+                                 tests/typhoon_wave_test.cpp tests/native/typhoon_document_test.cpp)
+  target_compile_features(axk_native_tests PRIVATE cxx_std_23)
+  target_link_libraries(axk_native_tests PRIVATE axklib::native axklib::disk_inspection axklib::format_tx16w axklib::format_a_series GTest::gtest_main)
+  axk_set_project_warnings(axk_native_tests)
+  axk_enable_sanitizers(axk_native_tests)
+  axk_enable_coverage(axk_native_tests)
+  gtest_discover_tests(axk_native_tests DISCOVERY_TIMEOUT 30)
   add_executable(axk_effect_dump tests/effect_dump.cpp)
   target_compile_features(axk_effect_dump PRIVATE cxx_std_23)
   target_link_libraries(axk_effect_dump PRIVATE axklib::core nlohmann_json::nlohmann_json)
@@ -808,6 +979,7 @@ if(BUILD_TESTING)
         "-DAXK_TEST_FIXTURE=${AXK_REPOSITORY_ROOT}/tests/fixtures/images/sampler-authored/HD00_512_single_sbnk_authored.hds"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunConsumerTest.cmake"
     )
+    set_tests_properties(Package.ExternalConsumer PROPERTIES FIXTURES_SETUP axk_installed_sdk)
   endif()
 endif()
 

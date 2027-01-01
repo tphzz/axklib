@@ -305,4 +305,26 @@ describe('shared keyboard mapping view', () => {
         await fireEvent.pointerDown(document.body);
         expect(view.queryByRole('menu')).toBeNull();
     });
+    it('keeps the drag readout clipped inside plot-content for right-edge zones', async () => {
+        const edge = { low: 108, high: 127, velocityLow: 0, velocityHigh: 127 };
+        const { view } = setup({
+            mode: 'mapping',
+            zones: [{ ...edge, id: 'edge', label: 'Korg M1 7', selected: true }],
+            limits: edge,
+        });
+        const plot = view.container.querySelector('.plot')!;
+        vi.spyOn(plot, 'getBoundingClientRect').mockReturnValue({ width: 640, height: 220 } as DOMRect);
+        const handle = view.getByRole('button', { name: 'Low key limit' });
+        handle.setPointerCapture = vi.fn();
+        handle.hasPointerCapture = () => false;
+        const down = new Event('pointerdown', { bubbles: true });
+        Object.assign(down, { pointerId: 1, clientX: 540, clientY: 110, button: 0 });
+        await fireEvent(handle, down);
+        const readout = view.container.querySelector('[data-drag-readout]');
+        expect(readout).not.toBeNull();
+        expect(readout?.closest('.plot-content')).not.toBeNull();
+        const up = new Event('pointerup', { bubbles: true });
+        Object.assign(up, { pointerId: 1, clientX: 540, clientY: 110, button: 0 });
+        await fireEvent(handle, up);
+    });
 });

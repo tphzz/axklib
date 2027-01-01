@@ -91,6 +91,9 @@ its bounds depend on backing PCM. Its JSON shape is
 every source and end at or before frame `16777216`. Fresh audio-backed Samples
 default to the imported PCM span, excluding generated guard frames. Insertion
 into an existing image defaults to the current Wave Data playback window.
+When a newly written forward loop is at least four frames long and ends at
+the end of the Wave Data, its four trailing guard frames copy the start of
+the loop. They are outside the playable window and do not extend the loop.
 
 An explicit window updates both stored start/length lanes and derived endpoints,
 without trimming or changing PCM. Explicit loop coordinates remain absolute and

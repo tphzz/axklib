@@ -17,6 +17,8 @@
 
 #include "archive_download_budget.hpp"
 #include "axklib/application/alteration_journal.hpp"
+#include "axklib/application/conversions.hpp"
+#include "axklib/application/convert_with_moss_service.hpp"
 #include "axklib/application/download_archives.hpp"
 #include "axklib/application/image_sessions.hpp"
 #include "axklib/application/jobs.hpp"
@@ -27,9 +29,11 @@
 #include "axklib/server/event_delivery_budget.hpp"
 #include "axklib/server/event_dispatcher.hpp"
 #include "axklib/server/event_tickets.hpp"
+#include "axklib/server/external_tools.hpp"
 #include "axklib/server/request_validation.hpp"
 #include "axklib/server/telemetry.hpp"
 #include "axklib/server/workspaces.hpp"
+#include "diagnostic_log.hpp"
 #include "transport.hpp"
 
 namespace axk::server::detail {
@@ -38,7 +42,9 @@ using Json = nlohmann::json;
 
 class ServerApplication {
   public:
-    ServerApplication(Config config, app::OperationRegistry registry, WorkspaceStore workspaces);
+    ServerApplication(Config config, app::OperationRegistry registry, WorkspaceStore workspaces,
+                      ExternalToolsStore external_tools, app::ConfigureSessionFormats &configure_formats,
+                      conversion::Registry profiles);
     ~ServerApplication();
 
     app::Result<int> run();
@@ -48,7 +54,10 @@ class ServerApplication {
                                                    app::UploadStore &uploads, app::ImageSessionManager &images,
                                                    app::AlterationJournalStore &journals,
                                                    app::DownloadArchiveStore &downloads,
-                                                   const MediaBuildLimits &media_limits);
+                                                   const MediaBuildLimits &media_limits,
+                                                   app::DeviceSessionManager &devices, bool allow_local_device_paths,
+                                                   app::ConvertWithMossStagingStore &convert_with_moss_staging,
+                                                   app::ConvertWithMossRuntimeProvider convert_with_moss_runtime);
 
     struct EventClient {
         EventClient(std::size_t maximum_events, std::uint64_t maximum_bytes)
@@ -71,7 +80,7 @@ class ServerApplication {
     bool origin_allowed(const crow::request &request) const;
     void audit(std::string_view id, std::string_view action, std::string_view outcome,
                std::string_view principal_id = {}, std::string_view resource_type = {},
-               std::string_view resource_id = {}) const;
+               std::string_view resource_id = {}, std::string_view level = {}) const;
     std::optional<crow::response> guard(const crow::request &request, std::string_view id) const;
     crow::response preflight_response(const crow::request &request) const;
     crow::response capability_response(const crow::request &request) const;
@@ -95,21 +104,30 @@ class ServerApplication {
     crow::response delete_entry_response(const crow::request &request);
 
     Json image_summary_json(const app::ImageSessionSummary &summary) const;
-    crow::response attach_companions_response(const crow::request &request, const std::string &image_id);
+    crow::response image_documents_response(const crow::request &request, const std::string &image_id);
+    crow::response image_document_response(const crow::request &request, const std::string &image_id,
+                                           const std::string &document_id);
+    crow::response attach_companions_response(const crow::request &request, const std::string &image_id,
+                                              const std::string &document_id);
     crow::response image_response(const crow::request &request, const std::string &image_id);
     template <typename Item, typename Loader, typename Serializer>
     crow::response image_page_response(const crow::request &request, const std::string &image_id, Loader loader,
                                        Serializer serializer);
-    crow::response image_content_response(const crow::request &request, const std::string &image_id);
+    crow::response image_content_response(const crow::request &request, const std::string &image_id,
+                                          const std::string &document_id);
     crow::response image_filesystem_response(const crow::request &request, const std::string &image_id);
-    crow::response image_objects_response(const crow::request &request, const std::string &image_id);
+    crow::response image_objects_response(const crow::request &request, const std::string &image_id,
+                                          const std::string &document_id);
     crow::response image_object_response(const crow::request &request, const std::string &image_id,
-                                         const std::string &object_id);
-    crow::response image_relationships_response(const crow::request &request, const std::string &image_id);
-    crow::response image_system_program_contexts_response(const crow::request &request, const std::string &image_id);
-    crow::response image_allocation_map_response(const crow::request &request, const std::string &image_id);
-    crow::response image_validation_response(const crow::request &request, const std::string &image_id);
-    crow::response image_preview_response(const crow::request &request, const std::string &image_id);
+                                         const std::string &document_id, const std::string &object_id);
+    crow::response image_relationships_response(const crow::request &request, const std::string &image_id,
+                                                const std::string &document_id);
+    crow::response image_system_program_contexts_response(const crow::request &request, const std::string &image_id,
+                                                          const std::string &document_id);
+    crow::response image_allocation_map_response(const crow::request &request, const std::string &image_id,
+                                                 const std::string &member_id);
+    crow::response image_validation_response(const crow::request &request, const std::string &image_id,
+                                             const std::string &document_id);
     crow::response audition_content_response(const crow::request &request, const std::string &audition_id);
     crow::response audition_delete_response(const crow::request &request, const std::string &audition_id);
 
@@ -126,30 +144,44 @@ class ServerApplication {
     crow::response job_response(const crow::request &request, const std::string &job_id);
     crow::response job_events_response(const crow::request &request, const std::string &job_id) const;
     crow::response event_ticket_response(const crow::request &request);
+    crow::response conversion_response(const crow::request &request, const std::string &plan_id, bool execute);
     void broadcast(const app::JobEvent &event);
 
     crow::response health_ready_response(const crow::request &request);
     crow::response metrics_response(const crow::request &request);
     crow::response shutdown_response(const crow::request &request);
+    crow::response diagnostic_capture_response(const crow::request &request);
+    std::function<void(const Json &)> operation_diagnostic_sink() const;
     crow::response openapi_response(const crow::request &request);
+    bool external_tools_configuration_editable() const noexcept;
+    Json convert_with_moss_snapshot_json(const ConvertWithMossSnapshot &snapshot) const;
+    crow::response convert_with_moss_settings_response(const crow::request &request);
+    crow::response convert_with_moss_refresh_response(const crow::request &request);
+    crow::response convert_with_moss_release_staged_response(const crow::request &request,
+                                                             const std::string &staged_import_id);
 
     void register_infrastructure_routes();
     void register_event_route();
     void register_operation_routes();
 
     Config config_;
+    mutable DiagnosticLog diagnostics_;
     WorkspaceStore workspaces_;
+    ExternalToolsStore external_tools_;
+    app::ConvertWithMossStagingStore convert_with_moss_staging_;
     app::Sandbox sandbox_;
     app::PathReservationCoordinator path_reservations_;
     app::UploadStore uploads_;
     app::DownloadArchiveStore download_archives_;
     ArchiveDownloadBudget archive_download_budget_;
     app::AlterationJournalStore alteration_journals_;
+    app::DeviceSessionManager devices_;
     app::ImageSessionManager images_;
     app::OperationRegistry registry_;
     Json openapi_document_;
     OpenApiValidator openapi_validator_;
     app::JobManager jobs_;
+    app::ConversionService conversions_;
     EventTicketStore event_tickets_;
     EventDispatcher event_dispatcher_;
     RequestTelemetry request_telemetry_;

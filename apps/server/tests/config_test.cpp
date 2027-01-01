@@ -1,11 +1,15 @@
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <random>
 #include <string>
+#include <string_view>
 
 #include <gtest/gtest.h>
 
@@ -15,10 +19,18 @@
 
 namespace {
 
+std::filesystem::path unique_temp_path(std::string_view prefix, std::string_view suffix = {}) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)) + std::string{suffix});
+}
+
 class TemporaryConfigFile {
   public:
     explicit TemporaryConfigFile(std::string_view document)
-        : path_(std::filesystem::temp_directory_path() / "axklib-server-config-test.json") {
+        : path_(unique_temp_path("axklib-server-config-test", ".json")) {
         std::ofstream output{path_, std::ios::binary | std::ios::trunc};
         output << document;
     }
@@ -140,6 +152,21 @@ TEST(ServerConfig, GeneratesSidecarTokenWithoutPuttingASecretInProcessArguments)
     EXPECT_NE(parsed->config.bearer_token, "inherited-token-must-not-be-used");
     EXPECT_TRUE(std::ranges::all_of(parsed->config.bearer_token,
                                     [](unsigned char character) { return std::isxdigit(character) != 0; }));
+}
+
+TEST(ServerConfig, DeviceAccessRequiresAnExplicitDesktopOwnerAndPrivateState) {
+    axk::server::Config config;
+    EXPECT_FALSE(config.enable_devices);
+    config.enable_devices = true;
+    EXPECT_FALSE(axk::server::validate_config(config));
+    config.connection_file = std::filesystem::temp_directory_path() / "connection.json";
+    config.parent_process_id = 4242U;
+    EXPECT_FALSE(axk::server::validate_config(config));
+    config.state_directory = std::filesystem::temp_directory_path() / "private-state";
+    config.bearer_token = "0123456789abcdef0123456789abcdef";
+    EXPECT_TRUE(axk::server::validate_config(config));
+    config.bind_address = "0.0.0.0";
+    EXPECT_FALSE(axk::server::validate_config(config));
 }
 
 TEST(ServerConfig, RejectsExplicitConfigInSidecarMode) {
@@ -455,5 +482,78 @@ TEST(ServerConfig, RejectsInsecureRemoteOverrideInSidecarMode) {
     ASSERT_FALSE(parsed);
     EXPECT_NE(parsed.error().message.find("--allow-insecure-remote-http"), std::string::npos);
 }
+
+TEST(ServerConfig, RejectsPersistentMetadataInsideDisposableDownloadCache) {
+    axk::server::Config config;
+    config.bearer_token = "0123456789abcdef";
+    config.state_directory = unique_temp_path("axklib-cache-overlap-test");
+    config.workspace_store = config.state_directory / "download-archives/workspaces.json";
+
+    const auto rejected = axk::server::validate_config(config);
+    ASSERT_FALSE(rejected);
+    EXPECT_NE(rejected.error().message.find("download cache"), std::string::npos);
+}
+
+TEST(ServerConfig, RejectsConnectionMetadataInsideDisposableDownloadCache) {
+    axk::server::Config config;
+    config.bearer_token = "0123456789abcdef";
+    config.state_directory = unique_temp_path("axklib-cache-overlap-test");
+    config.connection_file = config.state_directory / "download-archives/connection.json";
+
+    const auto rejected = axk::server::validate_config(config);
+    ASSERT_FALSE(rejected);
+    EXPECT_NE(rejected.error().message.find("download cache"), std::string::npos);
+}
+
+class DownloadCacheConfigTest : public testing::Test {
+  protected:
+    void SetUp() override {
+        root_ = unique_temp_path("axklib-cache-paths");
+        std::filesystem::create_directories(root_ / "state/download-archives");
+        config_.bearer_token = "0123456789abcdef";
+        config_.state_directory = root_ / "state";
+    }
+    void TearDown() override { std::filesystem::remove_all(root_); }
+    std::filesystem::path root_;
+    axk::server::Config config_;
+};
+
+TEST_F(DownloadCacheConfigTest, AllowsSiblingMetadataWithoutChangingIt) {
+    config_.workspace_store = root_ / "state/download-archives-sibling.json";
+    std::ofstream{config_.workspace_store} << "keep";
+    ASSERT_TRUE(axk::server::validate_config(config_));
+    EXPECT_EQ(std::filesystem::file_size(config_.workspace_store), 4U);
+}
+
+#if !defined(_WIN32)
+TEST_F(DownloadCacheConfigTest, RejectsMetadataReachedThroughACacheAlias) {
+    const auto cache = root_ / "state/download-archives";
+    std::ofstream{cache / "metadata.json"} << "keep";
+    std::filesystem::create_directory_symlink(cache, root_ / "alias");
+    config_.workspace_store = root_ / "alias/metadata.json";
+    const auto rejected = axk::server::validate_config(config_);
+    ASSERT_FALSE(rejected);
+    EXPECT_NE(rejected.error().message.find("download cache"), std::string::npos);
+    EXPECT_EQ(std::filesystem::file_size(cache / "metadata.json"), 4U);
+    EXPECT_FALSE(std::filesystem::exists(cache / ".metadata.json.owner.lock"));
+}
+
+TEST_F(DownloadCacheConfigTest, RejectsDerivedConnectionControlAliasesInsideTheCache) {
+    const auto sentinel = root_ / "state/download-archives/control";
+    std::ofstream{sentinel} << "keep";
+    config_.connection_file = root_ / "connection.json";
+    std::filesystem::create_symlink(sentinel, root_ / "connection.shutdown");
+    EXPECT_FALSE(axk::server::validate_config(config_));
+    EXPECT_EQ(std::filesystem::file_size(sentinel), 4U);
+}
+
+TEST_F(DownloadCacheConfigTest, RejectsUnresolvableMetadataWithoutLexicalFallback) {
+    std::filesystem::create_symlink(root_ / "loop", root_ / "loop");
+    config_.workspace_store = root_ / "loop/metadata.json";
+    const auto rejected = axk::server::validate_config(config_);
+    ASSERT_FALSE(rejected);
+    EXPECT_NE(rejected.error().message.find("cannot be resolved"), std::string::npos);
+}
+#endif
 
 } // namespace

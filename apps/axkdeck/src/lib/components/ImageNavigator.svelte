@@ -1,9 +1,11 @@
 <script lang="ts">
+    import StructureNavigation from './StructureNavigation.svelte';
+    import { useConvertWithMoss } from '../../features/convert-with-moss/state.svelte';
+    import type { ConvertWithMossFormatDescriptor } from '../convertWithMoss';
     import type { ImageLocation } from '../storageLocations';
     import type { ObjectSelectionMode } from '../objectSelection';
     import { orderSamplerTreeItems } from '../samplerTreeOrder';
     import type { DiskTreeItem, ImageTreeAction } from '../types';
-    import Icon from './Icon.svelte';
     import ImageActions from './ImageActions.svelte';
     import ImageTreeContextMenu from './ImageTreeContextMenu.svelte';
     import TreeNode from './TreeNode.svelte';
@@ -39,6 +41,7 @@
         allocationInspectionEnabled?: boolean;
         samplerOrderingEnabled?: boolean;
         onimageaction: (item: DiskTreeItem, action: ImageTreeAction) => void;
+        onconvert?: (item: DiskTreeItem) => void;
     }
 
     let {
@@ -68,6 +71,7 @@
         allocationInspectionEnabled = false,
         samplerOrderingEnabled = false,
         onimageaction,
+        onconvert,
     }: Props = $props();
     let filter = $state('');
     let treeMenu = $state<{
@@ -81,6 +85,7 @@
     let loadedRootChildren = $state<DiskTreeItem[]>([]);
     let rootLoadError = $state(false);
     let rootLoadGeneration = 0;
+    const convertWithMoss = useConvertWithMoss();
 
     const contentItems = $derived.by(() => {
         if (items.length !== 1 || items[0]?.kind !== 'disk') return items;
@@ -168,6 +173,25 @@
         onimageaction(item, action);
     }
 
+    function chooseConvertWithMossImport(format: ConvertWithMossFormatDescriptor): void {
+        if (!treeMenu || !convertWithMoss) return;
+        const item = treeMenu.item;
+        treeMenu = null;
+        convertWithMoss.startImport(format, item);
+    }
+
+    function chooseConvertWithMossExport(format: ConvertWithMossFormatDescriptor): void {
+        if (!treeMenu || !convertWithMoss) return;
+        const item = treeMenu.item;
+        treeMenu = null;
+        convertWithMoss.startTreeExport(format, item);
+    }
+
+    function chooseConvert(item: DiskTreeItem): void {
+        treeMenu = null;
+        onconvert?.(item);
+    }
+
     function closeMenus(): void {
         treeMenu = null;
     }
@@ -192,21 +216,13 @@
             {onmanagelocations}
         />
     {/if}
-    <section class="image-contents" aria-label="Image contents">
-        <div class="panel-heading">
-            <div>
-                <p class="eyebrow">Contents</p>
-                <h2>Partitions and volumes</h2>
-            </div>
-        </div>
-
-        {#if image}
-            <label class="search-field mx-3 mb-2">
-                <Icon name="search" size={15} />
-                <input bind:value={filter} type="search" placeholder="Search" aria-label="Search image contents" />
-            </label>
-        {/if}
-
+    <StructureNavigation
+        label="Image contents"
+        heading="Partitions and volumes"
+        bind:query={filter}
+        searchLabel="Search image contents"
+        searchable={Boolean(image)}
+    >
         <div
             bind:this={treeScroll}
             class="image-tree-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-4"
@@ -231,6 +247,7 @@
                         {volumeFloppyExportEnabled}
                         {audioExportEnabled}
                         {mediaConversionEnabled}
+                        waveConversionEnabled={!!onconvert}
                         {allocationInspectionEnabled}
                         {samplerOrderingEnabled}
                         onrequestmenu={requestTreeMenu}
@@ -261,7 +278,7 @@
                 <p class="empty-copy">Open an image to browse its contents</p>
             {/if}
         </div>
-    </section>
+    </StructureNavigation>
 </aside>
 
 {#if treeMenu}
@@ -280,7 +297,16 @@
             {audioExportEnabled}
             {mediaConversionEnabled}
             {allocationInspectionEnabled}
+            convertWithMossImportGroups={packageImportEnabled ? (convertWithMoss?.state.importGroups ?? []) : []}
+            convertWithMossExportGroups={(
+                treeMenu.item.kind === 'partition' ? volumePackageExportEnabled : packageExportEnabled
+            )
+                ? (convertWithMoss?.state.exportGroups ?? [])
+                : []}
+            onconvertwithmossimport={convertWithMoss ? chooseConvertWithMossImport : undefined}
+            onconvertwithmossexport={convertWithMoss ? chooseConvertWithMossExport : undefined}
             onaction={chooseTreeAction}
+            onconvert={onconvert ? chooseConvert : undefined}
             onclose={() => (treeMenu = null)}
         />
     {/key}

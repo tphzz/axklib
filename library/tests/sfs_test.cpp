@@ -7,12 +7,14 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
 
 #include "axklib/bytes.hpp"
 #include "axklib/catalog.hpp"
+#include "axklib/filesystem_transaction.hpp"
 #include "axklib/io.hpp"
 #include "axklib/relationship.hpp"
 #include "axklib/semantic.hpp"
@@ -579,6 +581,11 @@ TEST(SfsReader, KeepsBackupDisagreementAsDiagnostic) {
     EXPECT_FALSE(result->backup_superblock_matches());
     ASSERT_FALSE(result->diagnostics().empty());
     EXPECT_EQ(result->diagnostics()[0].code, axk::ErrorCode::container_backup_mismatch);
+    const auto validation = axk::validate_semantics(*result, {}, {});
+    EXPECT_NE(std::ranges::find(validation.issues, "SFS_SUPERBLOCK_BACKUP_MISMATCH", &axk::ValidationIssue::code),
+              validation.issues.end());
+    EXPECT_EQ(std::ranges::find(validation.issues, "SFS_CONTAINER_METADATA_INVALID", &axk::ValidationIssue::code),
+              validation.issues.end());
 }
 
 TEST(SfsReader, InventoryReadsOnlyAnObjectPrefixNotWaveformPayload) {
@@ -1031,4 +1038,120 @@ TEST(SfsReader, RejectsNonSfsAndCancellationWithoutPartialContainer) {
     const auto cancelled = axk::open_image(valid, "fixture.hds", options);
     ASSERT_FALSE(cancelled);
     EXPECT_EQ(cancelled.error().code, axk::ErrorCode::operation_cancelled);
+}
+
+TEST(SfsReader, ReportsShrunkSuperblockOutOfRangeAndOverlappingPartitionsInDiagnosticsAndValidation) {
+    // Two-partition 4096-sector disk truncated by 1 sector so partition 0 fits and partition 1 extends past EOF.
+    constexpr std::uint64_t original_sectors = 4096U;
+    constexpr std::uint64_t truncated_sectors = 4095U;
+    auto full_sparse = sparse_geometry_fixture(original_sectors, 2U);
+    std::vector<std::byte> truncated(truncated_sectors * sector_size);
+    ASSERT_TRUE(full_sparse->read_exact_at(0U, truncated));
+
+    const auto truncated_reader = std::make_shared<axk::MemoryReader>(truncated);
+    const auto opened = axk::open_image(truncated_reader, "shrunk-target.hds");
+    ASSERT_TRUE(opened) << opened.error().message;
+    ASSERT_EQ(opened->partitions().size(), 1U);
+    EXPECT_EQ(opened->partitions().front().index.value, 0U);
+    EXPECT_TRUE(std::ranges::any_of(opened->diagnostics(), [](const axk::Error &error) {
+        return error.code == axk::ErrorCode::container_invalid_geometry &&
+               error.message.find("SFS superblock declares 4096 sectors") != std::string::npos;
+    }));
+    EXPECT_TRUE(std::ranges::any_of(opened->diagnostics(), [](const axk::Error &error) {
+        return error.code == axk::ErrorCode::container_partition_out_of_range && error.context.partition_index == 1U &&
+               error.message.find("partition 1 extends beyond the input image") != std::string::npos;
+    }));
+    // Raw SFS filesystem editing must also reject shrunk containers even for surviving partition 0.
+    const auto raw_shrunk = axk::detail::inspect_sfs_file_edit_support(*opened, axk::PartitionIndex{0U});
+    EXPECT_FALSE(raw_shrunk);
+
+    const auto validation = axk::validate_semantics(*opened, {}, {});
+    const auto out_of_range =
+        std::ranges::find(validation.issues, "SFS_PARTITION_OUT_OF_RANGE", &axk::ValidationIssue::code);
+    ASSERT_NE(out_of_range, validation.issues.end());
+    EXPECT_EQ(out_of_range->severity, axk::ValidationSeverity::error);
+    EXPECT_EQ(out_of_range->sampler_path, "partition 1");
+    EXPECT_NE(std::ranges::find(validation.issues, "SFS_CONTAINER_METADATA_INVALID", &axk::ValidationIssue::code),
+              validation.issues.end());
+
+    // Overlapping active partition entries in superblock must also be diagnosed and rejected for raw SFS editing.
+    auto overlapping = image_fixture();
+    axk::ByteWriter writer{overlapping};
+    for (const std::size_t sector : {0U, 1U}) {
+        const auto base = sector * sector_size;
+        ASSERT_TRUE(writer.write_be32(base + 0xb0U, 10U));
+        ASSERT_TRUE(writer.write_be32(base + 0xb4U, 100U));
+    }
+    const auto overlap_reader = std::make_shared<axk::MemoryReader>(std::move(overlapping));
+    const auto overlap_opened = axk::open_image(overlap_reader, "overlapping.hds");
+    ASSERT_TRUE(overlap_opened) << overlap_opened.error().message;
+    EXPECT_TRUE(std::ranges::any_of(overlap_opened->diagnostics(), [](const axk::Error &error) {
+        return error.code == axk::ErrorCode::container_invalid_geometry &&
+               error.message.find("overlaps partition 0") != std::string::npos;
+    }));
+    const auto raw_overlap = axk::detail::inspect_sfs_file_edit_support(*overlap_opened, axk::PartitionIndex{0U});
+    EXPECT_FALSE(raw_overlap);
+}
+
+TEST(SfsReader, ReadsDirectoriesLargerThan64KiBWithDefaultOptions) {
+    auto bytes = image_fixture();
+    axk::ByteWriter writer{bytes};
+    constexpr std::size_t entry_count = 2102U; // '.' + '..' + 2,100 entries = 67,264 bytes (> 64 KiB)
+    constexpr std::uint32_t dir_bytes = static_cast<std::uint32_t>(entry_count * 32U);
+    constexpr std::uint32_t dir_clusters = (dir_bytes + 1023U) / 1024U; // 66 clusters of 1,024 bytes
+
+    constexpr auto index = 11U * sector_size;
+    ASSERT_TRUE(writer.write_be16(index + 4U, static_cast<std::uint16_t>(dir_clusters)));
+    ASSERT_TRUE(writer.write_be32(index + 6U, dir_bytes));
+    ASSERT_TRUE(writer.write_be32(index + 0x0eU, dir_clusters));
+    ASSERT_TRUE(writer.write_be32(index + 0x12U, dir_bytes));
+    ASSERT_TRUE(writer.write_be16(index + 0x46U, 2U));
+
+    constexpr auto directory = 15U * sector_size;
+    write_directory_entry(writer, bytes, directory, ".", 0U);
+    write_directory_entry(writer, bytes, directory + 32U, "..", 0U);
+    for (std::size_t i = 2U; i < entry_count; ++i) {
+        write_directory_entry(writer, bytes, directory + i * 32U, "Obj_" + std::to_string(i),
+                              static_cast<std::uint32_t>(100U + i));
+    }
+    constexpr auto partition = 3U * sector_size;
+    constexpr auto bitmap = 9U * sector_size;
+    for (std::uint32_t c = 6U; c < 6U + dir_clusters; ++c) {
+        bytes[bitmap + c / 8U] |= static_cast<std::byte>(0x80U >> (c & 7U));
+    }
+    mirror_fixture_allocation_bitmap(bytes, partition, bitmap);
+
+    const auto reader = std::make_shared<axk::MemoryReader>(std::move(bytes));
+    const auto image = axk::open_image(reader, "large-dir.hds");
+    ASSERT_TRUE(image) << image.error().message;
+    ASSERT_EQ(image->partitions().size(), 1U);
+    const auto &opened_partition = image->partitions().front();
+    EXPECT_EQ(opened_partition.allocation.extent_total_mismatch_count, 0U);
+    const auto &record = opened_partition.records.front();
+    EXPECT_EQ(record.directory_entries.size(), entry_count);
+    EXPECT_EQ(record.directory_entries.back().name, "Obj_" + std::to_string(entry_count - 1U));
+    EXPECT_FALSE(std::ranges::any_of(opened_partition.diagnostics, [](const axk::Error &err) {
+        return err.message.find("directory payload exceeds") != std::string::npos;
+    }));
+
+    // Verify per-directory and cumulative partition bounds still reject directories exceeding configured caps.
+    axk::OpenOptions tight_single;
+    tight_single.max_directory_bytes = 64U * 1024U;
+    const auto limited_single = axk::open_image(reader, "large-dir.hds", tight_single);
+    ASSERT_TRUE(limited_single) << limited_single.error().message;
+    ASSERT_EQ(limited_single->partitions().size(), 1U);
+    EXPECT_EQ(limited_single->partitions().front().records.front().directory_entries.size(), 16U);
+    EXPECT_TRUE(std::ranges::any_of(limited_single->partitions().front().diagnostics, [](const axk::Error &err) {
+        return err.message.find("directory payload exceeds") != std::string::npos;
+    }));
+
+    axk::OpenOptions tight_total;
+    tight_total.max_total_directory_bytes = 64U * 1024U;
+    const auto limited_total = axk::open_image(reader, "large-dir.hds", tight_total);
+    ASSERT_TRUE(limited_total) << limited_total.error().message;
+    ASSERT_EQ(limited_total->partitions().size(), 1U);
+    EXPECT_EQ(limited_total->partitions().front().records.front().directory_entries.size(), 16U);
+    EXPECT_TRUE(std::ranges::any_of(limited_total->partitions().front().diagnostics, [](const axk::Error &err) {
+        return err.message.find("cumulative directory payload exceeds") != std::string::npos;
+    }));
 }

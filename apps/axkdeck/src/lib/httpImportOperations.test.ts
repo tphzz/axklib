@@ -1,20 +1,22 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { clientUploadLocation, serverFileLocation } from './storageLocations';
 import {
+    HttpImportOperations,
     audioImportRequest,
     sampleBankAssignmentRequest,
     sampleBankCreationRequest,
     sequenceImportRequest,
-    tx16wDiskSetImportRequest,
 } from './httpImportOperations';
+import { HttpCapacityGate } from './httpCapacityGate';
+import { fitsCapacity } from '../test/samplerCapacityFixture';
 
 describe('audioImportRequest', () => {
     it('creates a new volume and imports its audio in one alteration manifest', () => {
         const source = serverFileLocation({ rootId: 'workspace', relativePath: 'audio/Tone.wav' });
 
         const result = audioImportRequest(
-            'image-1',
+            { imageId: 'image-1', documentId: 'document-a-series-source-1' },
             8,
             { kind: 'CREATE_VOLUME', partitionIndex: 1, volumeName: 'Imported' },
             [
@@ -62,7 +64,7 @@ describe('sequenceImportRequest', () => {
         const source = serverFileLocation({ rootId: 'workspace', relativePath: 'midi/Pattern.mid' });
 
         const result = sequenceImportRequest(
-            'image-1',
+            { imageId: 'image-1', documentId: 'document-a-series-source-1' },
             8,
             { kind: 'CREATE_VOLUME', partitionIndex: 1, volumeName: 'Imported' },
             [{ source, sequenceName: 'Pattern' }],
@@ -103,7 +105,7 @@ describe('sampleBankCreationRequest', () => {
         { sampleFormat: 'A4000_A5000_224' as const, storedFormat: 'a4000_a5000_224' },
     ])('creates an explicit $storedFormat Sample Bank without input bindings', ({ sampleFormat, storedFormat }) => {
         expect(
-            sampleBankCreationRequest('image-1', 4, {
+            sampleBankCreationRequest({ imageId: 'image-1', documentId: 'document-a-series-source-1' }, 4, {
                 partitionIndex: 2,
                 volumeName: 'Keys',
                 sampleBankName: 'Layered Keys',
@@ -111,6 +113,7 @@ describe('sampleBankCreationRequest', () => {
                 sampleFormat,
             }),
         ).toEqual({
+            documentId: 'document-a-series-source-1',
             imageId: 'image-1',
             expectedRevision: 4,
             manifest: {
@@ -136,58 +139,17 @@ describe('sampleBankCreationRequest', () => {
     });
 });
 
-describe('tx16wDiskSetImportRequest', () => {
-    it('binds every explicit disk member to the canonical disk-set operation', () => {
-        const upload = clientUploadLocation({ uploadId: 'disk-a' }, 'DISK_IMAGE', 'set-a.img');
-        const workspace = serverFileLocation({ rootId: 'workspace', relativePath: 'tx16w/set-b.ima' });
-
-        expect(
-            tx16wDiskSetImportRequest(
-                'image-1',
-                7,
-                [upload, workspace],
-                { partitionIndex: 1, volumeName: 'TX16W' },
-                'WAVE_DATA_ONLY',
-            ),
-        ).toEqual({
-            imageId: 'image-1',
-            expectedRevision: 7,
-            manifest: {
-                inline: {
-                    schema_version: '1.0',
-                    operations: [
-                        {
-                            id: 'tx16w-import',
-                            type: 'import_tx16w_disk_set',
-                            partition_index: 1,
-                            volume_name: 'TX16W',
-                            disk_paths: ['tx16w/disk-01.ima', 'tx16w/disk-02.ima'],
-                            import_mode: 'wave_data_only',
-                        },
-                    ],
-                },
-            },
-            inputBindings: [
-                { manifestPath: 'tx16w/disk-01.ima', input: { uploadRef: { uploadId: 'disk-a' } } },
-                {
-                    manifestPath: 'tx16w/disk-02.ima',
-                    input: { fileRef: { rootId: 'workspace', relativePath: 'tx16w/set-b.ima' } },
-                },
-            ],
-        });
-    });
-});
-
 describe('sampleBankAssignmentRequest', () => {
     it('assigns selected Samples to one existing Sample Bank in request order', () => {
         expect(
-            sampleBankAssignmentRequest('image-1', 5, {
+            sampleBankAssignmentRequest({ imageId: 'image-1', documentId: 'document-a-series-source-1' }, 5, {
                 partitionIndex: 2,
                 volumeName: 'Keys',
                 sampleBankName: 'Existing Bank',
                 sampleNames: ['Piano 2', 'Piano 10'],
             }),
         ).toEqual({
+            documentId: 'document-a-series-source-1',
             imageId: 'image-1',
             expectedRevision: 5,
             manifest: {
@@ -207,5 +169,90 @@ describe('sampleBankAssignmentRequest', () => {
             },
             inputBindings: [],
         });
+    });
+});
+
+describe('HttpImportOperations sample bank capacity inspection and policy forwarding', () => {
+    it('inspects SAMPLE_BANK_CREATE and SAMPLE_BANK_ASSIGN via images.alter.inspect and forwards explicit policy without invoking MutationCapacityWorkflow', async () => {
+        const invoke = vi.fn();
+        const jobs = { isJob: (value: { jobId?: number }) => typeof value?.jobId === 'number', map: (v: unknown) => v };
+        const reviewer = vi.fn();
+        const gate = new HttpCapacityGate({ invoke } as never, jobs as never, reviewer);
+        const sessions = {
+            get: () => ({
+                remoteId: 'image-1',
+                documentId: 'document-a-series-source-1',
+                revision: 7,
+                summary: { documents: [{ id: 'document-a-series-source-1' }] },
+            }),
+            mutations: gate,
+        };
+        const operations = new HttpImportOperations({ invoke } as never, jobs as never, sessions as never);
+
+        invoke.mockResolvedValueOnce({ capacity: { ...fitsCapacity, target: 'A4000_A5000' } });
+        const created = await operations.inspectCapacity(
+            1,
+            {
+                kind: 'SAMPLE_BANK_CREATE',
+                creation: {
+                    partitionIndex: 0,
+                    volumeName: 'test',
+                    sampleBankName: '__axk_cap_0',
+                    sampleFormat: 'A4000_A5000_224',
+                    sampleNames: ['S1'],
+                },
+            },
+            { target: 'A4000_A5000' },
+        );
+        expect(created.allowed).toBe(true);
+        expect(invoke).toHaveBeenLastCalledWith(
+            'images.alter.inspect',
+            expect.objectContaining({
+                capacityPolicy: { target: 'A4000_A5000' },
+            }),
+        );
+
+        invoke.mockResolvedValueOnce({ capacity: { ...fitsCapacity, target: 'A3000' } });
+        const assigned = await operations.inspectCapacity(
+            1,
+            {
+                kind: 'SAMPLE_BANK_ASSIGN',
+                assignment: {
+                    partitionIndex: 0,
+                    volumeName: 'test',
+                    sampleBankName: 'Existing',
+                    sampleNames: ['S1'],
+                },
+            },
+            { target: 'A3000' },
+        );
+        expect(assigned.target).toBe('A3000');
+
+        invoke.mockResolvedValueOnce({ jobId: 11, status: 'queued' });
+        await operations.startSampleBankCreation(
+            1,
+            {
+                partitionIndex: 0,
+                volumeName: 'test',
+                sampleBankName: 'foo',
+                sampleFormat: 'A4000_A5000_224',
+                sampleNames: ['S1'],
+            },
+            { target: 'A4000_A5000' },
+        );
+        invoke.mockResolvedValueOnce({ jobId: 12, status: 'queued' });
+        await operations.startSampleBankAssignment(
+            1,
+            {
+                partitionIndex: 0,
+                volumeName: 'test',
+                sampleBankName: 'Existing',
+                sampleNames: ['S1'],
+            },
+            { target: 'A3000' },
+        );
+        expect(reviewer).not.toHaveBeenCalled();
+        expect(invoke.mock.calls[2][1].capacityPolicy).toEqual({ target: 'A4000_A5000' });
+        expect(invoke.mock.calls[3][1].capacityPolicy).toEqual({ target: 'A3000' });
     });
 });

@@ -75,7 +75,7 @@ axklib info source.hds --format paths
 navigation aids and are not stored objects.
 
 For `info` only, a directory input is searched for bounded
-`AXK_OBJECT_DIRECTORY` sources. A source may be a flat object leaf or a parent
+`DIRECTORY` sources containing A-series objects. A source may be a flat object leaf or a parent
 containing one level of related disk folders; the parent form assembles
 contiguous multi-disk Wave Data segments. Each recognized source is reported as
 one read-only medium. Other report, extraction, validation, and authoring
@@ -98,6 +98,12 @@ Export every supported object from one file:
 axklib extract wav file source.iso -o exports/wav
 axklib extract sfz file source.iso -o exports/sfz
 ```
+
+To browse TX16W disks together rather than as independent containers, use
+[`info --source-set`](tx16w-import.md#inspect-without-importing).
+
+For a regular A-series SFS image, explicit source-set inspection also returns
+volume-scoped Wave occurrences. Use those IDs to [create a TX16W Wave disk](conversion.md#create-a-tx16w-wave-disk).
 
 For a narrower scope, obtain selector paths with `info --format paths`, then
 repeat `--path` for each selection:

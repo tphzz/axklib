@@ -3,9 +3,8 @@ import type { CatalogWorkflow } from '../../catalog/workflow.svelte';
 import type { AudioImportWorkflow } from '../../import/audioWorkflow.svelte';
 import type { SequenceImportWorkflow } from '../../import/sequenceWorkflow.svelte';
 import type { MutationWorkflow } from '../../mutation/workflow.svelte';
-import type { InterfaceScaleController } from '../../../lib/interfaceScale';
 import type { ImageLocation } from '../../../lib/storageLocations';
-import type { ImageTransport } from '../../../lib/transport';
+import type { ImageTransport, OpenedImage } from '../../../lib/transport';
 import type {
     DiskTreeItem,
     ImageTreeAction,
@@ -34,10 +33,19 @@ export interface WorkspaceProps {
     mode?: WorkspaceMode;
     revision?: number;
     transport: ImageTransport;
+    documents: OpenedImage['documents'];
+    documentId: string | null;
+    sources: OpenedImage['sources'];
+    activeSourceMemberId: string | null;
+    discovery: OpenedImage['discovery'];
+    switchingDocument: boolean;
+    documentSwitchBlocked?: boolean;
+    selectDocument: (documentId: string | null, sourceMemberId?: string) => Promise<void>;
+    selectImage: (sourceMemberId: string) => Promise<void>;
+    resolveDocuments: (formats: string[]) => Promise<void>;
     filesMutations?: (sessionId: number) => FilesystemMutationDriver;
     filesExports?: (sessionId: number) => FilesystemExportActions;
     filesImports?: (sessionId: number) => AxklibFilesystemImports;
-    interfaceScaling?: InterfaceScaleController | null;
     isDesktop: boolean;
     workspaceTabs: WorkspaceTab[];
     workspaceView: WorkspaceView;
@@ -55,6 +63,7 @@ export interface WorkspaceProps {
     sequenceImport: SequenceImportWorkflow;
     importAudio: () => void;
     importMidi: () => void;
+    convertDocument?: () => void;
     programs: Program[];
     sampleBanks: SampleStructureItem[];
     samples: SampleStructureItem[];
@@ -81,7 +90,7 @@ export interface WorkspaceProps {
     mediaConversionAvailable: boolean;
     allocationInspectionAvailable: boolean;
     samplerOrderingEnabled?: boolean;
-    openConnectionSettings: () => void;
+    openSettings: () => void;
     openImage: () => void;
     createImage: () => void;
     closeImage: () => void;

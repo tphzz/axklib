@@ -1,5 +1,7 @@
 #include "private_storage.hpp"
 
+#include <expected>
+#include <string>
 #include <system_error>
 #include <utility>
 
@@ -7,8 +9,11 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <aclapi.h>
+// aclapi.h depends on Windows SDK types declared by windows.h.
+// clang-format off
 #include <windows.h>
+#include <aclapi.h>
+// clang-format on
 #else
 #include <cerrno>
 #include <fcntl.h>
@@ -72,13 +77,8 @@ Result<PACL> owner_only_acl(PSID owner, LocalMemory &storage) {
     return acl;
 }
 
-Result<void> verify_owner_only_acl(const std::filesystem::path &path, PSID owner) {
-    PACL acl{};
-    PSECURITY_DESCRIPTOR descriptor{};
-    const auto status = GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr,
-                                              &acl, nullptr, &descriptor);
-    LocalMemory descriptor_memory{descriptor};
-    if (status != ERROR_SUCCESS || acl == nullptr)
+Result<void> verify_owner_only_dacl(PACL acl, PSID owner) {
+    if (acl == nullptr)
         return std::unexpected(storage_error("private storage access control is unavailable"));
     bool owner_allowed{};
     for (DWORD index = 0; index < acl->AceCount; ++index) {
@@ -98,6 +98,39 @@ Result<void> verify_owner_only_acl(const std::filesystem::path &path, PSID owner
         return std::unexpected(storage_error("private storage does not permit its owner"));
     return {};
 }
+
+Result<void> verify_owner_only_acl(const std::filesystem::path &path, PSID owner) {
+    PACL acl{};
+    PSECURITY_DESCRIPTOR descriptor{};
+    const auto status = GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr,
+                                              &acl, nullptr, &descriptor);
+    LocalMemory descriptor_memory{descriptor};
+    if (status != ERROR_SUCCESS)
+        return std::unexpected(storage_error("private storage access control is unavailable"));
+    return verify_owner_only_dacl(acl, owner);
+}
+
+Result<void> verify_owner_only_acl_handle(HANDLE handle, PSID owner) {
+    PACL acl{};
+    PSECURITY_DESCRIPTOR descriptor{};
+    const auto status = GetSecurityInfo(handle, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &acl,
+                                        nullptr, &descriptor);
+    LocalMemory descriptor_memory{descriptor};
+    if (status != ERROR_SUCCESS)
+        return std::unexpected(storage_error("private storage access control is unavailable"));
+    return verify_owner_only_dacl(acl, owner);
+}
+
+struct ScopedHandle {
+    HANDLE value{INVALID_HANDLE_VALUE};
+    explicit ScopedHandle(HANDLE handle) : value(handle) {}
+    ScopedHandle(const ScopedHandle &) = delete;
+    ScopedHandle &operator=(const ScopedHandle &) = delete;
+    ~ScopedHandle() {
+        if (value != INVALID_HANDLE_VALUE)
+            CloseHandle(value);
+    }
+};
 #endif
 
 } // namespace
@@ -159,6 +192,55 @@ Result<void> prepare_private_directory(const std::filesystem::path &path) {
         return std::unexpected(storage_error("private storage path is not an owned local directory"));
     if ((status.st_mode & 0777U) != 0700U)
         return std::unexpected(storage_error("private storage directory is not owner-only"));
+    return {};
+#endif
+}
+
+Result<void> restrict_private_directory(const std::filesystem::path &path) {
+#if defined(_WIN32)
+    auto token_user = current_user_sid();
+    if (!token_user)
+        return std::unexpected(token_user.error());
+    PSID owner = static_cast<TOKEN_USER *>(token_user->value)->User.Sid;
+    ScopedHandle handle{CreateFileW(path.c_str(), READ_CONTROL | WRITE_DAC | FILE_READ_ATTRIBUTES,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                    FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr)};
+    if (handle.value == INVALID_HANDLE_VALUE)
+        return std::unexpected(storage_error("private storage path is not a local directory"));
+    FILE_ATTRIBUTE_TAG_INFO tag{};
+    if (GetFileInformationByHandleEx(handle.value, FileAttributeTagInfo, &tag, sizeof(tag)) == 0 ||
+        (tag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0U ||
+        (tag.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0U) {
+        return std::unexpected(storage_error("private storage path is not a local directory"));
+    }
+    LocalMemory acl_memory;
+    auto acl = owner_only_acl(owner, acl_memory);
+    if (!acl)
+        return std::unexpected(acl.error());
+    if (SetSecurityInfo(handle.value, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                        nullptr, nullptr, *acl, nullptr) != ERROR_SUCCESS) {
+        return std::unexpected(storage_error("private storage access control cannot be restricted"));
+    }
+    return verify_owner_only_acl_handle(handle.value, owner);
+#else
+    const int fd = ::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        return std::unexpected(storage_error("private storage path is not a local directory"));
+    struct stat status{};
+    const bool stat_ok = ::fstat(fd, &status) == 0 && S_ISDIR(status.st_mode) && status.st_uid == ::geteuid();
+    bool chmod_ok = false;
+    if (stat_ok) {
+        if ((status.st_mode & 0777U) == 0700U) {
+            chmod_ok = true;
+        } else if (::fchmod(fd, 0700) == 0 && ::fstat(fd, &status) == 0) {
+            chmod_ok = (status.st_mode & 0777U) == 0700U;
+        }
+    }
+    const int close_result = ::close(fd);
+    if (!stat_ok)
+        return std::unexpected(storage_error("private storage path is not an owned local directory"));
+    if (!chmod_ok || close_result != 0)
+        return std::unexpected(storage_error("private storage directory permissions cannot be restricted"));
     return {};
 #endif
 }

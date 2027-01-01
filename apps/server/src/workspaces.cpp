@@ -268,6 +268,7 @@ struct axk::server::WorkspaceStore::State {
     std::filesystem::path path;
     app::Sandbox sandbox;
     std::vector<std::filesystem::path> protected_paths;
+    std::optional<std::filesystem::path> dynamic_protected_path;
     std::uint64_t revision{};
     std::vector<WorkspaceDefinition> definitions;
     std::optional<std::string> configuration_issue;
@@ -275,6 +276,13 @@ struct axk::server::WorkspaceStore::State {
     explicit State(std::filesystem::path value, app::Sandbox sandbox_value,
                    std::vector<std::filesystem::path> protected_values)
         : path(std::move(value)), sandbox(std::move(sandbox_value)), protected_paths(std::move(protected_values)) {}
+
+    [[nodiscard]] std::vector<std::filesystem::path> all_protected_paths_locked() const {
+        auto combined = protected_paths;
+        if (dynamic_protected_path && !dynamic_protected_path->empty())
+            combined.push_back(*dynamic_protected_path);
+        return combined;
+    }
 };
 
 std::string_view axk::server::workspace_status_name(WorkspaceStatus status) noexcept {
@@ -452,8 +460,8 @@ axk::app::Result<axk::server::WorkspaceInfo> axk::server::WorkspaceStore::add(st
                                    .display_name = std::move(display_name),
                                    .path = std::move(path),
                                    .writable = writable};
-    if (auto protected_path = validate_non_overlapping_workspaces({definition}, state_->protected_paths);
-        !protected_path) {
+    const auto all_protected = state_->all_protected_paths_locked();
+    if (auto protected_path = validate_non_overlapping_workspaces({definition}, all_protected); !protected_path) {
         return std::unexpected(protected_path.error());
     }
     const auto info = inspect(definition);
@@ -461,7 +469,7 @@ axk::app::Result<axk::server::WorkspaceInfo> axk::server::WorkspaceStore::add(st
         return std::unexpected(workspace_error("invalid_workspace", info.issue.value_or("workspace is unavailable")));
     auto updated = state_->definitions;
     updated.push_back(info.definition);
-    if (auto validated = validate_non_overlapping_workspaces(updated, state_->protected_paths); !validated)
+    if (auto validated = validate_non_overlapping_workspaces(updated, all_protected); !validated)
         return std::unexpected(validated.error());
     if (auto written = publish(state_->path, state_->revision + 1U, updated); !written)
         return std::unexpected(written.error());
@@ -492,12 +500,13 @@ axk::server::WorkspaceStore::update(std::string_view id, std::optional<std::stri
         found->writable = *writable;
     if (found->display_name.empty() || !found->path.is_absolute())
         return std::unexpected(workspace_error("invalid_workspace", "workspace name and absolute path are required"));
-    if (auto protected_path = validate_non_overlapping_workspaces({*found}, state_->protected_paths); !protected_path) {
+    const auto all_protected = state_->all_protected_paths_locked();
+    if (auto protected_path = validate_non_overlapping_workspaces({*found}, all_protected); !protected_path) {
         return std::unexpected(protected_path.error());
     }
     const auto info = inspect(*found);
     *found = info.definition;
-    if (auto validated = validate_non_overlapping_workspaces(updated, state_->protected_paths); !validated)
+    if (auto validated = validate_non_overlapping_workspaces(updated, all_protected); !validated)
         return std::unexpected(validated.error());
     if (auto written = publish(state_->path, state_->revision + 1U, updated); !written)
         return std::unexpected(written.error());
@@ -551,4 +560,15 @@ axk::app::Result<std::optional<std::filesystem::path>> axk::server::WorkspaceSto
     state_->configuration_issue.reset();
     static_cast<void>(state_->sandbox.replace_roots({}));
     return archived;
+}
+
+void axk::server::WorkspaceStore::set_dynamic_protected_path(std::optional<std::filesystem::path> path) {
+    const std::lock_guard lock{state_->mutex};
+    if (!path || path->empty()) {
+        state_->dynamic_protected_path.reset();
+        return;
+    }
+    std::error_code ec;
+    const auto normalized = std::filesystem::weakly_canonical(*path, ec);
+    state_->dynamic_protected_path = ec ? path->lexically_normal() : normalized;
 }

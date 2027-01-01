@@ -30,9 +30,18 @@ bool ServerApplication::origin_allowed(const crow::request &request) const {
 
 void ServerApplication::audit(std::string_view id, std::string_view action, std::string_view outcome,
                               std::string_view principal_id, std::string_view resource_type,
-                              std::string_view resource_id) const {
-    write_structured_log(
-        axk::server::structured_audit_log(id, action, outcome, principal_id, resource_type, resource_id));
+                              std::string_view resource_id, std::string_view level) const {
+    diagnostics_.submit_line(
+        axk::server::structured_audit_log(id, action, outcome, principal_id, resource_type, resource_id, level));
+}
+
+std::function<void(const Json &)> ServerApplication::operation_diagnostic_sink() const {
+    return [this](const Json &event) noexcept {
+        try {
+            diagnostics_.submit(event);
+        } catch (...) {
+        }
+    };
 }
 
 std::optional<crow::response> ServerApplication::guard(const crow::request &request, std::string_view id) const {
@@ -108,14 +117,21 @@ crow::response ServerApplication::capability_response(const crow::request &reque
                             {"defaultUnsupportedSampleRate", axk::default_sampler_sample_rate},
                             {"supportedOutputSampleWidthsBits", std::move(sample_widths)},
                             {"sampleWidthPolicy", axk::sampler_sample_width_policy}};
-    return json_response(200,
-                         {{"data",
-                           {{"apiVersion", "v1"},
-                            {"operations", std::move(operations)},
-                            {"limits", limits},
-                            {"audioImport", audio_import}}},
-                          {"meta", {{"requestId", id}}}},
-                         id);
+    const auto formatting_reason = devices_.formatting_unavailable_reason();
+    const Json convert_with_moss{{"supported", true},
+                                 {"configurationEditable", external_tools_configuration_editable()}};
+    return json_response(
+        200,
+        {{"data",
+          {{"apiVersion", "v1"},
+           {"operations", std::move(operations)},
+           {"limits", limits},
+           {"audioImport", audio_import},
+           {"deviceFormattingSupported", devices_.formatting_supported()},
+           {"deviceFormattingUnavailableReason", formatting_reason ? Json(*formatting_reason) : Json(nullptr)},
+           {"convertWithMoss", convert_with_moss}}},
+         {"meta", {{"requestId", id}}}},
+        id);
 }
 
 const Json &ServerApplication::openapi_document() const noexcept { return openapi_document_; }

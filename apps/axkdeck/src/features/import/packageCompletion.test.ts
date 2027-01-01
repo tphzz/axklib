@@ -1,21 +1,29 @@
 import { describe, expect, it, vi } from 'vitest';
 import { serverFileLocation } from '../../lib/storageLocations';
-import type { ImageSessionPackageImportPlan, ImageTransport, JobState, PackageInspection } from '../../lib/transport';
+import type { ImageSessionPackageImportPlan, ImageTransport, JobState } from '../../lib/transport';
 import { PickerController } from '../dialogs/picker';
 import type { JobController } from '../jobs/actions';
 import { PackageBatchImportWorkflow } from './packageBatchWorkflow.svelte';
 import { PackagePickerHistory } from './packagePickerHistory';
 import { PackageImportWorkflow } from './packageWorkflow.svelte';
 import { fitsCapacity } from '../../test/samplerCapacityFixture';
+import { packageImportResult } from '../../test/packageImportResultFixture';
 
 const source = serverFileLocation({ rootId: 'workspace', relativePath: 'One.axkvol' }, 'One.axkvol');
 const plan = {
     valid: true,
+    documentId: 'document-a-series-source-1',
+    sourceMemberId: 'source-1',
     planToken: 'plan-1',
     packages: [{ destinationVolumeName: 'One' }],
     capacity: fitsCapacity,
 } as ImageSessionPackageImportPlan;
-const completed: JobState = { jobId: 11, kind: 'package-import', status: 'completed' };
+const completed: JobState = {
+    jobId: 11,
+    kind: 'images.package_import',
+    status: 'completed',
+    result: packageImportResult(),
+};
 
 function fixture(batch: boolean, refreshSession = vi.fn().mockResolvedValue(undefined)) {
     const run = vi.fn().mockResolvedValue(completed);
@@ -49,7 +57,19 @@ function fixture(batch: boolean, refreshSession = vi.fn().mockResolvedValue(unde
                     selected: true,
                     source,
                     sourceName: 'One',
-                    inspection: {} as PackageInspection,
+                    summary: {
+                        packageId: 'one',
+                        packageKind: 'VOLUME',
+                        rootKind: 'VOLUME',
+                        rootDisplayName: 'One',
+                        objectCount: 0,
+                        objectCounts: null,
+                        totalPayloadBytes: 0,
+                        sourceVolumeName: 'One',
+                        sourceImageIndex: null,
+                        stagedItemId: null,
+                        valid: true,
+                    },
                     upload: null,
                     localPath: null,
                 },

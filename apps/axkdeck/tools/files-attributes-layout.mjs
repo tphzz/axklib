@@ -31,20 +31,23 @@ try {
                 assert.equal(await summary.getAttribute('aria-expanded'), 'true');
                 const geometry = await page.evaluate(() => {
                     const body = document.querySelector('.inspector-body');
+                    const heading = document.querySelector('.inspector .panel-heading h2').getBoundingClientRect();
                     return {
                         overflow: body.scrollWidth > body.clientWidth,
+                        headingLeft: heading.left,
                         rows: [...document.querySelectorAll('.metadata-list > div')].map((row) => {
                             const label = row.querySelector('dt').getBoundingClientRect();
                             const value = row.querySelector('dd').getBoundingClientRect();
-                            return { overlap: label.right > value.left, right: value.right, bottom: value.bottom };
+                            return { left: label.left, overlap: label.right > value.left, right: value.right, bottom: value.bottom };
                         }),
                     };
                 });
                 assert.equal(geometry.overflow, false);
                 assert(geometry.rows.every((row) => !row.overlap));
+                assert(geometry.rows.every((row) => Math.abs(row.left - geometry.headingLeft) <= 1));
                 assert(geometry.rows.every((row) => Math.abs(row.right - geometry.rows[0].right) <= 1));
-                assert(await page.locator('.metadata-list > div:not(:last-child)').evaluateAll((rows) =>
-                    rows.length > 0 && rows.every((row) => getComputedStyle(row).borderBottomStyle === 'solid' && parseFloat(getComputedStyle(row).borderBottomWidth) > 0)));
+                assert(await page.locator('.metadata-list > div').evaluateAll((rows) =>
+                    rows.length > 0 && rows.every((row) => parseFloat(getComputedStyle(row).borderBottomWidth) === 0)));
                 assert.equal(await page.locator('.attribute-description').count(), 0);
                 if (kind === 'file') assert.equal(await page.getByRole('button', { name: 'File write flag', exact: true }).count(), 1);
                 if (kind === 'directory') assert.equal(await page.getByRole('button', { name: 'Temporary directory write flag', exact: true }).count(), 1);

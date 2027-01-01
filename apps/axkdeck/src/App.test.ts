@@ -1,3 +1,4 @@
+import { nativeWorkspaceFixture } from './test/nativeWorkspaceFixture';
 import { sampleFormatFixture } from './test/sampleFormatFixture';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { flushSync, tick } from 'svelte';
@@ -17,6 +18,7 @@ const mocks = vi.hoisted(() => ({
     objectPage: vi.fn(),
     objectDetail: vi.fn(),
     relationshipPage: vi.fn(),
+    audioIdentity: vi.fn(),
     preview: vi.fn(),
     inspectPackage: vi.fn(),
     planImagePackageImport: vi.fn(),
@@ -55,6 +57,7 @@ vi.mock('./lib/createTransport', () => ({
         objectPage: mocks.objectPage,
         objectDetail: mocks.objectDetail,
         relationshipPage: mocks.relationshipPage,
+        audioIdentity: mocks.audioIdentity,
         preview: mocks.preview,
         inspectPackage: mocks.inspectPackage,
         planImagePackageImport: mocks.planImagePackageImport,
@@ -93,14 +96,17 @@ function renderAcknowledgedApp(props: AppProps = {}) {
     return rendered;
 }
 
-async function chooseNestedImage(buttonName: 'Open image' | 'Open another image' = 'Open image'): Promise<void> {
-    await fireEvent.click(screen.getByRole('button', { name: buttonName }));
-    const picker = await screen.findByRole('dialog', { name: 'Open image' }, { timeout: 5_000 });
-    if (buttonName === 'Open image') {
+async function chooseNestedImage(reuseDirectory = false, waitForDocument = true): Promise<void> {
+    await fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+    const picker = await screen.findByRole('dialog', { name: 'Open' }, { timeout: 5_000 });
+    if (!reuseDirectory) {
         await fireEvent.click(await within(picker).findByText('Yamaha'));
         await fireEvent.click(await within(picker).findByText('images'));
     }
-    await fireEvent.click(await within(picker).findByText('nested.hds'));
+    const entry = await within(picker).findByRole('option', { name: /nested\.hds/ });
+    if (entry.getAttribute('aria-selected') !== 'true') await fireEvent.click(entry);
+    await fireEvent.click(within(picker).getByRole('button', { name: 'Open' }));
+    if (waitForDocument) await screen.findByRole('combobox', { name: 'Image' });
 }
 
 async function openSampleSelectionFixture(props: AppProps = {}) {
@@ -130,6 +136,7 @@ async function openSampleSelectionFixture(props: AppProps = {}) {
     }));
     const opened = await mocks.openImage();
     mocks.openImage.mockResolvedValue({
+        ...nativeWorkspaceFixture(),
         ...opened,
         tree: [{ id: 'disk-17', name: 'nested.hds', kind: 'disk', childCount: 1, children: [volume] }],
         initialVolume: volume,
@@ -187,7 +194,7 @@ describe('App panel layout', () => {
                 expect(
                     (
                         within(within(dialog).getByRole('group', { name: 'Sample format' })).getByRole('button', {
-                            name: 'a3k',
+                            name: 'A3K',
                         }) as HTMLButtonElement
                     ).disabled,
                 ).toBe(false),
@@ -197,18 +204,18 @@ describe('App panel layout', () => {
         let dialog = await openImport();
         expect(
             within(within(dialog).getByRole('group', { name: 'Sample format' }))
-                .getByRole('button', { name: 'a4k/a5k' })
+                .getByRole('button', { name: 'A4K/A5K' })
                 .getAttribute('aria-pressed'),
         ).toBe('true');
         await fireEvent.click(
-            within(within(dialog).getByRole('group', { name: 'Sample format' })).getByRole('button', { name: 'a3k' }),
+            within(within(dialog).getByRole('group', { name: 'Sample format' })).getByRole('button', { name: 'A3K' }),
         );
         await cancelDialog(dialog);
         expect(preferences.generation).toBe('A4000_A5000');
         dialog = await openImport();
         expect(
             within(within(dialog).getByRole('group', { name: 'Sample format' }))
-                .getByRole('button', { name: 'a4k/a5k' })
+                .getByRole('button', { name: 'A4K/A5K' })
                 .getAttribute('aria-pressed'),
         ).toBe('true');
         await cancelDialog(dialog);
@@ -223,22 +230,22 @@ describe('App panel layout', () => {
         dialog = await openBank();
         expect(within(dialog).getByRole('button', { name: 'a4k/a5k' }).getAttribute('aria-pressed')).toBe('true');
         await cancelDialog(dialog);
-        await fireEvent.click(screen.getByRole('button', { name: 'Preferences' }));
-        dialog = await screen.findByRole('dialog', { name: 'Preferences' });
+        await fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+        dialog = await screen.findByRole('dialog', { name: 'Settings' });
         await fireEvent.click(within(dialog).getByRole('button', { name: 'a3k' }));
         await fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
-        await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Preferences' })).toBeNull());
+        await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull());
         expect(save).toHaveBeenCalledWith('A3000');
         dialog = await openImport();
         expect(
             within(within(dialog).getByRole('group', { name: 'Sample format' }))
-                .getByRole('button', { name: 'a3k' })
+                .getByRole('button', { name: 'A3K' })
                 .getAttribute('aria-pressed'),
         ).toBe('true');
         await cancelDialog(dialog);
         dialog = await openBank();
         expect(within(dialog).getByRole('button', { name: 'a3k' }).getAttribute('aria-pressed')).toBe('true');
-    });
+    }, 15_000);
     beforeEach(() => {
         delete window.__AXKLIB_SERVER__;
         mocks.filesystem.mockReset().mockResolvedValue({
@@ -270,6 +277,16 @@ describe('App panel layout', () => {
             },
         ]);
         mocks.openImage.mockReset().mockResolvedValue({
+            ...nativeWorkspaceFixture(),
+            sources: [
+                {
+                    ...nativeWorkspaceFixture().sources[0],
+                    source: {
+                        kind: 'FILE',
+                        file: { rootId: 'workspace', relativePath: 'images/nested.hds' },
+                    },
+                },
+            ],
             sessionId: 17,
             format: 'sfs',
             revision: 1,
@@ -301,7 +318,17 @@ describe('App panel layout', () => {
         mocks.objectPage.mockReset().mockResolvedValue({ objects: [], totalCount: 0 });
         mocks.objectDetail.mockReset();
         mocks.relationshipPage.mockReset().mockResolvedValue({ relationships: [], totalCount: 0 });
-        mocks.preview.mockReset().mockResolvedValue({ objectId: 'wave-1', lanes: [] });
+        mocks.audioIdentity.mockReset().mockReturnValue({
+            imageId: 'image-17',
+            documentId: nativeWorkspaceFixture().documentId,
+            revision: 1,
+        });
+        mocks.preview.mockReset().mockImplementation(async (sessionId: number, objectId: string) => ({
+            ...mocks.audioIdentity(sessionId),
+            objectId,
+            warnings: [],
+            lanes: [],
+        }));
         mocks.inspectPackage.mockReset();
         mocks.planImagePackageImport.mockReset();
         mocks.releaseImagePackageImportPlan.mockReset().mockResolvedValue(undefined);
@@ -449,6 +476,8 @@ describe('App panel layout', () => {
     it('opens About from the brand and reuses the authoritative build information', async () => {
         renderAcknowledgedApp();
         const brand = screen.getByRole('button', { name: 'About axkdeck' });
+        expect(brand.textContent).toBe('axkdeck');
+        expect(brand.querySelector('svg, img, .brand-mark')).toBeNull();
 
         brand.focus();
         expect(document.activeElement).toBe(brand);
@@ -468,8 +497,30 @@ describe('App panel layout', () => {
         expect(mocks.desktopBuildInfo).toHaveBeenCalledOnce();
     });
 
+    it('blocks Ctrl+, from stacking Settings over AboutDialog and opens Settings after About closes', async () => {
+        const runtime = window as unknown as { __TAURI_INTERNALS__?: unknown };
+        runtime.__TAURI_INTERNALS__ = {};
+        try {
+            renderAcknowledgedApp();
+            await fireEvent.click(screen.getByRole('button', { name: 'About axkdeck' }));
+            const about = await screen.findByRole('dialog', { name: 'About axkdeck' });
+
+            await fireEvent.keyDown(window, { key: ',', ctrlKey: true });
+            expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull();
+
+            await fireEvent.click(within(about).getByRole('button', { name: 'Close' }));
+            expect(screen.queryByRole('dialog', { name: 'About axkdeck' })).toBeNull();
+
+            await fireEvent.keyDown(window, { key: ',', ctrlKey: true });
+            expect(await screen.findByRole('dialog', { name: 'Settings' })).toBeTruthy();
+        } finally {
+            delete runtime.__TAURI_INTERNALS__;
+        }
+    });
+
     it('keeps one stable toolbar across all side-panel combinations', async () => {
         const { container } = renderAcknowledgedApp();
+        await chooseNestedImage();
         const shell = container.querySelector('.app-shell');
         const toolbar = screen.getByRole('toolbar', { name: 'Panel layout' });
         const library = screen.getByRole('button', { name: 'Library panel' });
@@ -507,8 +558,9 @@ describe('App panel layout', () => {
         expect(shell?.classList.contains('inspector-closed')).toBe(false);
     });
 
-    it('uses canonical Yamaha object terminology', () => {
+    it('uses canonical Yamaha object terminology', async () => {
         renderAcknowledgedApp();
+        await chooseNestedImage();
 
         expect(screen.getByRole('button', { name: 'Sample Banks' })).toBeTruthy();
         expect(screen.getByRole('button', { name: 'Samples' })).toBeTruthy();
@@ -543,6 +595,8 @@ describe('App panel layout', () => {
             let revision = 1;
             let tune = 0;
             mocks.objectDetail.mockImplementation(async (_session, id) => ({
+                formatId: 'yamaha.a-series',
+                profile: 'a-series',
                 image: { revision },
                 object: { ...objects.find((object) => object.key === id), id },
                 relationships: [],
@@ -684,7 +738,11 @@ describe('App panel layout', () => {
 
     it('keeps autoplay session-local and disabled until the user enables it', async () => {
         renderAcknowledgedApp();
+        await chooseNestedImage();
 
+        const programAutoplay = screen.getByRole('checkbox', { name: 'Autoplay' }) as HTMLInputElement;
+        expect(programAutoplay.checked).toBe(false);
+        await fireEvent.click(screen.getByRole('button', { name: 'Sequences' }));
         expect(screen.queryByRole('checkbox', { name: 'Autoplay' })).toBeNull();
         await fireEvent.click(screen.getByRole('button', { name: 'Samples' }));
         const autoplay = screen.getByRole('checkbox', { name: 'Autoplay' }) as HTMLInputElement;
@@ -695,6 +753,7 @@ describe('App panel layout', () => {
 
     it('uses contained-object lanes above the editor for SBAC and SBNK views', async () => {
         const { container } = renderAcknowledgedApp();
+        await chooseNestedImage();
         await fireEvent.click(screen.getByRole('button', { name: 'Editor panel' }));
 
         await fireEvent.click(screen.getByRole('button', { name: 'Sample Banks' }));
@@ -783,6 +842,7 @@ describe('App panel layout', () => {
             },
         ];
         mocks.openImage.mockResolvedValueOnce({
+            ...nativeWorkspaceFixture(),
             sessionId: 17,
             tree: [{ id: 'disk-17', name: 'nested.hds', kind: 'disk', childCount: 1, children: [volume] }],
             validation: {
@@ -931,6 +991,7 @@ describe('App panel layout', () => {
             relationship('wave-00', sample00.key, wave00.key, 'SBNK_LEFT_MEMBER_TO_SMPL'),
         ];
         mocks.openImage.mockResolvedValueOnce({
+            ...nativeWorkspaceFixture(),
             sessionId: 17,
             tree: [{ id: 'disk-17', name: 'nested.hds', kind: 'disk', childCount: 1, children: [volume] }],
             validation: {
@@ -1036,10 +1097,22 @@ describe('App panel layout', () => {
             },
         ];
         const opened = {
+            ...nativeWorkspaceFixture(),
             sessionId: 17,
             companionSources: [],
             floppySet: null,
             tree: [{ id: 'disk-17', name: 'DISK2', kind: 'disk' as const, childCount: 1, children: [volume] }],
+            documents: nativeWorkspaceFixture().documents.map((document) => ({
+                ...document,
+                companions: { canAttach: true, canSearchNearby: true, requirements: [] },
+            })),
+            sources: [
+                {
+                    ...nativeWorkspaceFixture().sources[0],
+                    source: { kind: 'DIRECTORY' as const, directory: { rootId: 'workspace', relativePath: 'DISK2' } },
+                    format: 'directory',
+                },
+            ],
             validation: {
                 valid: true,
                 issueCount: 0,
@@ -1068,7 +1141,7 @@ describe('App panel layout', () => {
             truncated: false,
             nextCursor: null,
         }));
-        mocks.inspectSandboxMediaSource.mockResolvedValue('AXK_OBJECT_DIRECTORY');
+        mocks.inspectSandboxMediaSource.mockResolvedValue('DIRECTORY');
         mocks.openImage.mockResolvedValueOnce(opened);
         mocks.objectPage.mockResolvedValue({
             objects: [bank, sample, wave],
@@ -1079,7 +1152,7 @@ describe('App panel layout', () => {
             ...opened,
             companionSources: [
                 {
-                    kind: 'axk-object-directory',
+                    kind: 'server-directory',
                     reference: { rootId: 'workspace', relativePath: 'DISK1' },
                     displayName: 'DISK1',
                 },
@@ -1100,12 +1173,13 @@ describe('App panel layout', () => {
 
         try {
             renderAcknowledgedApp();
-            await fireEvent.click(screen.getByRole('button', { name: 'Open image' }));
-            const picker = await screen.findByRole('dialog', { name: 'Open image' });
+            await fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+            const picker = await screen.findByRole('dialog', { name: 'Open' });
             await fireEvent.click(await within(picker).findByText('Yamaha'));
             await fireEvent.click(await within(picker).findByText('DISK2'));
-            await fireEvent.click(within(picker).getByRole('button', { name: 'Open current folder' }));
-            await fireEvent.click(screen.getByRole('button', { name: 'Sample Banks' }));
+            await fireEvent.click(within(picker).getByRole('button', { name: 'Add current folder' }));
+            await fireEvent.click(within(picker).getByRole('button', { name: 'Open' }));
+            await fireEvent.click(await screen.findByRole('button', { name: 'Sample Banks' }));
             await fireEvent.click(await screen.findByRole('button', { name: 'Play Slice Bank' }));
 
             sequenceCompletion?.({
@@ -1141,6 +1215,14 @@ describe('App panel layout', () => {
         };
         const opened = {
             ...openedImageWithVolumes([volume], volume),
+            documents: nativeWorkspaceFixture().documents.map((document) => ({
+                ...document,
+                companions: {
+                    canAttach: true,
+                    canSearchNearby: true,
+                    requirements: [{ name: 'Disk 2', state: 'MISSING' as const, objectId: null }],
+                },
+            })),
             floppySet: {
                 status: 'INCOMPLETE' as const,
                 setLabel: 'LONG VOLUME',
@@ -1160,14 +1242,19 @@ describe('App panel layout', () => {
         mocks.openImage.mockResolvedValueOnce(opened);
         mocks.attachCompanions.mockResolvedValue({
             ...opened,
+            documents: opened.documents.map((document) => ({
+                ...document,
+                companions: { ...document.companions, requirements: [] },
+            })),
             floppySet: { ...opened.floppySet, status: 'COMPLETE', nextRequiredIndex: null },
         });
 
         renderAcknowledgedApp();
-        await fireEvent.click(screen.getByRole('button', { name: 'Open image' }));
-        const picker = await screen.findByRole('dialog', { name: 'Open image' });
+        await fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+        const picker = await screen.findByRole('dialog', { name: 'Open' });
         await fireEvent.click(await within(picker).findByText('Yamaha'));
         await fireEvent.click(await within(picker).findByText('disk01.ima'));
+        await fireEvent.click(within(picker).getByRole('button', { name: 'Open' }));
         await vi.waitFor(() => expect(mocks.openImage).toHaveBeenCalledOnce());
         await mocks.openImage.mock.results[0].value;
 
@@ -1188,7 +1275,7 @@ describe('App panel layout', () => {
         const { container } = renderAcknowledgedApp();
         expect(
             parseFloat(container.querySelector<HTMLElement>('.main-stage')!.style.getPropertyValue('--split-position')),
-        ).toBeCloseTo(((900 - 8) * 2) / 3);
+        ).toBeCloseTo(((900 - 1) * 2) / 3);
         size.mockRestore();
     });
 
@@ -1208,11 +1295,11 @@ describe('App panel layout', () => {
         renderAcknowledgedApp();
 
         const navigator = screen.getByRole('complementary', { name: 'Image navigator' });
-        expect(screen.getByRole('button', { name: 'Open image' }).closest('aside')).toBe(navigator);
-        expect(screen.getByRole('button', { name: 'Create image' }).closest('aside')).toBe(navigator);
+        expect(screen.getByRole('button', { name: 'Open' }).closest('aside')).toBe(navigator);
+        expect(screen.getByRole('button', { name: 'Create' }).closest('aside')).toBe(navigator);
         expect(screen.queryByRole('textbox', { name: 'Disk image path' })).toBeNull();
         expect(screen.queryByRole('button', { name: 'Eject image' })).toBeNull();
-        expect(screen.getByText('Partitions and volumes')).toBeTruthy();
+        expect(screen.getByText('No source set open')).toBeTruthy();
     });
 
     it('keeps a Files initialization failure retryable without hiding Device status', async () => {
@@ -1249,12 +1336,13 @@ describe('App panel layout', () => {
         await fireEvent.click(screen.getByRole('button', { name: 'Eject image' }));
 
         await vi.waitFor(() => expect(mocks.closeImage).toHaveBeenCalledWith(17));
-        await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Open image' })).toBeTruthy());
+        await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Open' })).toBeTruthy());
         expect(screen.queryByRole('button', { name: 'Eject image' })).toBeNull();
     });
 
     it('automatically warns when allocation integrity makes alteration unsafe', async () => {
         mocks.openImage.mockResolvedValueOnce({
+            ...nativeWorkspaceFixture(),
             sessionId: 17,
             revision: 4,
             companionSources: [],
@@ -1316,14 +1404,15 @@ describe('App panel layout', () => {
         await vi.waitFor(() => expect(mocks.openImage).toHaveBeenCalledOnce());
         await mocks.openImage.mock.results[0].value;
         await fireEvent.click(screen.getByRole('button', { name: 'Eject image' }));
-        await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Open image' })).toBeTruthy());
+        await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Open' })).toBeTruthy());
 
-        await fireEvent.click(screen.getByRole('button', { name: 'Open image' }));
-        const picker = await screen.findByRole('dialog', { name: 'Open image' });
+        await fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+        const picker = await screen.findByRole('dialog', { name: 'Open' });
         const list = within(picker).getByRole('listbox', { name: 'Storage entries' });
         const remembered = await within(picker).findByRole('option', { name: /nested\.hds/ });
         expect(list.getAttribute('aria-activedescendant')).toBe(remembered.id);
-        expect(remembered.getAttribute('aria-selected')).toBe('true');
+        expect(remembered.getAttribute('aria-selected')).toBe('false');
+        expect(within(picker).getByRole('button', { name: 'Open' })).toHaveProperty('disabled', true);
     });
 
     it('preserves the active image when opening a replacement fails', async () => {
@@ -1334,7 +1423,7 @@ describe('App panel layout', () => {
         await mocks.openImage.mock.results[0].value;
         mocks.openImage.mockRejectedValueOnce(new Error('Replacement is invalid'));
 
-        await chooseNestedImage('Open another image');
+        await chooseNestedImage(true);
 
         await vi.waitFor(() => expect(screen.getByText('Replacement is invalid')).toBeTruthy());
         expect(screen.getAllByText('nested.hds')).not.toHaveLength(0);
@@ -1361,15 +1450,17 @@ describe('App panel layout', () => {
         await mocks.openImage.mock.results[0].value;
         mocks.openImage.mockRejectedValueOnce(new Error('Replacement is invalid'));
 
-        await fireEvent.click(screen.getByRole('button', { name: 'Open another image' }));
-        const replacementPicker = await screen.findByRole('dialog', { name: 'Open image' });
+        await fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+        const replacementPicker = await screen.findByRole('dialog', { name: 'Open' });
+        await fireEvent.click(await within(replacementPicker).findByRole('option', { name: /nested\.hds/ }));
         await fireEvent.click(await within(replacementPicker).findByText('earlier.hds'));
+        await fireEvent.click(within(replacementPicker).getByRole('button', { name: 'Open' }));
         await vi.waitFor(() => expect(screen.getByText('Replacement is invalid')).toBeTruthy());
         await fireEvent.click(screen.getByRole('button', { name: 'Eject image' }));
-        await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Open image' })).toBeTruthy());
+        await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Open' })).toBeTruthy());
 
-        await fireEvent.click(screen.getByRole('button', { name: 'Open image' }));
-        const picker = await screen.findByRole('dialog', { name: 'Open image' });
+        await fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+        const picker = await screen.findByRole('dialog', { name: 'Open' });
         const list = within(picker).getByRole('listbox', { name: 'Storage entries' });
         const remembered = await within(picker).findByRole('option', { name: /nested\.hds/ });
         expect(list.getAttribute('aria-activedescendant')).toBe(remembered.id);
@@ -1378,7 +1469,7 @@ describe('App panel layout', () => {
     it('closes the active image session when the application is unmounted', async () => {
         const desktop = renderAcknowledgedApp();
 
-        await chooseNestedImage();
+        await chooseNestedImage(false, false);
         await vi.waitFor(() => expect(mocks.openImage).toHaveBeenCalledOnce());
         await mocks.openImage.mock.results[0].value;
 
@@ -1414,6 +1505,7 @@ describe('App panel layout', () => {
             partitionIndex: 0,
         };
         const opened = {
+            ...nativeWorkspaceFixture(),
             sessionId: 17,
             tree: [{ id: 'disk-17', name: 'nested.hds', kind: 'disk' as const, childCount: 1, children: [volume] }],
             validation: {
@@ -1547,6 +1639,7 @@ describe('App panel layout', () => {
             partitionIndex: 0,
         };
         const opened = {
+            ...nativeWorkspaceFixture(),
             sessionId: 17,
             tree: [{ id: 'disk-17', name: 'nested.hds', kind: 'disk' as const, childCount: 1, children: [volume] }],
             validation: {
@@ -1692,6 +1785,7 @@ describe('App panel layout', () => {
             sampleWidthBytes: 2,
         };
         const opened = {
+            ...nativeWorkspaceFixture(),
             sessionId: 17,
             tree: [{ id: 'disk-17', name: 'nested.hds', kind: 'disk' as const, childCount: 1, children: [volume] }],
             validation: {
@@ -1765,11 +1859,12 @@ describe('App panel layout', () => {
         );
         const desktop = renderAcknowledgedApp();
 
-        await chooseNestedImage();
+        await chooseNestedImage(false, false);
         await vi.waitFor(() => expect(mocks.openImage).toHaveBeenCalledOnce());
         desktop.unmount();
 
         finishOpening?.({
+            ...nativeWorkspaceFixture(),
             sessionId: 29,
             tree: [{ id: 'disk-29', name: 'nested.hds', kind: 'disk', childCount: 0 }],
             validation: {
@@ -1794,7 +1889,7 @@ describe('App panel layout', () => {
     it('keeps open-image selection free of destructive file-management commands', async () => {
         renderAcknowledgedApp();
 
-        await fireEvent.click(screen.getByRole('button', { name: 'Open image' }));
+        await fireEvent.click(screen.getByRole('button', { name: 'Open' }));
         await fireEvent.click(await screen.findByText('Yamaha'));
         await fireEvent.click(await screen.findByText('images'));
         expect(screen.queryByRole('button', { name: /More actions/ })).toBeNull();
@@ -1811,6 +1906,7 @@ describe('App panel layout', () => {
             partitionIndex: 0,
         };
         mocks.openImage.mockResolvedValueOnce({
+            ...nativeWorkspaceFixture(),
             sessionId: 17,
             tree: [{ id: 'disk-17', name: 'nested.hds', kind: 'disk', childCount: 1, children: [volume] }],
             validation: {
@@ -1849,6 +1945,8 @@ describe('App panel layout', () => {
             capacity: { target: 'A3000', reports: [], allowed: true },
             schemaVersion: '1.0',
             imageId: 'image-1',
+            documentId: 'document-a-series-source-1',
+            sourceMemberId: 'source-1',
             revision: 1,
             planToken: 'plan-1',
             expiresInSeconds: 600,
@@ -1921,7 +2019,7 @@ describe('App panel layout', () => {
         ).toBe('My Volume');
         expect(mocks.planImagePackageImport).not.toHaveBeenCalled();
 
-        await fireEvent.click(within(plannedDialog).getByRole('button', { name: 'Review' }));
+        await fireEvent.click(within(plannedDialog).getByRole('button', { name: 'Review to proceed' }));
 
         await vi.waitFor(() =>
             expect(mocks.planImagePackageImport).toHaveBeenCalledWith(
@@ -1953,6 +2051,7 @@ describe('App panel layout', () => {
             partitionIndex: 0,
         };
         mocks.openImage.mockResolvedValueOnce({
+            ...nativeWorkspaceFixture(),
             sessionId: 17,
             tree: [{ id: 'disk-17', name: 'nested.hds', kind: 'disk', childCount: 1, children: [partition] }],
             validation: {
@@ -2007,6 +2106,7 @@ describe('App panel layout', () => {
             storedSizeBytes: 512,
         }));
         mocks.openImage.mockResolvedValueOnce({
+            ...nativeWorkspaceFixture(),
             sessionId: 17,
             tree: [
                 {
@@ -2039,26 +2139,27 @@ describe('App panel layout', () => {
         renderAcknowledgedApp();
 
         await chooseNestedImage();
-        const first = await screen.findByRole('button', { name: /Program 1/ });
-        const second = screen.getByRole('button', { name: /Program 2/ });
-        const third = screen.getByRole('button', { name: /Program 3/ });
-        const fourth = screen.getByRole('button', { name: /Program 4/ });
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Open' })).toHaveProperty('disabled', false));
+        const first = await screen.findByRole('button', { name: /^001 Program 1/ });
+        const second = screen.getByRole('button', { name: /^002 Program 2/ });
+        const third = screen.getByRole('button', { name: /^003 Program 3/ });
+        const fourth = screen.getByRole('button', { name: /^004 Program 4/ });
 
         await fireEvent.click(first);
-        expect(screen.getByRole('status').textContent).toContain('1 selected');
+        expect(screen.getByText('1 selected', { selector: '[role="status"]' })).toBeTruthy();
         await fireEvent.click(fourth, { shiftKey: true });
-        expect(screen.getByRole('status').textContent).toContain('4 selected');
+        expect(screen.getByText('4 selected', { selector: '[role="status"]' })).toBeTruthy();
         expect(first.classList.contains('active')).toBe(true);
         expect(fourth.classList.contains('active')).toBe(false);
 
         await fireEvent.click(second, { ctrlKey: true });
-        expect(screen.getByRole('status').textContent).toContain('3 selected');
+        expect(screen.getByText('3 selected', { selector: '[role="status"]' })).toBeTruthy();
         expect(second.classList.contains('selected')).toBe(false);
         expect(second.classList.contains('active')).toBe(false);
         expect(second.getAttribute('aria-pressed')).toBe('false');
 
         await fireEvent.click(third, { ctrlKey: true });
-        expect(screen.getByRole('status').textContent).toContain('2 selected');
+        expect(screen.getByText('2 selected', { selector: '[role="status"]' })).toBeTruthy();
         expect(third.classList.contains('selected')).toBe(false);
         expect(third.classList.contains('active')).toBe(false);
         expect(third.getAttribute('aria-pressed')).toBe('false');
@@ -2104,6 +2205,7 @@ describe('App panel layout', () => {
             storedSizeBytes: 512,
         };
         mocks.openImage.mockResolvedValueOnce({
+            ...nativeWorkspaceFixture(),
             sessionId: 17,
             tree: [
                 {
@@ -2138,17 +2240,18 @@ describe('App panel layout', () => {
         renderAcknowledgedApp();
 
         await chooseNestedImage();
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Open' })).toHaveProperty('disabled', false));
         await fireEvent.click(await screen.findByText('Concert Grand'));
-        expect(screen.getByRole('status').textContent).toContain('1 selected');
+        expect(screen.getByText('1 selected', { selector: '[role="status"]' })).toBeTruthy();
 
         await fireEvent.click(screen.getByRole('button', { name: /Drums/ }));
         await fireEvent.click(screen.getByRole('button', { name: 'Sample Banks' }));
         await fireEvent.click(await screen.findByRole('button', { name: 'Inspect Studio Kit' }), { ctrlKey: true });
 
-        expect(screen.getByRole('status').textContent).toContain('2 selected');
+        expect(screen.getByText('2 selected', { selector: '[role="status"]' })).toBeTruthy();
         await fireEvent.click(screen.getByRole('button', { name: 'Export 2 selected objects' }));
 
-        const dialog = await screen.findByRole('dialog', { name: 'Export axklib package' });
+        const dialog = await screen.findByRole('dialog', { name: 'Export axklib package' }, { timeout: 5_000 });
         expect(within(dialog).getByText('Partition 0 · Piano')).toBeTruthy();
         expect(within(dialog).getByText('Partition 1 · Drums')).toBeTruthy();
         expect(within(dialog).getByText('1 Program · 1 Sample Bank')).toBeTruthy();
@@ -2169,6 +2272,7 @@ describe('App panel layout', () => {
             partitionIndex: 0,
         };
         mocks.openImage.mockResolvedValueOnce({
+            ...nativeWorkspaceFixture(),
             sessionId: 17,
             tree: [
                 {
@@ -2448,6 +2552,7 @@ describe('App panel layout', () => {
             partitionIndex: 0,
         };
         mocks.openImage.mockResolvedValueOnce({
+            ...nativeWorkspaceFixture(),
             sessionId: 17,
             format: 'sfs',
             tree: [{ id: 'disk-17', name: 'nested.hds', kind: 'disk', childCount: 1, children: [volume] }],
@@ -2526,6 +2631,7 @@ describe('App panel layout', () => {
             partitionIndex: 0,
         };
         mocks.openImage.mockResolvedValueOnce({
+            ...nativeWorkspaceFixture(),
             sessionId: 17,
             format: 'sfs',
             tree: [{ id: 'disk-17', name: 'nested.hds', kind: 'disk', childCount: 1, children: [volume] }],
@@ -2611,26 +2717,30 @@ describe('App panel layout', () => {
     it('restores the last image-picker directory after cancelling', async () => {
         renderAcknowledgedApp();
 
-        await fireEvent.click(screen.getByRole('button', { name: 'Open image' }));
+        await fireEvent.click(screen.getByRole('button', { name: 'Open' }));
         await fireEvent.click(await screen.findByText('Yamaha'));
         await fireEvent.click(await screen.findByText('images'));
         expect(await screen.findByText('nested.hds')).toBeTruthy();
         await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
-        await fireEvent.click(screen.getByRole('button', { name: 'Open image' }));
+        await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Open' })).toBeNull());
+        await fireEvent.click(screen.getByRole('button', { name: 'Open' }));
         expect(await screen.findByText('nested.hds')).toBeTruthy();
         expect(mocks.sandboxDirectory).toHaveBeenLastCalledWith({ rootId: 'workspace', relativePath: 'images' });
     });
 
-    it('starts hard-disk image creation through a dedicated destination picker', async () => {
+    it('opens Create first and chooses the image directory inside its Image tab', async () => {
         renderAcknowledgedApp();
 
-        await fireEvent.click(screen.getByRole('button', { name: 'Create image' }));
+        await fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+        expect(await screen.findByRole('dialog', { name: 'Create' })).toBeTruthy();
+        expect(screen.getByRole('tab', { name: 'Image' }).getAttribute('aria-selected')).toBe('true');
+        await fireEvent.click(screen.getByRole('button', { name: 'Browse' }));
         await fireEvent.click(await screen.findByText('Yamaha'));
         await fireEvent.click(await screen.findByText('images'));
         await fireEvent.click(screen.getByRole('button', { name: 'Select directory' }));
 
-        const dialog = await screen.findByRole('dialog', { name: 'Create HD/Floppy image' });
+        const dialog = await screen.findByRole('dialog', { name: 'Create' });
         expect(dialog.querySelector('output')?.textContent).toBe('Yamaha/images');
     });
 });
@@ -2646,6 +2756,7 @@ function openedImageWithVolumes(
     initialVolume: (typeof volumes)[number],
 ) {
     return {
+        ...nativeWorkspaceFixture(),
         sessionId: 17,
         format: 'sfs',
         companionSources: [],

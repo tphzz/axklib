@@ -6,6 +6,7 @@ export class MappingHeldNote {
     private readonly sequences = new Map<string, number>();
     private readonly retired = new Set<string>();
     private active: { clientId: string; sequence: number; token: string } | null = null;
+    private lastToken = '';
     private clientId = '';
     private timer: ReturnType<typeof setTimeout> | undefined;
     constructor(
@@ -31,7 +32,12 @@ export class MappingHeldNote {
         if (action.kind === 'release') {
             if (!this.sequences.has(action.clientId) && this.sequences.size >= 128) return Promise.resolve();
             this.sequences.set(action.clientId, Math.max(action.sequence, this.sequences.get(action.clientId) ?? 0));
-            if (this.active?.clientId === action.clientId && action.sequence >= this.active.sequence) this.stop();
+            if (this.active?.clientId === action.clientId && action.sequence >= this.active.sequence) {
+                clearTimeout(this.timer);
+                const token = this.active.token;
+                this.active = null;
+                this.audio.release(token);
+            }
             return Promise.resolve();
         }
         if (!allowed || !document)
@@ -55,6 +61,7 @@ export class MappingHeldNote {
         this.sequences.set(action.clientId, action.sequence);
         const token = `${action.clientId}:${action.sequence}`;
         this.active = { clientId: action.clientId, sequence: action.sequence, token };
+        this.lastToken = token;
         this.renew();
         return this.audio.play(document, this.role, token, action.note, action.velocity);
     }
@@ -64,8 +71,17 @@ export class MappingHeldNote {
     }
     stop(): void {
         clearTimeout(this.timer);
-        if (this.active) this.audio.release(this.active.token);
-        this.active = null;
+        if (this.active) {
+            const token = this.active.token;
+            this.active = null;
+            this.lastToken = '';
+            if (this.audio.stop) this.audio.stop(token);
+            else this.audio.release(token);
+        } else if (this.lastToken) {
+            const token = this.lastToken;
+            this.lastToken = '';
+            this.audio.stop?.(token);
+        }
     }
     reset(): void {
         this.stop();

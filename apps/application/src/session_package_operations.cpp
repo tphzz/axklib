@@ -1,3 +1,5 @@
+#include "axklib/application/formats/a_series/session_read.hpp"
+#include "axklib/application/image_session_contracts.hpp"
 #include "axklib/application/package_operations.hpp"
 
 #include <chrono>
@@ -16,6 +18,7 @@
 
 #include "axklib/alteration_transaction.hpp"
 #include "axklib/application/alteration_journal.hpp"
+#include "axklib/application/convert_with_moss_service.hpp"
 #include "axklib/application/download_archives.hpp"
 #include "axklib/application/image_sessions.hpp"
 #include "axklib/application/secure_random.hpp"
@@ -29,35 +32,44 @@
 
 using namespace axk::app::package_operations_internal;
 
-axk::app::Result<void> axk::app::bind_session_package_operations(OperationRegistry &registry, const Sandbox &sandbox,
-                                                                 UploadStore &uploads, ImageSessionManager &images,
-                                                                 AlterationJournalStore &journals,
-                                                                 DownloadArchiveStore &downloads) {
+axk::app::Result<void>
+axk::app::bind_session_package_operations(OperationRegistry &registry, const Sandbox &sandbox, UploadStore &uploads,
+                                          ImageSessionManager &images, AlterationJournalStore &journals,
+                                          DownloadArchiveStore &downloads,
+                                          ConvertWithMossStagingStore *convert_with_moss_staging) {
     auto state = std::make_shared<SessionPackageOperationState>();
 
     if (!registry.is_implemented("images.package_import.plan")) {
         auto bound = registry.bind(
             "images.package_import.plan",
-            [state, &sandbox, &uploads, &images](const Json &input, const OperationContext &context) -> Result<Json> {
+            [state, &sandbox, &uploads, &images,
+             convert_with_moss_staging](const Json &input, const OperationContext &context) -> Result<Json> {
                 const auto operation_started = Clock::now();
                 const auto diagnostic = [&](std::string_view phase, Clock::time_point started,
                                             const Json &details = Json::object()) {
-                    if (!context.diagnostic)
-                        return;
-                    auto event = details;
-                    event["event"] = "package_import_plan_phase";
-                    event["requestId"] = context.request_id;
-                    event["phase"] = phase;
-                    event["durationMs"] =
-                        std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count();
-                    context.diagnostic(event);
+                    try {
+                        if (!context.diagnostic ||
+                            (context.diagnostic_enabled && !context.diagnostic_enabled(diagnostic_level::debug)))
+                            return;
+                        auto event = details;
+                        event["level"] = "debug";
+                        event["source"] = "filesystem";
+                        event["event"] = "package_import_plan_phase";
+                        event["requestId"] = context.request_id;
+                        event["phase"] = phase;
+                        event["durationMs"] =
+                            std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count();
+                        context.diagnostic(event);
+                    } catch (...) {
+                    }
                 };
 
                 const auto admission_started = Clock::now();
                 const auto identity = parse_session_identity(input);
                 if (!identity)
                     return std::unexpected(identity.error());
-                auto session = images.begin_read(identity->first, context.owner_id, identity->second);
+                auto session = axk::app::formats::a_series::SessionReader::acquire(images, image_document_ref(input),
+                                                                                   context.owner_id, identity->second);
                 if (!session)
                     return std::unexpected(session.error());
                 if (session->media->kind() != axk::MediaKind::sfs) {
@@ -111,6 +123,8 @@ axk::app::Result<void> axk::app::bind_session_package_operations(OperationRegist
                             operation_error("package_plan_in_use", "package import plan is already being applied"));
                     }
                     if (found->second->image_id != identity->first ||
+                        found->second->document_id != session->document_id ||
+                        found->second->source_member_id != session->source_member_id ||
                         found->second->expected_revision != identity->second ||
                         found->second->package_set->inputs != sources) {
                         return std::unexpected(
@@ -122,14 +136,32 @@ axk::app::Result<void> axk::app::bind_session_package_operations(OperationRegist
                     std::vector<axk::PortablePackage> packages;
                     packages.reserve(sources.size());
                     std::uint64_t retained_bytes{};
+                    ConvertWithMossStagingStore::SelectionSession staged_selection_session;
                     for (const auto &source : sources) {
-                        auto resolved = resolve_package(source, context.owner_id, sandbox, uploads);
-                        if (!resolved)
-                            return std::unexpected(resolved.error());
-                        auto package = read_package(*resolved, true, context);
-                        if (!package)
-                            return std::unexpected(package.error());
-                        auto package_bytes = retained_package_bytes(*package);
+                        std::optional<axk::PortablePackage> loaded_package;
+                        if (const auto *staged = std::get_if<package_plan_internal::StagedConvertWithMossPackageRef>(
+                                &source.reference)) {
+                            if (convert_with_moss_staging == nullptr) {
+                                return std::unexpected(
+                                    operation_error("staged_import_not_found",
+                                                    "Staged ConvertWithMoss import storage is not configured."));
+                            }
+                            auto built = convert_with_moss_staging->build_selection_package(
+                                staged->staged_import_id, staged->staged_item_ids, context.owner_id,
+                                context.cancellation, &staged_selection_session);
+                            if (!built)
+                                return std::unexpected(built.error());
+                            loaded_package.emplace(std::move(*built));
+                        } else {
+                            auto resolved = resolve_package(source, context.owner_id, sandbox, uploads);
+                            if (!resolved)
+                                return std::unexpected(resolved.error());
+                            auto package = read_package(*resolved, true, context);
+                            if (!package)
+                                return std::unexpected(package.error());
+                            loaded_package.emplace(std::move(*package));
+                        }
+                        auto package_bytes = retained_package_bytes(*loaded_package);
                         if (!package_bytes)
                             return std::unexpected(package_bytes.error());
                         if (*package_bytes > std::numeric_limits<std::uint64_t>::max() - retained_bytes) {
@@ -137,7 +169,7 @@ axk::app::Result<void> axk::app::bind_session_package_operations(OperationRegist
                                                                    "retained package set exceeds supported bounds"));
                         }
                         retained_bytes += *package_bytes;
-                        packages.push_back(std::move(*package));
+                        packages.push_back(std::move(*loaded_package));
                     }
                     package_set = std::make_shared<VerifiedPackageSet>(
                         VerifiedPackageSet{std::move(sources), std::move(packages), retained_bytes});
@@ -215,13 +247,18 @@ axk::app::Result<void> axk::app::bind_session_package_operations(OperationRegist
                     if (auto verified = record->package_set->verify_sources(context.cancellation); !verified)
                         return std::unexpected(verified.error());
                 }
-                auto mutation = images.begin_mutation(record->image_id, context.owner_id, record->expected_revision);
+                auto mutation = images.begin_mutation({record->image_id, record->document_id}, context.owner_id,
+                                                      record->expected_revision, context.mutation_id);
                 if (!mutation)
                     return std::unexpected(mutation.error());
                 SessionMutationGuard mutation_guard{images, record->image_id, context.owner_id,
                                                     record->expected_revision};
+                if (mutation->source_member_id != record->source_member_id)
+                    return std::unexpected(operation_error("package_plan_stale", "Package plan source changed"));
 
-                auto current_snapshot = detail::reader_sha256(*mutation->target, context.cancellation);
+                auto current_snapshot = mutation->source.kind == ImageSourceKind::device
+                                            ? Result<std::string>{"device:" + mutation->target->revision()}
+                                            : detail::reader_sha256(*mutation->target, context.cancellation);
                 if (!current_snapshot)
                     return std::unexpected(current_snapshot.error());
                 if (*current_snapshot != record->plan.target_snapshot_id) {
@@ -261,10 +298,21 @@ axk::app::Result<void> axk::app::bind_session_package_operations(OperationRegist
                     return {};
                 };
                 mutation_guard.invalidate_on_abort(true);
-                if (auto applied = journals.apply(mutation->target, prepared->image_size_bytes, patches,
-                                                  context.cancellation, validate_commit, {}, admit_frozen);
+                bool rollback_verified{};
+                if (auto applied = images.apply_mutation(
+                        journals, *mutation, patches, context.cancellation, validate_commit,
+                        [&] { rollback_verified = true; }, admit_frozen);
                     !applied) {
-                    mutation_guard.invalidate_on_abort(!journals.storage_ready());
+                    const auto unsafe = !journals.storage_ready() || applied.error().code == "device_recovery_required";
+                    mutation_guard.invalidate_on_abort(unsafe);
+                    if (rollback_verified && !unsafe) {
+                        if (auto restored = images.refresh_rolled_back_mutation(record->image_id, context.owner_id,
+                                                                                record->expected_revision);
+                            !restored) {
+                            mutation_guard.invalidate_on_abort(true);
+                            return std::unexpected(restored.error());
+                        }
+                    }
                     return std::unexpected(applied.error());
                 }
                 if (!prepared_commit)
@@ -288,7 +336,8 @@ axk::app::Result<void> axk::app::bind_session_package_operations(OperationRegist
                 const auto identity = parse_session_identity(input);
                 if (!identity)
                     return std::unexpected(identity.error());
-                auto session = images.begin_read(identity->first, context.owner_id, identity->second);
+                auto session = axk::app::formats::a_series::SessionReader::acquire(images, image_document_ref(input),
+                                                                                   context.owner_id, identity->second);
                 if (!session)
                     return std::unexpected(session.error());
 
@@ -298,7 +347,7 @@ axk::app::Result<void> axk::app::bind_session_package_operations(OperationRegist
                     return std::unexpected(roots.error());
                 auto built = axk::build_portable_package(*session->media, *roots, context.cancellation);
                 if (!built && built.error().code == axk::ErrorCode::object_missing &&
-                    session->source.kind == ImageSourceKind::axk_object_directory) {
+                    session->source.kind == ImageSourceKind::directory) {
                     return std::unexpected(operation_error("companion_disks_required",
                                                            "Wave Data continues on another sampler disk. Add extracted "
                                                            "companion disk folders to export it.",

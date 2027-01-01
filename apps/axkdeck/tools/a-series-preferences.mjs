@@ -31,7 +31,7 @@ try {
             await page.getByRole('dialog').waitFor({ state: 'detached' });
             await page.getByRole('button', { name: 'Open preferences', exact: true }).focus();
             await page.keyboard.press('Enter');
-            await page.getByRole('dialog', { name: 'Preferences' }).waitFor();
+            await page.getByRole('dialog', { name: 'Settings' }).waitFor();
             await page.getByRole('button', { name: 'Save', exact: true }).focus();
             await page.keyboard.press('Tab');
             await assert.doesNotReject(() =>

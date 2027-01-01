@@ -58,9 +58,12 @@ impl DirectorySaveCandidateStore {
         Ok((destination, candidate.control.clone()))
     }
 
-    fn cancel(&self, id: &str) {
+    fn cancel(&mut self, id: &str) {
         if let Some(candidate) = self.values.get(id) {
             candidate.control.cancelled.store(true, Ordering::Relaxed);
+            if candidate.destination.is_some() {
+                self.values.remove(id);
+            }
         }
     }
 
@@ -119,7 +122,7 @@ pub(crate) async fn select_local_directory_export_destination(
     }
     if !matches!(
         export_label.as_str(),
-        "SFZ" | "WAV" | "MIDI" | "Packages" | "Floppies" | "Files"
+        "SFZ" | "WAV" | "MIDI" | "Packages" | "Floppies" | "Files" | "ConvertWithMoss"
     ) {
         return Err("the directory export kind is unsupported".to_owned());
     }

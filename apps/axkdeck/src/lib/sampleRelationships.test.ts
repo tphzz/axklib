@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { SamplerObject, SamplerRelationship } from './transport';
-import type { SampleStructureItem, WaveDataItem } from './types';
+import type { Program, SampleStructureItem, WaveDataItem } from './types';
 import {
+    auditionableProgramIds,
     auditionableSampleBankIds,
     auditionableSampleIds,
     distinctWaveDataForSample,
     linkedWaveDataForSample,
+    orderedSamplesForProgram,
     orderedVisibleSamples,
     orderedSamplesForBank,
     stereoSampleIds,
@@ -367,5 +369,79 @@ describe('orderedSamplesForBank', () => {
         };
 
         expect(orderedSamplesForBank('SBAC-1', [likely], [member])).toEqual([]);
+    });
+
+    it('orders Program samples in Sample Select order, expands Sample Banks, and deduplicates repeats', () => {
+        const directFirst = { ...sample('SBNK-1'), name: 'Lead C3' };
+        const bankA = { ...sample('SBNK-2'), name: 'Pad A2' };
+        const bankB = { ...sample('SBNK-3'), name: 'Pad B2' };
+        const bank: SampleStructureItem = {
+            ...sample('SBAC-1'),
+            objectType: 'SBAC',
+            name: 'Pads',
+        };
+        const program: Program = {
+            id: 'PROG-1',
+            objectId: 'PROG-1',
+            slot: '001',
+            programNumber: 1,
+            name: 'Combo',
+            object: { ...directFirst.object, key: 'PROG-1', objectType: 'PROG' },
+        };
+        const relationships: SamplerRelationship[] = [
+            {
+                ...relationship('p-bank', 'PROG_ASSIGNMENT_TO_SBAC', bank.objectId),
+                sourceObjectId: program.objectId,
+                assignmentState: 'stored-assignment',
+                assignmentIndex: 2,
+            },
+            {
+                ...relationship('p-direct', 'PROG_ASSIGNMENT_TO_SBNK', directFirst.objectId),
+                sourceObjectId: program.objectId,
+                assignmentState: 'stored-assignment',
+                assignmentIndex: 1,
+            },
+            {
+                ...relationship('p-dup', 'PROG_ASSIGNMENT_TO_SBNK', bankA.objectId),
+                sourceObjectId: program.objectId,
+                assignmentState: 'stored-assignment',
+                assignmentIndex: 3,
+            },
+            {
+                ...relationship('p-unresolved', 'PROG_ASSIGNMENT_TO_SBNK', undefined),
+                sourceObjectId: program.objectId,
+                assignmentState: 'stored-assignment',
+                assignmentIndex: 4,
+            },
+            {
+                ...relationship('b-2', 'SBAC_SLOT_TO_SBNK', bankB.objectId),
+                sourceObjectId: bank.objectId,
+                assignmentIndex: 2,
+            },
+            {
+                ...relationship('b-1', 'SBAC_SLOT_TO_SBNK', bankA.objectId),
+                sourceObjectId: bank.objectId,
+                assignmentIndex: 1,
+            },
+        ];
+
+        expect(orderedSamplesForProgram(program.objectId, relationships, [bank], [directFirst, bankA, bankB])).toEqual([
+            directFirst,
+            bankA,
+            bankB,
+        ]);
+
+        expect(
+            auditionableProgramIds(
+                relationships,
+                [program],
+                [bank],
+                [directFirst, bankA, bankB],
+                new Set([bankB.objectId]),
+            ),
+        ).toEqual(new Set([program.objectId]));
+        expect(
+            auditionableProgramIds(relationships, [program], [bank], [directFirst, bankA, bankB], new Set()),
+        ).toEqual(new Set());
     });
 });

@@ -16,6 +16,7 @@ import type {
     ImageSessionPackageExportDestination,
     ImageSessionVolumePackageExportDestination,
     ImageSessionVolumePackageExportInspection,
+    ImageSessionVolumePackageExportTarget,
     ImageSessionVolumeFloppyExportDestination,
     ImageSessionVolumeFloppyExportInspection,
     ImageSessionExportRoot,
@@ -61,8 +62,6 @@ import type {
     SequenceImportItem,
     SequenceSystemExclusivePolicy,
     MidiInspection,
-    Tx16wImportInspection,
-    Tx16wImportMode,
     VolumeMutation,
     VolumeDeletionInspection,
     VolumeCapacityInspection,
@@ -136,6 +135,37 @@ export interface InMemoryImageTransportOptions {
 }
 
 export class InMemoryImageTransport implements ImageTransport {
+    audioIdentity(sessionId: number): ReturnType<ImageTransport['audioIdentity']> {
+        const configured = this.options.operations?.audioIdentity;
+        if (configured) return configured(sessionId);
+        if (this.options.preview) {
+            const { imageId, documentId, revision } = this.options.preview;
+            return { imageId, documentId, revision };
+        }
+        throw this.unsupported('audioIdentity');
+    }
+    selectDocument(
+        sessionId: number,
+        documentId: string | null | undefined,
+        sourceMemberId?: string,
+    ): Promise<OpenedImage> {
+        return this.invoke('selectDocument', [sessionId, documentId, sourceMemberId]);
+    }
+    resolveDocuments(sessionId: number, selectedFormats: string[]): Promise<OpenedImage> {
+        return this.invoke('resolveDocuments', [sessionId, selectedFormats]);
+    }
+    nativeContent(sessionId: number): ReturnType<ImageTransport['nativeContent']> {
+        return this.invoke('nativeContent', [sessionId]);
+    }
+    nativeObjects(sessionId: number): ReturnType<ImageTransport['nativeObjects']> {
+        return this.invoke('nativeObjects', [sessionId]);
+    }
+    nativeRelationships(sessionId: number): ReturnType<ImageTransport['nativeRelationships']> {
+        return this.invoke('nativeRelationships', [sessionId]);
+    }
+    nativeObjectDetail(sessionId: number, objectId: string): ReturnType<ImageTransport['nativeObjectDetail']> {
+        return this.invoke('nativeObjectDetail', [sessionId, objectId]);
+    }
     inspectImportCapacity(
         sessionId: number,
         request: import('../importCapacity').CapacityImport,
@@ -238,7 +268,7 @@ export class InMemoryImageTransport implements ImageTransport {
         return this.invoke('sandboxDirectory', [directory, cursor]);
     }
 
-    inspectSandboxMediaSource(directory: DirectoryRef): Promise<'AXK_OBJECT_DIRECTORY' | null> {
+    inspectSandboxMediaSource(directory: DirectoryRef): Promise<'DIRECTORY' | null> {
         return this.invoke('inspectSandboxMediaSource', [directory]);
     }
 
@@ -254,7 +284,7 @@ export class InMemoryImageTransport implements ImageTransport {
         return this.invoke('deleteSandboxEntry', [entry]);
     }
 
-    async openImage(source: ImageLocation): Promise<OpenedImage> {
+    async openImage(source: ImageLocation[]): Promise<OpenedImage> {
         this.calls.push('openImage');
         const configured = this.options.operations?.openImage;
         if (configured) return configured(source);
@@ -351,7 +381,11 @@ export class InMemoryImageTransport implements ImageTransport {
     }
 
     allocationMapReference(sessionId: number): Promise<AllocationMapReference> {
-        return Promise.resolve({ imageId: `in-memory-${sessionId}`, revision: this.options.opened.revision ?? 1 });
+        return Promise.resolve({
+            imageId: `in-memory-${sessionId}`,
+            sourceMemberId: 'source-1',
+            revision: this.options.opened.revision ?? 1,
+        });
     }
 
     async closeImage(sessionId: number): Promise<void> {
@@ -468,10 +502,15 @@ export class InMemoryImageTransport implements ImageTransport {
         return this.invoke('startProgramAssignmentCleanup', [sessionId, contentScopeId, assignments]);
     }
 
-    async preview(sessionId: number, objectKey: string, binCount: number): Promise<PreviewEnvelope> {
+    async preview(
+        sessionId: number,
+        objectKey: string,
+        binCount: number,
+        options: import('../audioReadOptions').PreviewReadOptions,
+    ): Promise<PreviewEnvelope> {
         this.calls.push('preview');
         const configured = this.options.operations?.preview;
-        if (configured) return configured(sessionId, objectKey, binCount);
+        if (configured) return configured(sessionId, objectKey, binCount, options);
         if (this.options.preview) return this.options.preview;
         throw this.unsupported('preview');
     }
@@ -479,14 +518,17 @@ export class InMemoryImageTransport implements ImageTransport {
     prepareAuditionBundle(
         sessionId: number,
         objectKeys: readonly string[],
-        signal?: AbortSignal,
-        storedPcm?: boolean,
+        options: import('../audioReadOptions').AuditionReadOptions,
     ): Promise<AuditionBundleDescriptor> {
-        return this.invoke('prepareAuditionBundle', [sessionId, objectKeys, signal, storedPcm]);
+        return this.invoke('prepareAuditionBundle', [sessionId, objectKeys, options]);
     }
 
-    readAuditionContent(auditionId: string, contentSizeBytes: number, signal?: AbortSignal): Promise<ArrayBuffer> {
-        return this.invoke('readAuditionContent', [auditionId, contentSizeBytes, signal]);
+    readAuditionContent(
+        auditionId: string,
+        contentSizeBytes: number,
+        options: import('../audioReadOptions').AuditionContentOptions,
+    ): Promise<ArrayBuffer> {
+        return this.invoke('readAuditionContent', [auditionId, contentSizeBytes, options]);
     }
 
     deleteAudition(auditionId: string): Promise<void> {
@@ -518,14 +560,17 @@ export class InMemoryImageTransport implements ImageTransport {
         return this.invoke('inspectMidi', [source]);
     }
 
-    inspectTx16wDiskSet(
-        sessionId: number,
-        sources: InputFileLocation[],
-        target: AudioImportTarget,
-        importMode: Tx16wImportMode,
-    ): Promise<Tx16wImportInspection> {
-        return this.invoke('inspectTx16wDiskSet', [sessionId, sources, target, importMode]);
-    }
+    resolveCompanionSources: ImageTransport['resolveCompanionSources'] = (...args) =>
+        this.invoke('resolveCompanionSources', args);
+    conversionProfiles: ImageTransport['conversionProfiles'] = (...args) => this.invoke('conversionProfiles', args);
+    inspectConversion: ImageTransport['inspectConversion'] = (...args) => this.invoke('inspectConversion', args);
+    readConversionDownload: ImageTransport['readConversionDownload'] = (...args) =>
+        this.invoke('readConversionDownload', args);
+    prepareConversion: ImageTransport['prepareConversion'] = (...args) => this.invoke('prepareConversion', args);
+    conversionPlan: ImageTransport['conversionPlan'] = (...args) => this.invoke('conversionPlan', args);
+    releaseConversion: ImageTransport['releaseConversion'] = (...args) => this.invoke('releaseConversion', args);
+    executeConversion: ImageTransport['executeConversion'] = (...args) => this.invoke('executeConversion', args);
+    conversionExecution: ImageTransport['conversionExecution'] = (...args) => this.invoke('conversionExecution', args);
 
     startAudioImport(
         sessionId: number,
@@ -537,12 +582,26 @@ export class InMemoryImageTransport implements ImageTransport {
         return this.invoke('startAudioImport', [sessionId, target, items, options, policy]);
     }
 
-    startSampleBankCreation(sessionId: number, creation: SampleBankCreation): Promise<JobState> {
-        return this.invoke('startSampleBankCreation', [sessionId, creation]);
+    startSampleBankCreation(
+        sessionId: number,
+        creation: SampleBankCreation,
+        policy?: import('../importCapacity').CapacityPolicy,
+    ): Promise<JobState> {
+        return this.invoke(
+            'startSampleBankCreation',
+            policy === undefined ? [sessionId, creation] : [sessionId, creation, policy],
+        );
     }
 
-    startSampleBankAssignment(sessionId: number, assignment: SampleBankAssignment): Promise<JobState> {
-        return this.invoke('startSampleBankAssignment', [sessionId, assignment]);
+    startSampleBankAssignment(
+        sessionId: number,
+        assignment: SampleBankAssignment,
+        policy?: import('../importCapacity').CapacityPolicy,
+    ): Promise<JobState> {
+        return this.invoke(
+            'startSampleBankAssignment',
+            policy === undefined ? [sessionId, assignment] : [sessionId, assignment, policy],
+        );
     }
 
     startSequenceImport(
@@ -553,16 +612,6 @@ export class InMemoryImageTransport implements ImageTransport {
         policy?: import('../importCapacity').CapacityPolicy,
     ): Promise<JobState> {
         return this.invoke('startSequenceImport', [sessionId, target, items, systemExclusivePolicy, policy]);
-    }
-
-    startTx16wDiskSetImport(
-        sessionId: number,
-        sources: InputFileLocation[],
-        target: AudioImportTarget,
-        importMode: Tx16wImportMode,
-        policy?: import('../importCapacity').CapacityPolicy,
-    ): Promise<JobState> {
-        return this.invoke('startTx16wDiskSetImport', [sessionId, sources, target, importMode, policy]);
     }
 
     startImageSequenceExport(
@@ -624,7 +673,7 @@ export class InMemoryImageTransport implements ImageTransport {
 
     planImagePackageImport(
         sessionId: number,
-        sources: InputFileLocation[],
+        sources: import('../storageLocations').PackageImportSourceLocation[],
         destination: ImageSessionPackageImportDestination,
         renames?: PackageRename[],
         programSlotAssignments?: PackageProgramSlotAssignment[],
@@ -669,10 +718,10 @@ export class InMemoryImageTransport implements ImageTransport {
 
     startImageVolumePackageExport(
         sessionId: number,
-        scopeId: string,
+        target: ImageSessionVolumePackageExportTarget,
         destination: ImageSessionVolumePackageExportDestination,
     ): Promise<JobState> {
-        return this.invoke('startImageVolumePackageExport', [sessionId, scopeId, destination]);
+        return this.invoke('startImageVolumePackageExport', [sessionId, target, destination]);
     }
 
     inspectImageVolumeFloppyExport(
@@ -792,6 +841,43 @@ export class InMemoryImageTransport implements ImageTransport {
 
     cancelJob(jobId?: number): Promise<void> {
         return this.invoke('cancelJob', [jobId]);
+    }
+
+    convertWithMossSettings() {
+        return this.invoke<import('../convertWithMoss').ConvertWithMossSettings>('convertWithMossSettings', []);
+    }
+
+    updateConvertWithMossSettings(input: import('../convertWithMoss').ConvertWithMossSettingsUpdateRequest) {
+        return this.invoke<import('../convertWithMoss').ConvertWithMossSettings>('updateConvertWithMossSettings', [
+            input,
+        ]);
+    }
+
+    refreshConvertWithMossSettings() {
+        return this.invoke<import('../convertWithMoss').ConvertWithMossSettings>('refreshConvertWithMossSettings', []);
+    }
+
+    startConvertWithMossImport(request: import('../convertWithMoss').ConvertWithMossImportRequest) {
+        return this.invoke<JobState>('startConvertWithMossImport', [request]);
+    }
+
+    releaseConvertWithMossStagedImport(stagedImportId: string): Promise<void> {
+        return this.invoke('releaseConvertWithMossStagedImport', [stagedImportId]);
+    }
+
+    startImageConvertWithMossExport(
+        sessionId: number,
+        destinationFormat: string,
+        roots: import('../convertWithMoss').ImageSessionConvertWithMossExportRoot[],
+        destination: import('../convertWithMoss').ConvertWithMossExportDestination,
+    ): Promise<JobState> {
+        return this.invoke('startImageConvertWithMossExport', [sessionId, destinationFormat, roots, destination]);
+    }
+
+    adoptServerJob(serverJobId: string, operationId: string): JobState {
+        const operation = this.options.operations?.adoptServerJob;
+        if (typeof operation === 'function') return operation(serverJobId, operationId);
+        return { jobId: 1, serverJobId, kind: operationId, status: 'queued' };
     }
 
     private invoke<Result>(name: keyof ImageTransport, arguments_: unknown[]): Promise<Result> {

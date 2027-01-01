@@ -2,12 +2,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "axklib/floppy_catalog_internal.hpp"
@@ -19,7 +21,8 @@
 
 namespace axk::detail {
 
-Result<void> validate_authored_volume(const VolumeSpec &volume);
+enum class WaveInput { file, prepared };
+Result<void> validate_authored_volume(const VolumeSpec &volume, WaveInput input = WaveInput::file);
 
 class TemporaryPublication;
 
@@ -39,6 +42,13 @@ struct PreparedRecord {
     std::uint32_t cluster{};
     std::uint32_t clusters{};
 };
+
+Result<std::vector<std::byte>> sfs_ascii(std::string_view value, std::size_t size, std::byte pad = std::byte{' '});
+Result<WrittenImageLayout>
+emit_hds_records(const HdsBuildManifest &manifest, const std::vector<PartitionGeometry> &geometry,
+                 const std::vector<std::vector<PreparedRecord>> &all_records, const std::filesystem::path &output_path,
+                 const std::function<Result<void>(std::uint64_t, std::span<const std::byte>)> &write_at,
+                 const CancellationToken &cancellation);
 
 struct PreparedWaveformMember {
     std::string name;
@@ -181,10 +191,10 @@ Result<std::vector<std::byte>> encode_sfs_index_record(const PreparedRecord &rec
                                                        std::uint32_t size,
                                                        std::span<const std::uint32_t> continuation_clusters = {});
 
-Result<std::vector<PreparedRecord>> prepare_partition_records(const PartitionSpec &partition,
-                                                              const PartitionGeometry &geometry,
-                                                              std::size_t partition_count,
-                                                              const CancellationToken &cancellation);
+Result<std::vector<PreparedRecord>>
+prepare_partition_records(const PartitionSpec &partition, const PartitionGeometry &geometry,
+                          std::size_t partition_count, const CancellationToken &cancellation,
+                          std::optional<std::span<ImportedAudio>> prepared_audio = {});
 Result<std::size_t> checked_directory_index_size(std::span<const PreparedRecord> records);
 
 Result<PreparedMediaImage> prepare_media_image(const MediaBuildManifest &manifest, const MediaBuildLimits &limits,
@@ -223,6 +233,8 @@ Result<WrittenMediaImage> write_floppy_disk_set(const PreparedMediaImage &image,
                                                 const std::filesystem::path &output_path, bool overwrite,
                                                 const CancellationToken &cancellation);
 Result<Iso9660Layout> plan_iso9660_layout(const PreparedMediaImage &image);
+Result<std::vector<std::byte>> build_iso9660_image(const PreparedMediaImage &image,
+                                                   const CancellationToken &cancellation);
 Result<void> write_iso9660_image(const PreparedMediaImage &image, TemporaryPublication &publication,
                                  const CancellationToken &cancellation);
 

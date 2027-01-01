@@ -1,8 +1,13 @@
 #include <array>
+#include <atomic>
+#include <cstdint>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <limits>
+#include <random>
+#include <string>
+#include <string_view>
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
@@ -83,10 +88,18 @@ std::filesystem::path fixture_path() {
            "HD00_512_single_sbnk_authored.hds";
 }
 
+std::filesystem::path unique_temp_path(std::string_view prefix) {
+    static std::atomic<std::uint64_t> counter{0U};
+    std::random_device random;
+    return std::filesystem::temp_directory_path() /
+           (std::string{prefix} + "-" + std::to_string(random()) + "-" + std::to_string(random()) + "-" +
+            std::to_string(counter.fetch_add(1U, std::memory_order_relaxed)));
+}
+
 class FileOperationsTest : public testing::Test {
   protected:
     void SetUp() override {
-        root_ = std::filesystem::temp_directory_path() / "axklib-file-operations-test";
+        root_ = unique_temp_path("axklib-file-operations-test");
         std::error_code error;
         std::filesystem::remove_all(root_, error);
         std::filesystem::create_directories(root_ / "reports");
@@ -439,8 +452,7 @@ TEST_F(FileOperationsTest, InfoReadsAnExplicitFlatObjectDirectory) {
     ASSERT_TRUE(axk::app::bind_file_operations(registry, *sandbox_));
     const auto result = registry.invoke(
         "report.info",
-        {{"sources",
-          {{{"kind", "AXK_OBJECT_DIRECTORY"}, {"directory", {{"rootId", "workspace"}, {"relativePath", "objects"}}}}}}},
+        {{"sources", {{{"kind", "DIRECTORY"}, {"directory", {{"rootId", "workspace"}, {"relativePath", "objects"}}}}}}},
         {.owner_id = "owner", .request_id = "request", .cancellation = {}, .progress = nullptr, .display_path = {}});
     ASSERT_TRUE(result) << result.error().message;
     EXPECT_EQ(result->at("loadedCount"), 1U);
