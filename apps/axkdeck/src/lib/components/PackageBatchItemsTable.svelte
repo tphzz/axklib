@@ -439,8 +439,26 @@
     }
 
     .capacity-unavailable {
-        border-color: color-mix(in srgb, var(--color-warning) 50%, transparent);
-        background: color-mix(in srgb, var(--color-warning) 10%, transparent);
+        border-color: var(--color-danger-border);
+        border-left: 3px solid var(--color-danger-border);
+        background: color-mix(in srgb, var(--color-danger-surface) 34%, var(--color-bg-deep));
+    }
+
+    .capacity-unavailable .capacity-heading strong,
+    .capacity-unavailable .capacity-metrics strong {
+        color: var(--color-danger);
+    }
+
+    @media (forced-colors: active) {
+        .capacity-unavailable {
+            border: 2px solid Highlight;
+            background: Canvas;
+            color: CanvasText;
+        }
+        .capacity-unavailable .capacity-heading strong,
+        .capacity-unavailable .capacity-metrics strong {
+            color: CanvasText;
+        }
     }
 
     .capacity-unavailable strong,

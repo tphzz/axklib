@@ -67,6 +67,7 @@
 
 <style>
     .import-capacity {
+        flex: none;
         min-width: 0;
     }
     .capacity-control {

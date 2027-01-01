@@ -275,6 +275,7 @@
             displayPlan,
             plan,
             visibleConflictCount: visibleConflicts.length,
+            spaceConflictCount: capacityGroups.length,
             canImport,
         }),
     );
@@ -374,7 +375,7 @@
 
                 <ImportCapacityControl
                     review={completion.capacity}
-                    admission={plan?.capacity}
+                    admission={displayPlan?.capacity ?? null}
                     disabled={busy || locked}
                     onchange={() => void onreplan()}
                 />

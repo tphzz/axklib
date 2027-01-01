@@ -19,6 +19,14 @@ const conflictsCardSource = readFileSync(
     resolve(process.cwd(), 'src/lib/components/PackageBatchConflictsCard.svelte'),
     'utf8',
 );
+const capacitySummarySource = readFileSync(
+    resolve(process.cwd(), 'src/lib/components/ImportCapacitySummary.svelte'),
+    'utf8',
+);
+const capacityIssuesSource = readFileSync(
+    resolve(process.cwd(), 'src/lib/components/ImportCapacityIssues.svelte'),
+    'utf8',
+);
 const tableSource = readFileSync(resolve(process.cwd(), 'src/lib/components/PackageBatchItemsTable.svelte'), 'utf8');
 const destinationSource = readFileSync(
     resolve(process.cwd(), 'src/lib/components/PackageBatchDestinationChooser.svelte'),
@@ -452,7 +460,13 @@ describe('PackageBatchImportDialog', () => {
             Array.from(footer?.querySelectorAll('button') ?? []).map((button) => button.textContent?.trim()),
         ).toEqual(['Cancel', 'Import']);
         expect(screen.getByRole('button', { name: 'Import' }).hasAttribute('disabled')).toBe(true);
-        expect(footer?.querySelector('[role="status"]')?.textContent).toContain('Review import issues');
+        const blockedStatus = footer?.querySelector('[role="status"]');
+        expect(blockedStatus?.textContent).toContain('Does not fit a3k sampler load target');
+        expect(blockedStatus?.classList.contains('error-status')).toBe(true);
+        expect(blockedStatus?.querySelector('[data-icon="triangle-alert"]')).toBeTruthy();
+        const blockedAlert = screen.getByRole('alert', { name: 'Sampler load capacity' });
+        expect(blockedAlert.classList.contains('capacity-summary-blocked')).toBe(true);
+        expect(blockedAlert.querySelector('[data-icon="triangle-alert"]')).toBeTruthy();
 
         await rendered.rerender({ ...currentProps, status: 'applying' });
         expect(
@@ -973,6 +987,136 @@ describe('PackageBatchImportDialog', () => {
         expect(screen.queryByText(constrainedPlan.conflicts[0].message)).toBeNull();
         expect(screen.getByTitle('Requires 5010 records on an empty partition; maximum 5009')).toBeTruthy();
         expect(screen.getByRole('button', { name: 'Import' }).hasAttribute('disabled')).toBe(true);
+        const statusEl = screen.getByRole('status');
+        expect(statusEl.classList.contains('error-status')).toBe(true);
+        expect(statusEl.querySelector('[data-icon="triangle-alert"]')).toBeTruthy();
+        expect(tableSource).toContain('border-color: var(--color-danger-border)');
+    });
+
+    it('highlights sampler load capacity rejections in a crimson callout and danger footer status', async () => {
+        const capacityBlocked = structuredClone(plan);
+        capacityBlocked.capacity = {
+            target: 'A3000',
+            allowed: false,
+            reports: [
+                {
+                    baseline: 'FRESH_POWER_ON_WIPE_VOLUME_LOAD',
+                    objectCounts: [],
+                    partitionIndex: 0,
+                    volumeDirectoryId: 1,
+                    volumeName: 'foo4',
+                    profiles: [
+                        {
+                            target: 'A3000',
+                            status: 'DOES_NOT_FIT',
+                            baselineBytes: 0,
+                            baselineSlots: 0,
+                            peakBytes: null,
+                            minimumResidentBytes: 0,
+                            minimumResidentSlots: null,
+                            residentBytes: null,
+                            parameterByteLimit: 524288,
+                            peakSlots: null,
+                            sharedObjectSlotLimit: 128,
+                            reasons: [
+                                {
+                                    code: 'SHARED_SLOTS_EXHAUSTED',
+                                    message: 'A clean load cannot allocate SBNK/GUF109 2 (object metadata).',
+                                },
+                            ],
+                        },
+                    ],
+                },
+            ],
+        };
+
+        const currentProps = props();
+        const rendered = render(PackageBatchImportDialog, { props: { ...currentProps, plan: capacityBlocked } });
+
+        const alert = screen.getByRole('alert', { name: 'Sampler load capacity' });
+        expect(alert.classList.contains('capacity-summary-blocked')).toBe(true);
+        expect(alert.querySelector('[data-icon="triangle-alert"]')).toBeTruthy();
+        expect(alert.textContent).toContain('Does not fit a3k sampler load target');
+        expect(alert.textContent).toContain(
+            'foo4: Does not fit · at least 0 B / 512 KiB · shared slots unavailable. A clean load cannot allocate SBNK/GUF109 2 (object metadata).',
+        );
+        expect(alert.textContent).toContain('Switch Sampler load target to a4k/a5k above');
+        expect(alert.querySelector('.capacity-alert-detail')?.getAttribute('tabindex')).toBe('0');
+
+        const statusEl = screen.getByRole('status');
+        expect(statusEl.textContent).toContain('Does not fit a3k sampler load target');
+        expect(statusEl.classList.contains('error-status')).toBe(true);
+        expect(statusEl.querySelector('[data-icon="triangle-alert"]')).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Import' }).hasAttribute('disabled')).toBe(true);
+
+        // Switching to a4k/a5k clears the stale a3k danger alert and shows a4k/a5k guidance if rejected too.
+        currentProps.completion.capacity.target = 'A4000_A5000';
+        const a4kBlocked = structuredClone(capacityBlocked);
+        a4kBlocked.capacity = {
+            target: 'A4000_A5000',
+            allowed: false,
+            reports: [
+                {
+                    baseline: 'FRESH_POWER_ON_WIPE_VOLUME_LOAD',
+                    objectCounts: [],
+                    partitionIndex: 0,
+                    volumeDirectoryId: 1,
+                    volumeName: 'foo4',
+                    profiles: [
+                        {
+                            target: 'A4000_A5000',
+                            status: 'DOES_NOT_FIT',
+                            baselineBytes: 0,
+                            baselineSlots: 0,
+                            peakBytes: 1200000,
+                            minimumResidentBytes: 1200000,
+                            minimumResidentSlots: 512,
+                            residentBytes: 1200000,
+                            parameterByteLimit: 1048576,
+                            peakSlots: 512,
+                            sharedObjectSlotLimit: 512,
+                            reasons: [
+                                {
+                                    code: 'PARAMETER_MEMORY_EXCEEDED',
+                                    message: 'Parameter memory exceeds 1 MiB.',
+                                },
+                            ],
+                        },
+                    ],
+                },
+            ],
+        };
+        await rendered.rerender({ ...currentProps, plan: a4kBlocked });
+        const a4kAlert = screen.getByRole('alert', { name: 'Sampler load capacity' });
+        expect(a4kAlert.textContent).toContain('Does not fit a4k/a5k sampler load target');
+        expect(a4kAlert.textContent).toContain('Reduce selected items or split across volumes, then review again.');
+        expect(screen.getByRole('status').textContent).toContain('Does not fit a4k/a5k sampler load target');
+
+        expect(capacitySummarySource).toContain('border-left: 3px solid var(--color-danger-border)');
+        expect(capacitySummarySource).toContain('@media (forced-colors: active)');
+        expect(capacitySummarySource).toContain('border: 2px solid Highlight');
+    });
+
+    it('renders partition space issues in a crimson danger card and sets danger footer status', () => {
+        const spaceBlocked = structuredClone(plan);
+        spaceBlocked.valid = false;
+        spaceBlocked.conflicts = [capacityConflict(0, 'wave-0'), capacityConflict(0, 'wave-1')];
+
+        render(PackageBatchImportDialog, { props: { ...props(), plan: spaceBlocked } });
+
+        const spaceAlert = screen.getByRole('alert', { name: 'Partition space issues' });
+        expect(spaceAlert.classList.contains('capacity-issues-card')).toBe(true);
+        expect(spaceAlert.querySelector('[data-icon="triangle-alert"]')).toBeTruthy();
+        expect(spaceAlert.textContent).toContain('Not enough space on Partition 1');
+
+        const statusEl = screen.getByRole('status');
+        expect(statusEl.textContent).toContain('Not enough space on destination partition');
+        expect(statusEl.classList.contains('error-status')).toBe(true);
+        expect(statusEl.querySelector('[data-icon="triangle-alert"]')).toBeTruthy();
+
+        expect(capacityIssuesSource).toContain('border-left: 3px solid var(--color-danger-border)');
+        expect(capacityIssuesSource).toContain('@media (forced-colors: active)');
+        expect(capacityIssuesSource).toContain('border: 2px solid Highlight');
     });
 
     it('renders the staged ConvertWithMoss origin banner, granularity toggle, filter bar, and large-library guidance', async () => {

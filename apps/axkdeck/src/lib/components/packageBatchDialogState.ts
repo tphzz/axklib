@@ -150,9 +150,12 @@ export function resolveBatchFooterState(input: {
     displayPlan: ImageSessionPackageImportPlan | null;
     plan: ImageSessionPackageImportPlan | null;
     visibleConflictCount: number;
+    spaceConflictCount?: number;
     canImport: boolean;
 }): PackageBatchFooterState {
     const recovery = isBatchRecoveryPhase(input.completionPhase);
+    const spaceConflictCount = input.spaceConflictCount ?? 0;
+    const capacityTargetLabel = input.plan?.capacity.target === 'A3000' ? 'a3k' : 'a4k/a5k';
     let statusText: string;
     if (recovery && input.completionMessage) {
         statusText = input.completionMessage;
@@ -187,6 +190,13 @@ export function resolveBatchFooterState(input: {
                 : 'Review changes before importing';
     } else if (input.visibleConflictCount > 0) {
         statusText = `${input.visibleConflictCount} ${input.visibleConflictCount === 1 ? 'issue prevents' : 'issues prevent'} import`;
+    } else if (spaceConflictCount > 0) {
+        statusText =
+            spaceConflictCount === 1
+                ? 'Not enough space on destination partition'
+                : `${spaceConflictCount} partitions lack space`;
+    } else if (input.plan && !input.plan.capacity.allowed) {
+        statusText = `Does not fit ${capacityTargetLabel} sampler load target`;
     } else if (input.canImport) {
         statusText = 'Ready to import';
     } else if (input.plan) {
@@ -201,11 +211,19 @@ export function resolveBatchFooterState(input: {
           ? input.completionMessage
           : statusText;
 
+    const postReviewBlocked =
+        !input.busy &&
+        !input.hasUnvalidatedChanges &&
+        input.selectedCount > 0 &&
+        Boolean(input.plan) &&
+        input.plan?.capacity.target === input.completionCapacityTarget &&
+        !input.canImport;
+
     const tone: 'danger' | 'warning' | 'default' = recovery
         ? 'warning'
         : !input.busy && input.calloutState
           ? 'danger'
-          : !input.busy && !input.hasUnvalidatedChanges && input.visibleConflictCount > 0
+          : postReviewBlocked
             ? 'danger'
             : 'default';
 
