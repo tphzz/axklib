@@ -8,6 +8,7 @@ import type { AuditionWorkflow } from '../audition/workflow.svelte';
 import type { MappingAudition } from '../program-mapping/audition';
 import LayoutControls from '../../lib/components/LayoutControls.svelte';
 import DetachedLowerZoneWindow from './DetachedLowerZoneWindow.svelte';
+import { LowerZoneClient } from './client.svelte';
 import { LowerZoneController } from './controller.svelte';
 import type {
     LowerZoneCommand,
@@ -577,6 +578,78 @@ describe('LowerZoneClient snapshot reference stability and active-object remote 
         expect(editors.visible).toBe(false);
         expect(onStatus).toHaveBeenCalledWith(expect.stringContaining('Window creation failed'));
 
+        controller.dispose();
+    });
+
+    it('forwards detached Program Sample Select auditionPlayTarget commands and syncs playability snapshot', async () => {
+        const pair = createPairedAdapters();
+        const playAssignmentTarget = vi.fn(async () => undefined);
+        const transport = {
+            audioIdentity: () => ({ imageId: 'img-1', documentId: 'doc-1', revision: 1 }),
+        } as unknown as ImageTransport;
+        const editors = {
+            visible: false,
+            locked: false,
+            documents: [],
+            comparison: { count: 0, status: '', entries: [] },
+            find: () => undefined,
+            load: vi.fn(async () => null),
+        } as unknown as ObjectEditorWorkflow;
+        const audition = {
+            state: { objectId: null, status: 'idle', playheadFrame: 0 },
+            autoplay: true,
+            playingProgramId: '',
+            playingSampleBankId: '',
+            auditionableSampleObjectIds: new Set(['s-1']),
+            auditionableSampleBankObjectIds: new Set(['b-1']),
+            unlock: vi.fn(),
+            stop: vi.fn(async () => undefined),
+            playPrepared: vi.fn(async () => undefined),
+            seekPrepared: vi.fn(),
+            playAssignmentTarget,
+        } as unknown as AuditionWorkflow;
+        const controller = new LowerZoneController({
+            transport,
+            editors,
+            audition,
+            mappings: [],
+            mappingAudio: { play: vi.fn(), release: vi.fn() } as unknown as MappingAudition,
+            sessionId: () => 1,
+        });
+        controller.setWorkspaceMeta({
+            mode: 'device',
+            documentFormatId: 'yamaha.a-series',
+            workspaceView: 'programs',
+            imageName: 'test.hds',
+            volumeName: 'Vol',
+            liveUsbAccess: null,
+            selection: {
+                kind: 'program',
+                program: { objectId: 'p-1', name: 'Pgm 1' },
+                assignments: [],
+                sampleSelect: {
+                    assigned: [],
+                    all: [
+                        { id: 's-1', targetObjectId: 's-1', targetType: 'SBNK', targetName: 'S1' },
+                        { id: 'b-1', targetObjectId: 'b-1', targetType: 'SBAC', targetName: 'B1' },
+                    ],
+                },
+            } as unknown as LowerZoneStateMessage['selection'],
+        });
+        await controller.connect(pair.host);
+        controller.detach();
+        const client = new LowerZoneClient(pair.windowAdapter);
+        await client.connect();
+        await waitFor(() => expect(client.connected).toBe(true));
+
+        const audioServices = client.createAudioServices();
+        expect(audioServices.audition.auditionableSampleObjectIds?.has('s-1')).toBe(true);
+        expect(audioServices.audition.auditionableSampleBankObjectIds?.has('b-1')).toBe(true);
+
+        await audioServices.audition.playAssignmentTarget?.('b-1', 'SBAC');
+        await waitFor(() => expect(playAssignmentTarget).toHaveBeenCalledWith('b-1', 'SBAC'));
+
+        client.dispose();
         controller.dispose();
     });
 });

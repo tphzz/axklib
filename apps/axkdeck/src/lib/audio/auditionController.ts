@@ -117,6 +117,7 @@ export class AuditionController {
         objectIds: readonly string[],
         oncomplete: (result: AuditionSequenceResult) => void = () => undefined,
         sequenceObjectId?: string,
+        sequenceLabel = 'Sample Bank',
     ): void {
         const sequenceGeneration = ++this.sequenceGeneration;
         this.cancelSequenceCompletion();
@@ -131,7 +132,7 @@ export class AuditionController {
             this.settleSequence(sequenceGeneration, { status: 'completed', playedCount: 0, skippedCount: 0 });
             return;
         }
-        void this.prepareAndStartSequence(sessionId, objectIds, sequenceGeneration, sequenceObjectId);
+        void this.prepareAndStartSequence(sessionId, objectIds, sequenceGeneration, sequenceObjectId, sequenceLabel);
     }
 
     private async prepareAndStartSequence(
@@ -139,6 +140,7 @@ export class AuditionController {
         objectIds: readonly string[],
         sequenceGeneration: number,
         sequenceObjectId?: string,
+        sequenceLabel = 'Sample Bank',
     ): Promise<void> {
         const generation = ++this.generation;
         this.assets.cancelActiveRequest();
@@ -163,7 +165,7 @@ export class AuditionController {
             const output = this.ensureContext();
             const context = output.context;
             const resumed = this.resumeContext(output, run);
-            const loading = this.assets.loadSequence(sessionId, objectIds, context, run);
+            const loading = this.assets.loadSequence(sessionId, objectIds, context, run, sequenceLabel);
             const [, entries] = await Promise.all([resumed, loading]);
             this.assets.finishRequest();
             if (generation !== this.generation || sequenceGeneration !== this.sequenceGeneration) return;
@@ -174,7 +176,7 @@ export class AuditionController {
                 preparationDurationMs: Math.round(monotonicNow() - run.startedAt),
             });
             this.assertAudioIdentity(sessionId, identity);
-            this.startSequence(entries, run, context, sequenceGeneration);
+            this.startSequence(entries, run, context, sequenceGeneration, sequenceLabel);
         } catch (error) {
             if (
                 generation !== this.generation ||
@@ -421,10 +423,10 @@ export class AuditionController {
         run: PlaybackRun,
         context: AudioContext,
         completionGeneration: number,
+        sequenceLabel = 'Sample Bank',
     ): void {
-        if (context !== this.context || context.state === 'closed') {
-            throw new Error('Audio output became unavailable before Sample Bank playback started');
-        }
+        if (context !== this.context || context.state === 'closed')
+            throw new Error(`Audio output became unavailable before ${sequenceLabel} playback started`);
         const gain = context.createGain();
         gain.connect(context.destination);
         const sequenceStart = context.currentTime + startLeadSeconds;
@@ -438,9 +440,8 @@ export class AuditionController {
         let loopedMemberCount = 0;
         let extendedMemberCount = 0;
         const segments = entries.map((entry) => {
-            if (!Number.isFinite(entry.buffer.duration) || entry.buffer.duration <= 0) {
-                throw new Error('Sample Bank member duration is invalid');
-            }
+            if (!Number.isFinite(entry.buffer.duration) || entry.buffer.duration <= 0)
+                throw new Error(`${sequenceLabel} member duration is invalid`);
             const source = context.createBufferSource();
             source.buffer = entry.buffer;
             const schedule = planDirectPlayback(entry.descriptor, entry.buffer.duration, 'interactive');

@@ -187,7 +187,9 @@ export class AuditionAssetStore {
         objectIds: readonly string[],
         context: BaseAudioContext,
         run: PlaybackRun,
+        sequenceLabel = 'Sample Bank',
     ): Promise<CachedAudition[]> {
+        const overflowMessage = `${sequenceLabel} audio is too large to audition safely`;
         const byId = new Map<string, CachedAudition>();
         const missing: string[] = [];
         for (const objectId of objectIds) {
@@ -201,9 +203,9 @@ export class AuditionAssetStore {
             }
             if (!missing.includes(objectId)) missing.push(objectId);
         }
-        const retainedDecodedBytes = [...byId.values()].reduce((total, entry) => total + entry.weightBytes, 0);
+        let retainedDecodedBytes = [...byId.values()].reduce((total, entry) => total + entry.weightBytes, 0);
         if (retainedDecodedBytes > this.maximumSequenceWorkingSetBytes) {
-            throw new Error('Sample Bank audio is too large to audition safely');
+            throw new Error(overflowMessage);
         }
         if (missing.length > 0) {
             const abort = new AbortController();
@@ -213,18 +215,25 @@ export class AuditionAssetStore {
                 requestedCount: objectIds.length,
                 missingCount: missing.length,
             });
-            const decoded = await this.fetchAndDecodeBundle(sessionId, missing, context, abort.signal, false, run, {
-                retainedDecodedBytes,
-                maximumBytes: this.maximumSequenceWorkingSetBytes,
-                overflowMessage: 'Sample Bank audio is too large to audition safely',
-            });
-            for (const [objectId, entry] of decoded) byId.set(objectId, entry);
+            const chunkLimit = 128;
+            for (let offset = 0; offset < missing.length; offset += chunkLimit) {
+                const chunk = missing.slice(offset, offset + chunkLimit);
+                const decoded = await this.fetchAndDecodeBundle(sessionId, chunk, context, abort.signal, false, run, {
+                    retainedDecodedBytes,
+                    maximumBytes: this.maximumSequenceWorkingSetBytes,
+                    overflowMessage,
+                });
+                for (const [objectId, entry] of decoded) {
+                    byId.set(objectId, entry);
+                    retainedDecodedBytes += entry.weightBytes;
+                }
+            }
         } else {
             this.emit(run, 'audio_bundle_cache_hit', { requestedCount: objectIds.length });
         }
         return objectIds.map((objectId) => {
             const entry = byId.get(objectId);
-            if (!entry) throw new Error(`Sample Bank member ${objectId} could not be decoded`);
+            if (!entry) throw new Error(`${sequenceLabel} member ${objectId} could not be decoded`);
             return entry;
         });
     }

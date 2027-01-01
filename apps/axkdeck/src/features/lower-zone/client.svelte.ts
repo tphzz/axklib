@@ -42,6 +42,10 @@ const EMPTY_STATE: LowerZoneStateMessage = {
     audition: {
         status: 'idle',
         objectId: null,
+        playingProgramId: '',
+        playingSampleBankId: '',
+        auditionableSampleIds: [],
+        auditionableSampleBankIds: [],
         draft: false,
         error: '',
         autoplay: false,
@@ -505,6 +509,21 @@ export class LowerZoneClient {
                         audition: { ...self.state.audition, autoplay: value },
                     };
                     void self.adapter.send({ kind: 'setAutoplay', autoplay: value }).catch(() => undefined);
+                },
+                get playingProgramId() {
+                    return self.state.audition.playingProgramId ?? '';
+                },
+                get playingSampleBankId() {
+                    return self.state.audition.playingSampleBankId ?? '';
+                },
+                get auditionableSampleObjectIds() {
+                    return new Set(self.state.audition.auditionableSampleIds ?? []);
+                },
+                get auditionableSampleBankObjectIds() {
+                    return new Set(self.state.audition.auditionableSampleBankIds ?? []);
+                },
+                playAssignmentTarget: async (targetObjectId: string, targetKind: 'SBNK' | 'SBAC') => {
+                    await self.adapter.send({ kind: 'auditionPlayTarget', targetObjectId, targetKind });
                 },
                 playPrepared: async () => undefined,
                 seekPrepared: (frame: number) => {

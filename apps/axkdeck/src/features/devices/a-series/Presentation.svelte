@@ -146,7 +146,7 @@
         lowerZone?.setASeriesMeta?.(null);
     });
     const lowerPanelAvailable = $derived(workspaceView !== 'wave-data' && workspaceView !== 'sequences');
-    const auditionAvailable = $derived(workspaceView !== 'programs' && workspaceView !== 'sequences');
+    const auditionAvailable = $derived(workspaceView !== 'sequences');
     const multiPartEditorContext = $derived(
         programPresentation === 'multi' && selectedMultiPart
             ? {
@@ -161,8 +161,8 @@
         lowerZone.setASeriesMeta({
             multiPartContext: multiPartEditorContext,
             assignmentQuery: audition.laneQueries.programs.secondary,
-            onassignmentquerychange: (value) => (audition.laneQueries.programs.secondary = value),
-            onassignmentselect: (row) => audition.selectAssignment(row),
+            onassignmentquerychange: (value) => audition.updateLaneQuery('programs', 'secondary', value),
+            onassignmentselect: (row) => void audition.selectAssignment(row),
         });
     });
 
@@ -195,7 +195,7 @@
         capacity.showObject();
         lowerOpen = true;
         selectedMultiPart = null;
-        audition.selectProgram(program);
+        void audition.selectProgram(program);
     }
 
     function selectMultiPart(part: SystemProgramPart, program: Program | null): void {
@@ -204,7 +204,7 @@
         clearSelection();
         if (program) {
             lowerOpen = true;
-            audition.selectProgram(program);
+            void audition.selectProgram(program);
             return;
         }
         catalog.selectedProgramId = '';
@@ -371,6 +371,10 @@
             onpresentationchange={changeProgramPresentation}
             onprogramselect={selectSingleProgram}
             onpartselect={selectMultiPart}
+            auditionableProgramIds={audition.auditionableProgramObjectIds}
+            playingProgramId={audition.playingProgramId}
+            onplayprogram={(program) => void audition.playProgram(program)}
+            onstop={() => void audition.stop()}
             objectRenameAvailable={mutation.objectRenameAvailable}
             onrenameobject={(target) => mutation.requestObjectRename(target)}
             {objectDeletionAvailable}
@@ -438,8 +442,8 @@
         selection={editorSelection}
         multiPartContext={multiPartEditorContext}
         assignmentQuery={audition.laneQueries.programs.secondary}
-        onassignmentquerychange={(value) => (audition.laneQueries.programs.secondary = value)}
-        onassignmentselect={(row) => audition.selectAssignment(row)}
+        onassignmentquerychange={(value) => audition.updateLaneQuery('programs', 'secondary', value)}
+        onassignmentselect={(row) => void audition.selectAssignment(row)}
     />
 {/snippet}
 {#snippet deviceInspector()}

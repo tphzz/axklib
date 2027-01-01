@@ -543,4 +543,58 @@ describe('ProgramWorkspace', () => {
         ]);
         expect(screen.queryByRole('menu')).toBeNull();
     });
+
+    it('renders Play/Stop buttons on Single Program rows and Multi Part rows', async () => {
+        const onplayprogram = vi.fn();
+        const onstop = vi.fn();
+        const playable = program(3, 'Bass');
+        const unplayable = program(4, 'Silent');
+
+        const view = render(ProgramWorkspace, {
+            props: {
+                ...baseProps,
+                programs: [playable, unplayable],
+                presentation: 'single',
+                auditionableProgramIds: new Set([playable.objectId]),
+                playingProgramId: '',
+                onplayprogram,
+                onstop,
+            },
+        });
+
+        const playBtn = screen.getByRole('button', { name: 'Play Bass' }) as HTMLButtonElement;
+        expect(playBtn.disabled).toBe(false);
+        const disabledBtn = screen.getByRole('button', { name: 'Silent cannot be auditioned' }) as HTMLButtonElement;
+        expect(disabledBtn.disabled).toBe(true);
+
+        await fireEvent.click(playBtn);
+        expect(onplayprogram).toHaveBeenCalledWith(playable);
+
+        await view.rerender({
+            ...baseProps,
+            programs: [playable, unplayable],
+            presentation: 'single',
+            auditionableProgramIds: new Set([playable.objectId]),
+            playingProgramId: playable.objectId,
+            onplayprogram,
+            onstop,
+        });
+        await fireEvent.click(screen.getByRole('button', { name: 'Stop Bass' }));
+        expect(onstop).toHaveBeenCalledOnce();
+
+        await view.rerender({
+            ...baseProps,
+            programs: [playable],
+            contexts,
+            presentation: 'multi',
+            auditionableProgramIds: new Set([playable.objectId]),
+            playingProgramId: '',
+            onplayprogram,
+            onstop,
+        });
+        const multiPlayButtons = screen.getAllByRole('button', { name: 'Play Bass' });
+        expect(multiPlayButtons.length).toBeGreaterThanOrEqual(1);
+        await fireEvent.click(multiPlayButtons[0]!);
+        expect(onplayprogram).toHaveBeenCalledTimes(2);
+    });
 });

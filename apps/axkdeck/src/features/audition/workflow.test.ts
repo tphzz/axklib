@@ -2,7 +2,14 @@ import { describe, expect, it, vi } from 'vitest';
 import { CatalogWorkflow } from '../catalog/workflow.svelte';
 import type { ImageTransport, PreviewEnvelope, SamplerObject, SamplerRelationship } from '../../lib/transport';
 import type { PackageExportSelectionState } from '../../lib/objectSelection';
-import type { PackageExportObject, SampleStructureItem, WaveDataItem, WorkspaceView } from '../../lib/types';
+import type {
+    PackageExportObject,
+    Program,
+    ProgramSampleSelectRow,
+    SampleStructureItem,
+    WaveDataItem,
+    WorkspaceView,
+} from '../../lib/types';
 import { AuditionWorkflow } from './workflow.svelte';
 
 function transportFixture(): ImageTransport {
@@ -393,5 +400,130 @@ describe('CatalogWorkflow Sample context', () => {
         expect(catalog.inspectorObjectId).toBe('');
         expect(catalog.editorObjectIds.samples).toBe('');
         expect(catalog.editorObjectIds.programs).toBe('program-1');
+    });
+});
+
+describe('AuditionWorkflow Program preview playback and Autoplay', () => {
+    it('indexes auditionable Programs and plays assigned Samples and expanded Sample Banks without switching views', async () => {
+        const directSample = { objectId: 'sample-direct', name: 'Oboe C4' } as SampleStructureItem;
+        const bankSampleA = { objectId: 'sample-bank-a', name: 'Strings A3' } as SampleStructureItem;
+        const bankSampleB = { objectId: 'sample-bank-b', name: 'Strings B3' } as SampleStructureItem;
+        const bank = { objectId: 'bank-1', name: 'Strings Bank' } as SampleStructureItem;
+        const program = { objectId: 'program-1', slot: '007', name: 'WND OBOE' } as Program;
+        const waveDirect = { objectKey: 'wave-direct' } as WaveDataItem;
+        const waveA = { objectKey: 'wave-a' } as WaveDataItem;
+        const waveB = { objectKey: 'wave-b' } as WaveDataItem;
+
+        const catalog = {
+            programs: [program],
+            sampleBanks: [bank],
+            samples: [directSample, bankSampleA, bankSampleB],
+            waveData: [waveDirect, waveA, waveB],
+            relationships: [
+                {
+                    ...relationship('p-1', program.objectId, 'PROG_ASSIGNMENT_TO_SBNK', directSample.objectId),
+                    assignmentState: 'stored-assignment',
+                    assignmentIndex: 1,
+                },
+                {
+                    ...relationship('p-2', program.objectId, 'PROG_ASSIGNMENT_TO_SBAC', bank.objectId),
+                    assignmentState: 'stored-assignment',
+                    assignmentIndex: 2,
+                },
+                {
+                    ...relationship('b-1', bank.objectId, 'SBAC_SLOT_TO_SBNK', bankSampleA.objectId),
+                    assignmentIndex: 1,
+                },
+                {
+                    ...relationship('b-2', bank.objectId, 'SBAC_SLOT_TO_SBNK', bankSampleB.objectId),
+                    assignmentIndex: 2,
+                },
+                relationship('w-direct', directSample.objectId, 'SBNK_LEFT_MEMBER_TO_SMPL', waveDirect.objectKey),
+                relationship('w-a', bankSampleA.objectId, 'SBNK_LEFT_MEMBER_TO_SMPL', waveA.objectKey),
+                relationship('w-b', bankSampleB.objectId, 'SBNK_LEFT_MEMBER_TO_SMPL', waveB.objectKey),
+            ],
+            selectedProgramId: '',
+            selectedBankId: '',
+            inspectorObjectId: '',
+            editorObjectIds: { programs: '', sequences: '', 'sample-banks': '', samples: '', 'wave-data': '' },
+            samplePreviewStates: {},
+            membersForBank: (bankId: string) => (bankId === bank.objectId ? [bankSampleA, bankSampleB] : []),
+            waveDataForSample: () => [],
+        } as unknown as CatalogWorkflow;
+
+        const setStatus = vi.fn();
+        const workflow = new AuditionWorkflow({
+            transport: transportFixture(),
+            catalog,
+            sessionId: () => 1,
+            workspaceView: () => 'programs',
+            selection: () => ({ items: [], anchors: {} }),
+            setSelection: () => undefined,
+            setWorkspaceView: () => undefined,
+            setInspectorOpen: () => undefined,
+            setStatus,
+            requestCompanionDisks: () => undefined,
+        });
+
+        const controller = (
+            workflow as unknown as {
+                controller: {
+                    playSequence: (...args: unknown[]) => void;
+                    play: (...args: unknown[]) => Promise<void>;
+                    stop: () => Promise<void>;
+                };
+            }
+        ).controller;
+        const playSequence = vi.spyOn(controller, 'playSequence').mockImplementation(() => undefined);
+        const play = vi.spyOn(controller, 'play').mockResolvedValue(undefined);
+
+        expect(workflow.auditionableProgramObjectIds).toEqual(new Set([program.objectId]));
+
+        // Autoplay off: selecting a Program does not start playback.
+        await workflow.selectProgram(program);
+        expect(playSequence).not.toHaveBeenCalled();
+
+        // Autoplay on: selecting a Program starts sequential playback of direct Sample + expanded Bank members.
+        workflow.autoplay = true;
+        await workflow.selectProgram(program);
+        expect(playSequence).toHaveBeenCalledWith(
+            1,
+            [directSample.objectId, bankSampleA.objectId, bankSampleB.objectId],
+            expect.any(Function),
+            program.objectId,
+            'Program',
+        );
+        expect(workflow.playingProgramId).toBe(program.objectId);
+        workflow.state = { objectId: directSample.objectId, status: 'playing', playheadFrame: 0 };
+        expect(workflow.label).toBe('WND OBOE / Oboe C4');
+
+        // Selecting a Sample Bank row inside Sample Select with Autoplay plays the Sample Bank without mutating selectedBankId.
+        playSequence.mockClear();
+        const bankRow = {
+            id: bank.objectId,
+            targetType: 'SBAC',
+            targetName: bank.name,
+            targetObjectId: bank.objectId,
+            navigable: true,
+            assigned: true,
+            receiveChannelDisplays: ['=Smp'],
+            sourceLoad: false,
+            relationships: [],
+        } satisfies ProgramSampleSelectRow;
+        await workflow.selectAssignment(bankRow);
+        expect(catalog.selectedBankId).toBe('');
+        expect(workflow.playingProgramId).toBe('');
+        expect(workflow.playingSampleBankId).toBe(bank.objectId);
+        expect(playSequence).toHaveBeenCalledWith(
+            1,
+            [bankSampleA.objectId, bankSampleB.objectId],
+            expect.any(Function),
+            bank.objectId,
+        );
+
+        // Direct play button click on a Sample assignment plays that Sample.
+        await workflow.playAssignmentTarget(directSample.objectId, 'SBNK');
+        expect(play).toHaveBeenCalledWith(1, directSample.objectId);
+        expect(setStatus).not.toHaveBeenCalled();
     });
 });

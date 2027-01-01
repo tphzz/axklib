@@ -20,7 +20,17 @@ export interface DetachedDraftPlayRequest {
 // The editor uses the workspace audio service, so only one audition can own output.
 export interface EditorAudioServices {
     transport: ImageTransport;
-    audition: Pick<AuditionWorkflow, 'state' | 'autoplay' | 'playPrepared' | 'seekPrepared' | 'stop'>;
+    audition: Pick<AuditionWorkflow, 'state' | 'autoplay' | 'playPrepared' | 'seekPrepared' | 'stop'> &
+        Partial<
+            Pick<
+                AuditionWorkflow,
+                | 'playingSampleBankId'
+                | 'playingProgramId'
+                | 'auditionableSampleObjectIds'
+                | 'auditionableSampleBankObjectIds'
+                | 'playAssignmentTarget'
+            >
+        >;
     mapping?: MappingAudio;
     selectionReads?: SelectionReadScheduler;
     playDraft?: (request: DetachedDraftPlayRequest) => Promise<void>;
@@ -28,6 +38,6 @@ export interface EditorAudioServices {
     setDraftVolume?: (volume: number) => void;
     playheadSourceFrame?: () => number | null;
 }
-const key = Symbol('editor-audio');
-export const provideEditorAudio = (services: EditorAudioServices) => setContext(key, services);
-export const editorAudio = (): EditorAudioServices | undefined => getContext(key);
+export const editorAudioContextKey = Symbol('editor-audio');
+export const provideEditorAudio = (services: EditorAudioServices) => setContext(editorAudioContextKey, services);
+export const editorAudio = (): EditorAudioServices | undefined => getContext(editorAudioContextKey);

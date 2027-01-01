@@ -216,6 +216,7 @@ describe('design system contract', () => {
         for (const path of [
             'lib/components/AuditionBar.svelte',
             'features/devices/a-series/sample/SampleTransport.svelte',
+            'features/devices/a-series/program/ProgramEditor.svelte',
         ]) {
             expect(sources.find((source) => source.path === path)!.source, path).toContain('class="compact-checkbox"');
         }

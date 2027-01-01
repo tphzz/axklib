@@ -26,7 +26,10 @@ import { allocationBlockerKey } from './validationStatus';
 import { applyOpenedImage } from './openedImageMetadata';
 
 export type CompanionRetry =
-    { kind: 'audition'; objectId: string } | { kind: 'sample-bank'; bankId: string } | ExportCompanionRetry;
+    | { kind: 'audition'; objectId: string }
+    | { kind: 'sample-bank'; bankId: string }
+    | { kind: 'program'; programId: string }
+    | ExportCompanionRetry;
 
 type CompanionSourceKind = 'file' | 'directory';
 
@@ -626,19 +629,18 @@ export class ImageSessionWorkflow {
 
     private async retryCompanionAction(retry: CompanionRetry): Promise<void> {
         const { audition, catalog, exports } = this.requireCollaborators();
-        if (retry.kind === 'audition') {
-            audition.playObject(retry.objectId);
-            return;
-        }
+        if (retry.kind === 'audition') return audition.playObject(retry.objectId);
         if (retry.kind === 'sample-bank') {
             const bank = catalog.sampleBanks.find((candidate) => candidate.objectId === retry.bankId);
             if (bank) await audition.playSampleBank(bank);
             return;
         }
-        if (retry.kind === 'package-export') {
-            await exports.runPackage(retry.destination, retry.localDestination);
+        if (retry.kind === 'program') {
+            const program = catalog.programs.find((candidate) => candidate.objectId === retry.programId);
+            if (program) await audition.playProgram(program);
             return;
         }
+        if (retry.kind === 'package-export') return exports.runPackage(retry.destination, retry.localDestination);
         await exports.runAudio(retry.destination, retry.format, retry.localDestination);
     }
 

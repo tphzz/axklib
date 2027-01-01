@@ -1,4 +1,5 @@
 <script lang="ts">
+    import AuditionRowButton from './AuditionRowButton.svelte';
     import CollectionRow from './CollectionRow.svelte';
     import {
         collectionPageStep,
@@ -53,6 +54,10 @@
         selection?: PackageExportSelectionState;
         onselectionchange?: (selection: PackageExportSelectionState) => void;
         onselectionlimit?: () => void;
+        auditionableProgramIds?: ReadonlySet<string>;
+        playingProgramId?: string;
+        onplayprogram?: (program: Program) => void;
+        onstop?: () => void;
     }
 
     let {
@@ -82,6 +87,10 @@
         selection = emptyPackageExportSelection(),
         onselectionchange = () => undefined,
         onselectionlimit = () => undefined,
+        auditionableProgramIds = new Set<string>(),
+        playingProgramId = '',
+        onplayprogram,
+        onstop = () => undefined,
     }: Props = $props();
 
     let objectMenu = $state<{ program: Program; objects: PackageExportObject[]; left: number; top: number } | null>(
@@ -413,10 +422,23 @@
             data-navigation-list
         >
             {#each filteredPrograms as program, index (program.id)}
+                {@const playbackActive = playingProgramId === program.objectId}
+                {@const auditionable = auditionableProgramIds.has(program.objectId)}
+                {#snippet programPlayback()}
+                    <AuditionRowButton
+                        name={program.name}
+                        active={playbackActive}
+                        {auditionable}
+                        unavailableTitle="No Samples with confirmed Wave Data"
+                        onplay={() => onplayprogram?.(program)}
+                        {onstop}
+                    />
+                {/snippet}
                 <CollectionRow
                     slotLabel={program.slot}
                     active={activeObjectId === program.objectId}
                     selected={selection.items.some((item) => item.objectId === program.objectId)}
+                    trailing={onplayprogram ? programPlayback : undefined}
                     data-collection-object-id={program.objectId}
                     data-navigation-index={index}
                     onclick={(event) => selectProgram(event, program)}
@@ -442,31 +464,76 @@
             {:else if !availableSystem2}
                 <p class="empty-copy">{multiUnavailableMessage}</p>
             {:else}
-                <div class="program-multi-table" role="region" aria-label="Multi Part assignments">
+                <div
+                    class="program-multi-table"
+                    class:has-playback={Boolean(onplayprogram)}
+                    role="region"
+                    aria-label="Multi Part assignments"
+                >
                     <div class="program-multi-header" aria-hidden="true">
-                        <span>Part</span><span>Program</span><span>Role</span>
+                        <span>Part</span><span>Program</span><span>Role</span>{#if onplayprogram}<span></span>{/if}
                     </div>
                     {#each filteredParts as part, index (part.partNumber)}
                         {@const assigned = programFor(part.programNumber)}
-                        <button
-                            type="button"
-                            class:active={selectedPartNumber === part.partNumber}
-                            data-navigation-index={index}
-                            aria-label={`Part ${part.partLabel}, ${programLabel(part.programNumber, assigned)}${part.master ? ', Master' : ''}`}
-                            aria-pressed={selectedPartNumber === part.partNumber}
-                            onclick={() => onpartselect(part, assigned)}
-                            onkeydown={(event) => navigateParts(event, index)}
-                        >
-                            <span class="program-multi-part">{part.partLabel}</span>
-                            <span class="program-multi-program">
-                                <span class="program-multi-program-slot">{programSlot(part.programNumber)}: </span>
-                                <strong>{programName(part.programNumber, assigned)}</strong>
-                                {#if assigned?.object.programFormat}<ProgramFormatBadge
-                                        format={assigned.object.programFormat}
-                                    />{/if}
-                            </span>
-                            <span class="program-multi-role">{part.master ? 'Master' : '—'}</span>
-                        </button>
+                        {#if onplayprogram}
+                            {@const playbackActive = Boolean(assigned && playingProgramId === assigned.objectId)}
+                            {@const auditionable = Boolean(assigned && auditionableProgramIds.has(assigned.objectId))}
+                            <div class="program-multi-row" class:active={selectedPartNumber === part.partNumber}>
+                                <button
+                                    type="button"
+                                    class="program-multi-trigger"
+                                    data-navigation-index={index}
+                                    aria-label={`Part ${part.partLabel}, ${programLabel(part.programNumber, assigned)}${part.master ? ', Master' : ''}`}
+                                    aria-pressed={selectedPartNumber === part.partNumber}
+                                    onclick={() => onpartselect(part, assigned)}
+                                    onkeydown={(event) => navigateParts(event, index)}
+                                >
+                                    <span class="program-multi-part">{part.partLabel}</span>
+                                    <span class="program-multi-program">
+                                        <span class="program-multi-program-slot"
+                                            >{programSlot(part.programNumber)}:
+                                        </span>
+                                        <strong>{programName(part.programNumber, assigned)}</strong>
+                                        {#if assigned?.object.programFormat}<ProgramFormatBadge
+                                                format={assigned.object.programFormat}
+                                            />{/if}
+                                    </span>
+                                    <span class="program-multi-role">{part.master ? 'Master' : '—'}</span>
+                                </button>
+                                <AuditionRowButton
+                                    name={programName(part.programNumber, assigned)}
+                                    active={playbackActive}
+                                    {auditionable}
+                                    unavailableTitle={assigned
+                                        ? 'No Samples with confirmed Wave Data'
+                                        : 'Program is not present in this Volume'}
+                                    onplay={() => {
+                                        if (assigned) onplayprogram(assigned);
+                                    }}
+                                    {onstop}
+                                />
+                            </div>
+                        {:else}
+                            <button
+                                type="button"
+                                class:active={selectedPartNumber === part.partNumber}
+                                data-navigation-index={index}
+                                aria-label={`Part ${part.partLabel}, ${programLabel(part.programNumber, assigned)}${part.master ? ', Master' : ''}`}
+                                aria-pressed={selectedPartNumber === part.partNumber}
+                                onclick={() => onpartselect(part, assigned)}
+                                onkeydown={(event) => navigateParts(event, index)}
+                            >
+                                <span class="program-multi-part">{part.partLabel}</span>
+                                <span class="program-multi-program">
+                                    <span class="program-multi-program-slot">{programSlot(part.programNumber)}: </span>
+                                    <strong>{programName(part.programNumber, assigned)}</strong>
+                                    {#if assigned?.object.programFormat}<ProgramFormatBadge
+                                            format={assigned.object.programFormat}
+                                        />{/if}
+                                </span>
+                                <span class="program-multi-role">{part.master ? 'Master' : '—'}</span>
+                            </button>
+                        {/if}
                     {:else}
                         <p class="empty-copy">No matching Multi Parts</p>
                     {/each}

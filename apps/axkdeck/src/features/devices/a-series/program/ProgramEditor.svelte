@@ -19,6 +19,7 @@
     import ProgramEnvelope from './ProgramEnvelope.svelte';
     import ProgramMapping from './ProgramMapping.svelte';
     import ProgramRanges from './ProgramRanges.svelte';
+    import { editorAudio } from '../../../object-editor/audioContext';
     let {
         document: suppliedDocument,
         navigation,
@@ -41,6 +42,7 @@
         multiPartContext?: { partLabel: string; programNumber: number } | null;
     } = $props();
     const document = untrack(() => suppliedDocument);
+    const audio = editorAudio();
     const snapshot = $derived(
         document.detail?.editing?.profile === 'a-series/program' ? document.detail.editing : null,
     );
@@ -235,12 +237,24 @@
         {/if}
     {/if}
 </div>
-<footer role="status" title={document.validation || document.status || multiNote || snapshot?.reason || 'Ready'}>
-    {document.validation ||
-        document.status ||
-        multiNote ||
-        snapshot?.reason ||
-        (document.draft.dirty ? 'Unsaved changes' : 'Ready')}
+<footer class="program-footer">
+    {#if audio}
+        <label class="program-autoplay">
+            <input class="compact-checkbox" type="checkbox" bind:checked={audio.audition.autoplay} />
+            <span>Autoplay</span>
+        </label>
+    {/if}
+    <span
+        class="program-status"
+        role="status"
+        title={document.validation || document.status || multiNote || snapshot?.reason || 'Ready'}
+    >
+        {document.validation ||
+            document.status ||
+            multiNote ||
+            snapshot?.reason ||
+            (document.draft.dirty ? 'Unsaved changes' : 'Ready')}
+    </span>
 </footer>
 
 <style>
@@ -306,14 +320,30 @@
         font-size: 10px;
         color: var(--color-text-muted);
     }
-    footer {
+    .program-footer {
+        display: flex;
+        align-items: center;
+        gap: 10px;
         flex: none;
         height: 26px;
-        line-height: 25px;
         border-top: 1px solid var(--color-border);
         padding: 0 8px;
         font-size: 10px;
         color: var(--color-text-muted);
+        min-width: 0;
+    }
+    .program-autoplay {
+        display: inline-flex;
+        flex: none;
+        align-items: center;
+        gap: 5px;
+        color: var(--color-text-muted);
+        cursor: pointer;
+        font-size: 9px;
+    }
+    .program-status {
+        min-width: 0;
+        flex: 1;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;

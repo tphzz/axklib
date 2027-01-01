@@ -878,6 +878,47 @@ input:focus-visible {
   align-items: center;
 }
 
+.program-multi-table.has-playback > .program-multi-header {
+  grid-template-columns: 64px minmax(180px, 1fr) 72px 26px;
+}
+
+.program-multi-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 26px var(--contained-playback-clearance);
+  align-items: center;
+  min-height: var(--density-row);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.program-multi-row:hover {
+  background: var(--color-panel);
+}
+
+.program-multi-row.active {
+  color: var(--color-text-strong);
+  background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+  box-shadow: inset 2px 0 var(--state-active-border);
+}
+
+.program-multi-trigger {
+  display: grid;
+  width: 100%;
+  min-height: var(--density-row);
+  grid-template-columns: 64px minmax(180px, 1fr) 72px;
+  align-items: center;
+  padding: 2px 7px;
+  border: 0;
+  color: var(--color-text);
+  background: transparent;
+  cursor: pointer;
+  font-size: 10px;
+  text-align: left;
+}
+
+.program-multi-row.active .program-multi-trigger {
+  color: var(--color-text-strong);
+}
+
 .program-multi-header {
   position: sticky;
   z-index: 1;
@@ -3240,6 +3281,38 @@ textarea::placeholder {
   grid-template-columns: minmax(180px, 1.6fr) minmax(100px, 0.8fr);
   align-items: center;
   gap: 8px;
+}
+
+.assignment-table.has-playback > .assignment-header,
+.assignment-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.6fr) 26px minmax(100px, 0.8fr);
+  align-items: center;
+  gap: 8px;
+}
+
+.assignment-row {
+  min-height: var(--density-row);
+  padding: 1px 6px;
+  color: var(--color-text);
+  border-bottom: 1px solid rgb(61 68 72 / 72%);
+  font-size: 9px;
+}
+
+.assignment-row:hover {
+  background: color-mix(in srgb, var(--color-accent) 10%, transparent);
+}
+
+.assignment-row-trigger {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
 }
 
 .assignment-header {

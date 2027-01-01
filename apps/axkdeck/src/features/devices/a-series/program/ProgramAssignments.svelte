@@ -4,7 +4,9 @@
     import type { ObjectEditorDocument } from '../../../object-editor/workflow.svelte';
     import type { ProgramEditingSnapshot, ProgramEditorFormat } from '../../../../lib/objectEditing';
     import type { InspectorSelection, ProgramSampleSelectRow } from '../../../../lib/types';
+    import AuditionRowButton from '../../../../lib/components/AuditionRowButton.svelte';
     import CollectionToolbar from '../../../../lib/components/CollectionToolbar.svelte';
+    import { editorAudio } from '../../../object-editor/audioContext';
     import EditorChoice from '../../../object-editor/EditorChoice.svelte';
     import { modal } from '../../../../lib/modal';
     import { ProgramDraft } from './draft.svelte';
@@ -29,6 +31,9 @@
         onselect: (row: ProgramSampleSelectRow) => void;
     } = $props();
     const draft = $derived(document.draft as ProgramDraft);
+    const audio = editorAudio();
+    const showPlayback = $derived(Boolean(audio?.audition.playAssignmentTarget));
+    const columnCount = $derived(showPlayback ? 3 : 2);
     let assignedOnly = $state(true);
     let pendingRemoval = $state<number | null>(null);
     let scroller: HTMLDivElement;
@@ -109,9 +114,10 @@
             [column]?.focus({ preventScroll: true });
     }
     function navigate(event: KeyboardEvent, index: number, column: number) {
+        const lastColumn = showPlayback ? 2 : 1;
         const next =
             event.key === 'Tab'
-                ? column === 1 && !event.shiftKey
+                ? column === lastColumn && !event.shiftKey
                     ? index + 1
                     : column === 0 && event.shiftKey
                       ? index - 1
@@ -127,7 +133,31 @@
         if (next === null || next < 0 || next >= filtered.length || event.altKey || event.ctrlKey || event.metaKey)
             return;
         event.preventDefault();
-        void focusRow(next, event.key === 'Tab' && event.shiftKey ? 1 : 0);
+        void focusRow(next, event.key === 'Tab' && event.shiftKey ? lastColumn : 0);
+    }
+    function rowAuditionable(row: (typeof rows)[number]): boolean {
+        if (!audio || !row.targetObjectId) return false;
+        if (row.kind === 'SBAC')
+            return audio.audition.auditionableSampleBankObjectIds?.has(row.targetObjectId) ?? false;
+        if (row.kind === 'SBNK') return audio.audition.auditionableSampleObjectIds?.has(row.targetObjectId) ?? false;
+        return false;
+    }
+    function rowPlaybackActive(row: (typeof rows)[number]): boolean {
+        if (!audio || !row.targetObjectId) return false;
+        const state = audio.audition.state;
+        const active = state.status === 'playing' || state.status === 'preparing';
+        if (row.kind === 'SBAC') return audio.audition.playingSampleBankId === row.targetObjectId;
+        if (row.kind === 'SBNK') return active && state.objectId === row.targetObjectId;
+        return false;
+    }
+    function rowPreparing(row: (typeof rows)[number]): boolean {
+        return Boolean(
+            audio &&
+            row.kind === 'SBNK' &&
+            row.targetObjectId &&
+            audio.audition.state.status === 'preparing' &&
+            audio.audition.state.objectId === row.targetObjectId,
+        );
     }
     function select(row: (typeof rows)[number]) {
         if (row.assignmentId !== undefined) document.programAssignmentId = row.assignmentId;
@@ -170,13 +200,19 @@
 />
 <div class="assignment-scroll" bind:this={scroller} use:observe onscroll={() => (top = scroller.scrollTop)}>
     <table aria-label="Program assignments" aria-rowcount={filtered.length + 1}>
-        <thead><tr><th>Sample/Bank</th><th>Receive channel assign</th></tr></thead>
+        <thead
+            ><tr
+                ><th>Sample/Bank</th>{#if showPlayback}<th class="playback-column" aria-label="Preview"></th>{/if}<th
+                    >Receive channel assign</th
+                ></tr
+            ></thead
+        >
         <tbody>
             {#each indices as index, position (filtered[index]!.key)}
                 {@const row = filtered[index]!}
                 {@const gap = index - (indices[position - 1] ?? -1) - 1}
                 {#if gap > 0}<tr aria-hidden="true" class="spacer" style:height={`${gap * rowHeight}px`}
-                        ><td colspan="2"></td></tr
+                        ><td colspan={columnCount}></td></tr
                     >{/if}
                 <tr
                     data-row-index={index}
@@ -204,6 +240,26 @@
                             >
                         </button></td
                     >
+                    {#if showPlayback}
+                        <td class="playback-cell">
+                            <AuditionRowButton
+                                name={row.name}
+                                active={rowPlaybackActive(row)}
+                                preparing={rowPreparing(row)}
+                                auditionable={rowAuditionable(row)}
+                                unavailableTitle={row.kind === 'SBAC'
+                                    ? 'No Samples with confirmed Wave Data'
+                                    : 'No confirmed Wave Data'}
+                                onplay={() => {
+                                    if (row.targetObjectId && (row.kind === 'SBNK' || row.kind === 'SBAC')) {
+                                        void audio?.audition.playAssignmentTarget?.(row.targetObjectId, row.kind);
+                                    }
+                                }}
+                                onstop={() => void audio?.audition.stop()}
+                                onkeydown={(event) => navigate(event, index, 1)}
+                            />
+                        </td>
+                    {/if}
                     <td
                         ><EditorChoice
                             label={`Receive channel assign: ${row.name}${row.assignmentId !== undefined ? ` (${row.assignmentId + 1})` : ''}`}
@@ -212,7 +268,7 @@
                                 : Number(draft.values[`assignments.${row.assignmentId}.receive`])}
                             {options}
                             segmented={false}
-                            ontriggerkeydown={(event) => navigate(event, index, 1)}
+                            ontriggerkeydown={(event) => navigate(event, index, showPlayback ? 2 : 1)}
                             disabled={disabled ||
                                 row.kind === 'UNKNOWN' ||
                                 (row.assignmentId === undefined &&
@@ -222,14 +278,15 @@
                     >
                 </tr>
             {:else}<tr
-                    ><td colspan="2" class="empty-copy"
+                    ><td colspan={columnCount} class="empty-copy"
                         >{query ? 'No matching Samples or Sample Banks' : 'No assigned Samples or Sample Banks'}</td
                     ></tr
                 >{/each}
             {#if indices.length && indices.at(-1)! < filtered.length - 1}<tr
                     class="spacer"
                     aria-hidden="true"
-                    style:height={`${(filtered.length - indices.at(-1)! - 1) * rowHeight}px`}><td colspan="2"></td></tr
+                    style:height={`${(filtered.length - indices.at(-1)! - 1) * rowHeight}px`}
+                    ><td colspan={columnCount}></td></tr
                 >{/if}
         </tbody>
     </table>
@@ -290,6 +347,11 @@
         text-align: left;
         height: 24px;
     }
+    th.playback-column {
+        width: 34px;
+        min-width: 34px;
+        padding: 0;
+    }
     th:last-child {
         width: 32%;
         min-width: 150px;
@@ -297,6 +359,10 @@
     td {
         border-bottom: 1px solid var(--color-border);
         padding: 2px 6px;
+    }
+    td.playback-cell {
+        padding: 2px 4px;
+        text-align: center;
     }
     tr[data-row-index] {
         height: 36px;

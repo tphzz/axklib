@@ -6,10 +6,12 @@
         linearNavigationIndex,
     } from '../collectionNavigation';
     import type { InspectorSelection, ProgramSampleSelectRow } from '../types';
+    import AuditionRowButton from './AuditionRowButton.svelte';
     import CollectionToolbar from './CollectionToolbar.svelte';
     import Icon from './Icon.svelte';
     import TabBar from './TabBar.svelte';
     import TabStrip from './TabStrip.svelte';
+    import { editorAudio } from '../../features/object-editor/audioContext';
     import { useLowerZone } from '../../features/lower-zone/context';
 
     type ProgramEditorTab = 'sample-select' | 'easy-edit' | 'effect-setup' | 'setup' | 'control';
@@ -41,6 +43,8 @@
     let sampleTab = $state<SampleEditorTab>('trim-loop');
     let showOnlyAssigned = $state(true);
     const lowerZone = useLowerZone();
+    const audio = editorAudio();
+    const showPlayback = $derived(Boolean(audio?.audition.playAssignmentTarget));
 
     const programTabs: Tab<ProgramEditorTab>[] = [
         { id: 'sample-select', label: 'Sample Select' },
@@ -92,6 +96,24 @@
         const target = navigableAssignments[targetIndex];
         if (target && target.id !== row.id) onassignmentselect(target);
         void focusCollectionIndex(event.currentTarget, targetIndex);
+    }
+
+    function rowAuditionable(row: ProgramSampleSelectRow): boolean {
+        if (!audio || !row.targetObjectId) return false;
+        if (row.targetType === 'SBAC')
+            return audio.audition.auditionableSampleBankObjectIds?.has(row.targetObjectId) ?? false;
+        if (row.targetType === 'SBNK')
+            return audio.audition.auditionableSampleObjectIds?.has(row.targetObjectId) ?? false;
+        return false;
+    }
+
+    function rowPlaybackActive(row: ProgramSampleSelectRow): boolean {
+        if (!audio || !row.targetObjectId) return false;
+        const state = audio.audition.state;
+        const active = state.status === 'playing' || state.status === 'preparing';
+        if (row.targetType === 'SBAC') return audio.audition.playingSampleBankId === row.targetObjectId;
+        if (row.targetType === 'SBNK') return active && state.objectId === row.targetObjectId;
+        return false;
     }
 
     function multiPartContextLabel(): string {
@@ -153,28 +175,82 @@
                     onfilterchange={(checked) => (showOnlyAssigned = checked)}
                 />
                 <div class="editor-body" data-navigation-list>
-                    <div class="assignment-table" role="table" aria-label="Program assignments">
+                    <div
+                        class="assignment-table"
+                        class:has-playback={showPlayback}
+                        role="table"
+                        aria-label="Program assignments"
+                    >
                         <div class="assignment-header" role="row">
-                            <span>Target</span><span>Rch Assign</span>
+                            <span>Target</span>{#if showPlayback}<span></span>{/if}<span>Rch Assign</span>
                         </div>
                         {#each filteredAssignments as row (row.id)}
-                            <button
-                                type="button"
-                                data-navigation-index={navigableAssignments.indexOf(row)}
-                                onclick={() => onassignmentselect(row)}
-                                onkeydown={(event) => navigateAssignments(event, row)}
-                            >
-                                <span><strong>{row.targetName}</strong><small>{row.targetType}</small></span>
-                                <span class="assignment-channel"
-                                    >{row.receiveChannelDisplays.join(', ')}
-                                    {#if row.sourceLoad}
-                                        <small
-                                            title="Stored CD-ROM selector; the sampler activates this assignment when it is loaded."
-                                            >Source load</small
-                                        >
-                                    {/if}</span
+                            {#if showPlayback}
+                                <div class="assignment-row" role="row">
+                                    <button
+                                        type="button"
+                                        class="assignment-row-trigger"
+                                        data-navigation-index={navigableAssignments.indexOf(row)}
+                                        onclick={() => onassignmentselect(row)}
+                                        onkeydown={(event) => navigateAssignments(event, row)}
+                                    >
+                                        <span><strong>{row.targetName}</strong><small>{row.targetType}</small></span>
+                                    </button>
+                                    <AuditionRowButton
+                                        name={row.targetName}
+                                        active={rowPlaybackActive(row)}
+                                        preparing={Boolean(
+                                            row.targetType === 'SBNK' &&
+                                            row.targetObjectId &&
+                                            audio?.audition.state.status === 'preparing' &&
+                                            audio.audition.state.objectId === row.targetObjectId,
+                                        )}
+                                        auditionable={rowAuditionable(row)}
+                                        unavailableTitle={row.targetType === 'SBAC'
+                                            ? 'No Samples with confirmed Wave Data'
+                                            : 'No confirmed Wave Data'}
+                                        onplay={() => {
+                                            if (
+                                                row.targetObjectId &&
+                                                (row.targetType === 'SBNK' || row.targetType === 'SBAC')
+                                            ) {
+                                                void audio?.audition.playAssignmentTarget?.(
+                                                    row.targetObjectId,
+                                                    row.targetType,
+                                                );
+                                            }
+                                        }}
+                                        onstop={() => void audio?.audition.stop()}
+                                    />
+                                    <span class="assignment-channel"
+                                        >{row.receiveChannelDisplays.join(', ')}
+                                        {#if row.sourceLoad}
+                                            <small
+                                                title="Stored CD-ROM selector; the sampler activates this assignment when it is loaded."
+                                                >Source load</small
+                                            >
+                                        {/if}</span
+                                    >
+                                </div>
+                            {:else}
+                                <button
+                                    type="button"
+                                    data-navigation-index={navigableAssignments.indexOf(row)}
+                                    onclick={() => onassignmentselect(row)}
+                                    onkeydown={(event) => navigateAssignments(event, row)}
                                 >
-                            </button>
+                                    <span><strong>{row.targetName}</strong><small>{row.targetType}</small></span>
+                                    <span class="assignment-channel"
+                                        >{row.receiveChannelDisplays.join(', ')}
+                                        {#if row.sourceLoad}
+                                            <small
+                                                title="Stored CD-ROM selector; the sampler activates this assignment when it is loaded."
+                                                >Source load</small
+                                            >
+                                        {/if}</span
+                                    >
+                                </button>
+                            {/if}
                         {:else}
                             <p class="empty-copy">
                                 {normalizedAssignmentQuery

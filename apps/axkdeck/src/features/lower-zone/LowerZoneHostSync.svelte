@@ -92,6 +92,10 @@
         audition.state.objectId;
         audition.state.draft;
         audition.state.error;
+        audition.playingProgramId;
+        audition.playingSampleBankId;
+        audition.auditionableSampleObjectIds;
+        audition.auditionableSampleBankObjectIds;
         audition.autoplay;
         if (doc) {
             doc.detail;

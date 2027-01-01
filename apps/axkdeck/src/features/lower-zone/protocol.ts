@@ -47,6 +47,10 @@ export interface LowerZoneDocumentSnapshot {
 export interface LowerZoneAuditionSnapshot {
     status: 'idle' | 'preparing' | 'playing' | 'failed';
     objectId: string | null;
+    playingProgramId?: string;
+    playingSampleBankId?: string;
+    auditionableSampleIds?: string[];
+    auditionableSampleBankIds?: string[];
     draft: boolean;
     error: string;
     autoplay: boolean;
@@ -137,6 +141,7 @@ export type LowerZoneCommand =
           monitorMs: number;
           rate: number;
       }
+    | { kind: 'auditionPlayTarget'; targetObjectId: string; targetKind: 'SBNK' | 'SBAC' }
     | { kind: 'auditionSeek'; frame: number }
     | { kind: 'auditionStop' }
     | { kind: 'auditionVolume'; volume: number }

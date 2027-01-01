@@ -1,6 +1,7 @@
 import { act, fireEvent, render } from '@testing-library/svelte';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { programEditorFixture } from '../../../../test/programEditorFixture';
+import { editorAudioContextKey, type EditorAudioServices } from '../../../object-editor/audioContext';
 import { EditorNavigation } from '../../../object-editor/navigation.svelte';
 import ProgramEditor from './ProgramEditor.svelte';
 import { ProgramDraft } from './draft.svelte';
@@ -247,4 +248,60 @@ describe('Program editor controls', () => {
             expect(document.draft.dirty).toBe(false);
         },
     );
+
+    it('renders Play/Stop buttons on Sample Select rows and mirrors Autoplay in the Program Editor footer', async () => {
+        const fixture = programEditorFixture();
+        fixture.editing.targets.push({
+            ...fixture.editing.targets[1]!,
+            objectId: 'bank-1',
+            kind: 'SBAC',
+            name: 'Bank A',
+        });
+        const navigation = new EditorNavigation();
+        navigation.tab = 'sample-select';
+        const playAssignmentTarget = vi.fn(async () => undefined);
+        const stop = vi.fn(async () => undefined);
+        const auditionState = {
+            state: { objectId: null as string | null, status: 'idle' as const, playheadFrame: 0 },
+            autoplay: false,
+            playingProgramId: '',
+            playingSampleBankId: '',
+            auditionableSampleObjectIds: new Set(['sample']),
+            auditionableSampleBankObjectIds: new Set(['bank-1']),
+            playPrepared: vi.fn(async () => undefined),
+            seekPrepared: vi.fn(),
+            stop,
+            playAssignmentTarget,
+        };
+        const audio = {
+            transport: {} as EditorAudioServices['transport'],
+            audition: auditionState,
+        } satisfies EditorAudioServices;
+
+        const view = render(ProgramEditor, {
+            props: {
+                document: fixture.document,
+                navigation,
+                panelId: 'program-playback-panel',
+            },
+            context: new Map([[editorAudioContextKey, audio]]),
+        });
+
+        // Show all targets including unassigned Sample Bank 'Bank A' (bank-1).
+        await fireEvent.click(view.getByRole('checkbox', { name: 'Show only assigned' }));
+        const playSample = view.getAllByRole('button', { name: 'Play Duplicate' })[0] as HTMLButtonElement;
+        expect(playSample.disabled).toBe(false);
+        await fireEvent.click(playSample);
+        expect(playAssignmentTarget).toHaveBeenCalledWith('sample', 'SBNK');
+
+        const playBank = view.getByRole('button', { name: 'Play Bank A' }) as HTMLButtonElement;
+        expect(playBank.disabled).toBe(false);
+        await fireEvent.click(playBank);
+        expect(playAssignmentTarget).toHaveBeenCalledWith('bank-1', 'SBAC');
+
+        const autoplay = view.getByRole('checkbox', { name: 'Autoplay' }) as HTMLInputElement;
+        expect(autoplay.checked).toBe(false);
+        await fireEvent.click(autoplay);
+        expect(auditionState.autoplay).toBe(true);
+    });
 });

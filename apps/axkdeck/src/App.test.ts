@@ -740,6 +740,9 @@ describe('App panel layout', () => {
         renderAcknowledgedApp();
         await chooseNestedImage();
 
+        const programAutoplay = screen.getByRole('checkbox', { name: 'Autoplay' }) as HTMLInputElement;
+        expect(programAutoplay.checked).toBe(false);
+        await fireEvent.click(screen.getByRole('button', { name: 'Sequences' }));
         expect(screen.queryByRole('checkbox', { name: 'Autoplay' })).toBeNull();
         await fireEvent.click(screen.getByRole('button', { name: 'Samples' }));
         const autoplay = screen.getByRole('checkbox', { name: 'Autoplay' }) as HTMLInputElement;
@@ -2137,10 +2140,10 @@ describe('App panel layout', () => {
 
         await chooseNestedImage();
         await waitFor(() => expect(screen.getByRole('button', { name: 'Open' })).toHaveProperty('disabled', false));
-        const first = await screen.findByRole('button', { name: /Program 1/ });
-        const second = screen.getByRole('button', { name: /Program 2/ });
-        const third = screen.getByRole('button', { name: /Program 3/ });
-        const fourth = screen.getByRole('button', { name: /Program 4/ });
+        const first = await screen.findByRole('button', { name: /^001 Program 1/ });
+        const second = screen.getByRole('button', { name: /^002 Program 2/ });
+        const third = screen.getByRole('button', { name: /^003 Program 3/ });
+        const fourth = screen.getByRole('button', { name: /^004 Program 4/ });
 
         await fireEvent.click(first);
         expect(screen.getByText('1 selected', { selector: '[role="status"]' })).toBeTruthy();

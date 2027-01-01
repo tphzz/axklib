@@ -299,9 +299,38 @@ export class LowerZoneController implements LowerZoneShellContext {
                 false,
             );
         }
+        const selection = this.workspaceMeta.selection;
+        let auditionableSampleIds: string[] = [];
+        let auditionableSampleBankIds: string[] = [];
+        if (selection?.kind === 'program') {
+            const sampleSet = this.deps.audition.auditionableSampleObjectIds;
+            const bankSet = this.deps.audition.auditionableSampleBankObjectIds;
+            const docTargets =
+                this.activeDocument?.detail?.editing?.profile === 'a-series/program'
+                    ? this.activeDocument.detail.editing.targets
+                    : [];
+            const seenSamples = new Set<string>();
+            const seenBanks = new Set<string>();
+            for (const row of selection.sampleSelect.all) {
+                if (!row.targetObjectId) continue;
+                if (row.targetType === 'SBNK' && sampleSet?.has(row.targetObjectId))
+                    seenSamples.add(row.targetObjectId);
+                if (row.targetType === 'SBAC' && bankSet?.has(row.targetObjectId)) seenBanks.add(row.targetObjectId);
+            }
+            for (const target of docTargets) {
+                if (target.kind === 'SBNK' && sampleSet?.has(target.objectId)) seenSamples.add(target.objectId);
+                if (target.kind === 'SBAC' && bankSet?.has(target.objectId)) seenBanks.add(target.objectId);
+            }
+            auditionableSampleIds = [...seenSamples];
+            auditionableSampleBankIds = [...seenBanks];
+        }
         return {
             status,
             objectId: state.objectId,
+            playingProgramId: this.deps.audition.playingProgramId ?? '',
+            playingSampleBankId: this.deps.audition.playingSampleBankId ?? '',
+            auditionableSampleIds,
+            auditionableSampleBankIds,
             draft: Boolean(state.draft),
             error: state.error ?? '',
             autoplay: this.deps.audition.autoplay,
@@ -451,6 +480,12 @@ export class LowerZoneController implements LowerZoneShellContext {
                 return;
             case 'auditionPlayDraft':
                 await this.handleAuditionPlayDraft(command);
+                return;
+            case 'auditionPlayTarget':
+                this.stopPlayheadTimer();
+                this.releaseDraftRun();
+                await this.deps.audition.playAssignmentTarget(command.targetObjectId, command.targetKind);
+                await this.publishNow();
                 return;
             case 'auditionSeek':
                 if (this.draftRun && this.deps.audition.state.status === 'playing') {
