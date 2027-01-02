@@ -69,6 +69,15 @@
                     <span>{workflow.inspection ? `${workflow.entryCount} entries` : 'Inspecting'}</span>
                     <span>{workflow.inspection ? formatStoredSize(workflow.inspection.totalBytes) : ''}</span>
                 </div>
+                <p class="export-hint">
+                    Exports raw filesystem entries into a new folder on disk. To export decoded WAV audio, use Device
+                    view.
+                </p>
+                {#if workflow.inspection?.rootDirectory && workflow.inspection.entries.length === 0}
+                    <p class="export-empty-note dialog-warning" role="status">
+                        This folder contains no files; exporting will create an empty folder on disk.
+                    </p>
+                {/if}
                 {#if workflow.inspection}
                     {#key workflow.inspection}
                         <FilesExportTree
@@ -172,6 +181,14 @@
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+    }
+    .export-hint,
+    .export-empty-note {
+        margin: 0;
+        font-size: var(--dialog-metadata-font-size);
+    }
+    .export-hint {
+        color: var(--color-text-muted);
     }
     .export-placeholder {
         flex: 1;

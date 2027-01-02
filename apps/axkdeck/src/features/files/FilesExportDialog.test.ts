@@ -191,6 +191,8 @@ describe('Files export review', () => {
 
     it('uses shared footer controls and closes with Escape', async () => {
         const { view, workflow } = await setup();
+        expect(view.getByText(/Exports raw filesystem entries into a new folder on disk/)).toBeTruthy();
+        expect(view.queryByText(/This folder contains no files/)).toBeNull();
         await waitFor(() => expect(document.activeElement).toBe(view.getByRole('button', { name: 'Cancel' })));
         expect(view.getByRole('button', { name: 'Cancel' }).classList.contains('secondary-button')).toBe(true);
         expect(view.getByRole('button', { name: 'Export...' }).classList.contains('primary-button')).toBe(true);
@@ -199,5 +201,20 @@ describe('Files export review', () => {
         );
         await fireEvent.keyDown(view.getByRole('dialog'), { key: 'Escape' });
         await waitFor(() => expect(workflow.review).toBeNull());
+    });
+
+    it('warns clearly when exporting an empty folder', async () => {
+        const { view, workflow } = await setup();
+        workflow.inspection = {
+            ...workflow.inspection!,
+            entries: [],
+            totalBytes: 0,
+            notices: [],
+        };
+        await waitFor(() =>
+            expect(
+                view.getByText('This folder contains no files; exporting will create an empty folder on disk.'),
+            ).toBeTruthy(),
+        );
     });
 });

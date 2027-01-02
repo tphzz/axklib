@@ -17,6 +17,16 @@ interface ExportReview {
     desktop: boolean;
 }
 
+function suggestedExportFolderName(inspection: FilesystemExportInspection): string {
+    const candidate =
+        inspection.rootDirectory?.name ??
+        (inspection.entries.length === 1 ? inspection.entries[0]!.relativePath.at(-1) : undefined);
+    if (!candidate || candidate === '.' || candidate === '..' || candidate.includes('/') || candidate.includes('\\')) {
+        return 'Files';
+    }
+    return candidate;
+}
+
 export class FilesExportWorkflow {
     constructor(private readonly setStatus: (message: string) => void = () => undefined) {}
 
@@ -119,7 +129,7 @@ export class FilesExportWorkflow {
         this.route = route;
         this.phase = 'choosing';
         try {
-            const suggestedName = this.inspection!.rootDirectory?.name ?? 'Files';
+            const suggestedName = suggestedExportFolderName(this.inspection!);
             const target = await driver.chooseDestination(route, suggestedName);
             if (generation !== this.generation) return;
             if (!target) {
@@ -197,7 +207,8 @@ export class FilesExportWorkflow {
             if (generation === this.generation) {
                 this.phase = 'completed';
                 const count = result.entries.length + (result.rootDirectory ? 1 : 0);
-                this.message = `Exported ${count} ${count === 1 ? 'entry' : 'entries'}`;
+                const base = `Exported ${count} ${count === 1 ? 'entry' : 'entries'}`;
+                this.message = this.destinationName ? `${base} to ${this.destinationName}` : base;
                 if (!cleaned) this.message += '; temporary archive cleanup failed';
                 else if (result.notices.length)
                     this.message += `; ${result.notices.length} ${result.notices.length === 1 ? 'notice' : 'notices'}`;

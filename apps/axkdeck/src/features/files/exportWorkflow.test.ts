@@ -91,7 +91,7 @@ describe('Files export lifecycle', () => {
         finish();
         await exporting;
         expect(workflow.review).toBeNull();
-        expect(status).toHaveBeenCalledWith('Exported 1 entry');
+        expect(status).toHaveBeenCalledWith('Exported 1 entry to Files');
     });
 
     it('cancels local publication and retries the retained archive without another export job', async () => {
@@ -184,7 +184,7 @@ describe('Files export lifecycle', () => {
         failCancel(new Error('Late cancellation failure'));
         await cancelling;
         expect(workflow.phase).toBe('completed');
-        expect(workflow.message).toBe('Exported 1 entry');
+        expect(workflow.message).toBe('Exported 1 entry to Files');
     });
 
     it('does not let late progress from a closed review overwrite a new review', async () => {
@@ -212,6 +212,30 @@ describe('Files export lifecycle', () => {
         await workflow.open(7, [filesystemEntry({ name: 'A/B' })], driver);
         await workflow.choose('computer');
         expect(driver.chooseDestination).toHaveBeenCalledWith('computer', 'A_B');
+    });
+    it('suggests the sanitized file name for a single-file export and falls back to Files for multi-file selections', async () => {
+        const { workflow, driver, result } = setup();
+        await workflow.open(7, [filesystemEntry({ id: 'file', name: 'file', kind: 'file' })], driver);
+        await workflow.choose('computer');
+        expect(driver.chooseDestination).toHaveBeenCalledWith('computer', 'file');
+        workflow.close();
+        driver.inspect.mockResolvedValueOnce({
+            ...result,
+            entries: [
+                { entryId: 'file-1', sourcePath: '/a', relativePath: ['a'], directory: false, sizeBytes: 4 },
+                { entryId: 'file-2', sourcePath: '/b', relativePath: ['b'], directory: false, sizeBytes: 4 },
+            ],
+        });
+        await workflow.open(
+            7,
+            [
+                filesystemEntry({ id: 'file-1', name: 'a', kind: 'file' }),
+                filesystemEntry({ id: 'file-2', name: 'b', kind: 'file' }),
+            ],
+            driver,
+        );
+        await workflow.choose('computer');
+        expect(driver.chooseDestination).toHaveBeenLastCalledWith('computer', 'Files');
     });
     it('keeps the chosen computer route after a remote download save fails', async () => {
         const { workflow, driver, publish } = setup(false);

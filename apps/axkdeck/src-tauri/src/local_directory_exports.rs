@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::{AppHandle, State, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::desktop_preferences::DesktopPreferencesStore;
@@ -103,6 +103,14 @@ pub(crate) fn normalize_directory_destination(path: PathBuf) -> Result<PathBuf, 
     Ok(destination)
 }
 
+fn default_starting_directory(app: &AppHandle) -> Option<PathBuf> {
+    app.path()
+        .download_dir()
+        .ok()
+        .filter(|path| path.is_dir())
+        .or_else(|| app.path().home_dir().ok().filter(|path| path.is_dir()))
+}
+
 #[tauri::command]
 pub(crate) async fn select_local_directory_export_destination(
     app: AppHandle,
@@ -132,7 +140,8 @@ pub(crate) async fn select_local_directory_export_destination(
             log::warn!("axkdeck settings state is unavailable; using the platform save location");
             None
         }
-    };
+    }
+    .or_else(|| default_starting_directory(&app));
     let selected = tauri::async_runtime::spawn_blocking(move || {
         let mut dialog = app
             .dialog()
@@ -259,6 +268,10 @@ pub(crate) async fn save_retained_directory_export(
         .lock()
         .map_err(|_| "directory export destination state is unavailable".to_owned())?
         .begin(&candidate_id)?;
+    let directory_name = destination
+        .file_name()
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "export".to_owned());
     let connections = connections.inner().clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let connection = connections
@@ -278,7 +291,15 @@ pub(crate) async fn save_retained_directory_export(
         .lock()
         .map_err(|_| "directory export destination state is unavailable".to_owned())?
         .finish(&candidate_id);
-    result?
+    let outcome = result?;
+    if outcome.is_ok() {
+        log::info!(
+            "published directory export '{}' ({} archive bytes)",
+            directory_name,
+            expected_size
+        );
+    }
+    outcome
 }
 
 #[tauri::command]
