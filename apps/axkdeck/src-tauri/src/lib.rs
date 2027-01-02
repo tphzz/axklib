@@ -9,6 +9,7 @@ mod directory_tar;
 #[cfg(test)]
 mod directory_tar_tests;
 mod editor_exit;
+mod file_manager_reveal;
 mod file_publication;
 mod local_convert_with_moss;
 mod local_device_imaging;
@@ -42,6 +43,7 @@ use tauri_plugin_log::{RotationStrategy, Target, TargetKind};
 
 use allocation_inspector::{open_allocation_inspector, save_allocation_map_json};
 use desktop_preferences::{DesktopPreferencesStore, InterfaceScaleMode};
+use file_manager_reveal::{ExportRevealStore, release_local_export_reveal, reveal_local_export};
 use local_convert_with_moss::{
     ConvertWithMossCandidateStore, commit_local_convert_with_moss_settings,
     open_convert_with_moss_website, select_local_convert_with_moss_executable,
@@ -495,6 +497,7 @@ pub fn run() {
         .manage(Mutex::new(DeviceImageCandidateStore::default()))
         .manage(Mutex::new(PackageSaveCandidateStore::default()))
         .manage(Mutex::new(DirectorySaveCandidateStore::default()))
+        .manage(Mutex::new(ExportRevealStore::default()))
         .manage(native_drag::state())
         .manage(native_companions::CompanionScan::default())
         .manage(editor_exit::EditorExitGuard::default())
@@ -599,6 +602,8 @@ pub fn run() {
             select_local_directory_export_destination,
             save_retained_directory_export,
             cancel_retained_directory_export,
+            reveal_local_export,
+            release_local_export_reveal,
             native_directory::read_native_drop_directory,
             native_companions::inspect_native_disk_source,
             native_companions::resolve_native_disk_companions,

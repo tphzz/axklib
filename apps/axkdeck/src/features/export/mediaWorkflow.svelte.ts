@@ -1,3 +1,9 @@
+import {
+    jobProgressPercent,
+    releaseExportRevealToken,
+    runRevealExport,
+    type ExportCompletionState,
+} from '../../lib/exportCompletion';
 import { saveRetainedMedia, selectLocalMediaDestination } from '../../lib/nativeMediaExports';
 import type { DirectoryRef } from '../../lib/storageLocations';
 import type {
@@ -23,6 +29,8 @@ export interface MediaExportRequest {
     busy: boolean;
     jobId: number | null;
     progressLabel: string;
+    progressPercent: number | null;
+    completion: ExportCompletionState | null;
     error: string;
 }
 
@@ -43,14 +51,28 @@ export class MediaExportWorkflow {
     constructor(private readonly dependencies: MediaExportWorkflowDependencies) {}
 
     dispose(): void {
+        releaseExportRevealToken(this.request?.completion?.revealToken);
         ++this.generation;
         this.request = null;
+    }
+
+    async reveal(): Promise<void> {
+        const token = this.request?.completion?.revealToken;
+        await runRevealExport(token, (message) => {
+            if (this.request?.completion) {
+                this.request = {
+                    ...this.request,
+                    completion: { ...this.request.completion, revealError: message },
+                };
+            }
+        });
     }
 
     async open(item: DiskTreeItem, destinationFlow: MediaExportDestinationFlow = 'CHOOSER'): Promise<void> {
         const sessionId = this.dependencies.sessionId();
         const selection = selectionFor(item);
         if (sessionId === null || !selection) return;
+        releaseExportRevealToken(this.request?.completion?.revealToken);
         const generation = ++this.generation;
         this.request = {
             item,
@@ -61,6 +83,8 @@ export class MediaExportWorkflow {
             busy: false,
             jobId: null,
             progressLabel: '',
+            progressPercent: null,
+            completion: null,
             error: '',
         };
         try {
@@ -132,6 +156,7 @@ export class MediaExportWorkflow {
             void this.dependencies.jobs.cancel(request.jobId);
             return;
         }
+        releaseExportRevealToken(request.completion?.revealToken);
         ++this.generation;
         this.request = null;
     }
@@ -150,6 +175,8 @@ export class MediaExportWorkflow {
             busy: true,
             jobId: null,
             progressLabel: `Preparing ${label}`,
+            progressPercent: null,
+            completion: null,
             error: '',
         };
         this.dependencies.setStatus(`Exporting ${label}`);
@@ -158,8 +185,12 @@ export class MediaExportWorkflow {
             const completed = await this.dependencies.jobs.run(
                 () => this.dependencies.transport.startImageMediaConversion(sessionId, request.selection, destination),
                 (update) => {
-                    if (generation === this.generation && this.request && update.progress?.label) {
-                        this.request = { ...this.request, progressLabel: update.progress.label };
+                    if (generation === this.generation && this.request && update.progress) {
+                        this.request = {
+                            ...this.request,
+                            progressLabel: update.progress.label || this.request.progressLabel,
+                            progressPercent: jobProgressPercent(update.progress),
+                        };
                     }
                 },
                 async (job) => {
@@ -178,16 +209,61 @@ export class MediaExportWorkflow {
             if (completed.status !== 'completed') throw new Error(completed.error ?? 'Media export did not complete');
             const result = completed.result as ImageSessionMediaConversionResult;
             retained = result.download;
+            let revealToken: string | null = null;
             if (localDestination) {
                 if (!retained) throw new Error('Media export did not provide a retained download');
-                await saveRetainedMedia(localDestination.candidateId, retained.contentPath, retained.sizeBytes);
+                if (generation === this.generation && this.request) {
+                    this.request = {
+                        ...this.request,
+                        progressLabel: `Saving ${label}`,
+                        progressPercent: null,
+                    };
+                }
+                const saved = await saveRetainedMedia(
+                    localDestination.candidateId,
+                    retained.contentPath,
+                    retained.sizeBytes,
+                );
+                revealToken = saved?.revealToken ?? null;
             }
-            if (generation === this.generation) this.request = null;
+            if (generation !== this.generation) {
+                releaseExportRevealToken(revealToken);
+                return;
+            }
+            const destinationLabel =
+                destination.kind === 'DOWNLOAD' ? destination.filename : destination.output.relativePath;
+            this.request = {
+                ...request,
+                busy: false,
+                jobId: null,
+                progressLabel: '',
+                progressPercent: 100,
+                error: '',
+                completion: {
+                    headline: `${label.charAt(0).toUpperCase()}${label.slice(1)} saved`,
+                    detail: `Exported ${request.item.name} as ${label} to ${destinationLabel}.`,
+                    rows: [
+                        { label: 'Source', value: request.item.name },
+                        { label: 'Destination', value: destinationLabel, mono: true },
+                    ],
+                    warnings: (result.issues ?? []).filter((issue) => !issue.blocking).map((issue) => issue.message),
+                    revealToken,
+                    revealKind: revealToken ? 'file' : null,
+                    revealError: '',
+                },
+            };
             this.dependencies.setStatus(`Exported ${label}`);
         } catch (error) {
             if (generation !== this.generation || !this.request) return;
             const message = userFacingMessage(error);
-            this.request = { ...this.request, busy: false, jobId: null, progressLabel: '', error: message };
+            this.request = {
+                ...this.request,
+                busy: false,
+                jobId: null,
+                progressLabel: '',
+                progressPercent: null,
+                error: message,
+            };
             this.dependencies.setStatus(message);
         } finally {
             if (retained) await this.dependencies.transport.deleteRetainedPackage(retained).catch(() => undefined);

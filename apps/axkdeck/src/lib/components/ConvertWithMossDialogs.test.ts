@@ -179,4 +179,46 @@ describe('ConvertWithMoss dialogs', () => {
         });
         expect(screen.queryByRole('button', { name: /This computer/ })).toBeNull();
     });
+
+    it('renders completed ConvertWithMoss export panel with collapsed console and Open folder action', async () => {
+        const oncancel = vi.fn();
+        const onreveal = vi.fn();
+        render(ConvertWithMossProgressDialog, {
+            props: {
+                mode: 'export',
+                title: 'Export to SFZ via ConvertWithMoss',
+                phase: 'completed',
+                percent: 100,
+                phaseLabel: 'Export complete',
+                detailLabel: 'Finished',
+                retainedSummary: 'Source: Warm Strings · Format: SFZ',
+                cancelling: false,
+                error: '',
+                completion: {
+                    headline: 'Export complete',
+                    detail: 'Exported 12 files to SFZ.',
+                    rows: [
+                        { label: 'Source', value: 'Warm Strings' },
+                        { label: 'Destination', value: 'Warm Strings', mono: true },
+                    ],
+                    warnings: [],
+                    revealToken: 'reveal-cwm-dialog',
+                    revealKind: 'directory',
+                    revealError: '',
+                },
+                consoleLines: [{ lineNumber: 1, stream: 'STDOUT', text: 'Finished.' }],
+                oncancel,
+                onreveal,
+            },
+        });
+
+        expect(screen.getByText('Exported 12 files to SFZ.')).toBeTruthy();
+        expect(screen.getByRole('button', { name: /ConvertWithMoss output/ }).getAttribute('aria-expanded')).toBe(
+            'false',
+        );
+        await fireEvent.click(screen.getByRole('button', { name: 'Open folder' }));
+        expect(onreveal).toHaveBeenCalledOnce();
+        await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+        expect(oncancel).toHaveBeenCalledOnce();
+    });
 });

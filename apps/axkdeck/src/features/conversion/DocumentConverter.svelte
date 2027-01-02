@@ -45,34 +45,46 @@
             if (kind === 'set') {
                 if (isDesktop) {
                     const destination = await selectLocalDirectoryExportDestination(name, 'Floppies');
-                    if (!destination) return false;
+                    if (!destination) return { saved: false };
                     try {
-                        await saveRetainedDirectoryExport(
+                        const saved = await saveRetainedDirectoryExport(
                             destination.candidateId,
                             download.contentPath,
                             download.sizeBytes,
                         );
+                        return {
+                            saved: true,
+                            revealToken: saved?.revealToken,
+                            destinationLabel: destination.directoryName,
+                        };
                     } catch (error) {
                         void cancelRetainedDirectoryExport(destination.candidateId).catch(() => undefined);
                         throw error;
                     }
-                } else {
-                    const archiveName = name.toLowerCase().endsWith('.tar') ? name : `${name}.tar`;
-                    saveClientDownload({
-                        filename: archiveName,
-                        blob: await transport.readConversionDownload(download),
-                    });
                 }
-                return true;
+                const archiveName = name.toLowerCase().endsWith('.tar') ? name : `${name}.tar`;
+                saveClientDownload({
+                    filename: archiveName,
+                    blob: await transport.readConversionDownload(download),
+                });
+                return { saved: true, destinationLabel: archiveName };
             }
             if (isDesktop) {
                 const destination = await selectLocalMediaDestination(name);
-                if (!destination) return false;
-                await saveRetainedMedia(destination.candidateId, download.contentPath, download.sizeBytes);
-            } else {
-                saveClientDownload({ filename: name, blob: await transport.readConversionDownload(download) });
+                if (!destination) return { saved: false };
+                const saved = await saveRetainedMedia(
+                    destination.candidateId,
+                    download.contentPath,
+                    download.sizeBytes,
+                );
+                return {
+                    saved: true,
+                    revealToken: saved?.revealToken,
+                    destinationLabel: destination.filename,
+                };
             }
-            return true;
+            saveClientDownload({ filename: name, blob: await transport.readConversionDownload(download) });
+            return { saved: true, destinationLabel: name };
         },
         (status) => setStatus(status),
     );
@@ -90,7 +102,7 @@
         return () => {
             active = false;
             picker.dispose();
-            workflow.close();
+            workflow.dispose();
         };
     });
     export function available() {

@@ -1,5 +1,9 @@
 <script lang="ts">
+    import { tick } from 'svelte';
     import { modal } from '../../lib/modal';
+    import { revealActionLabel } from '../../lib/exportCompletion';
+    import ExportCompletionPanel from '../../lib/components/ExportCompletionPanel.svelte';
+    import ExportProgressBar from '../../lib/components/ExportProgressBar.svelte';
     import Icon from '../../lib/components/Icon.svelte';
     import ExportDestinationChooser from '../../lib/components/ExportDestinationChooser.svelte';
     import { formatStoredSize } from '../../lib/formatBytes';
@@ -7,11 +11,25 @@
     import FilesExportTree from './FilesExportTree.svelte';
     let { workflow }: { workflow: FilesExportWorkflow } = $props();
     const failed = $derived(workflow.phase === 'failed' || workflow.phase === 'unconfirmed');
+    const isActiveTransfer = $derived(workflow.phase === 'running' || workflow.phase === 'saving');
+    const hasReveal = $derived(workflow.phase === 'completed' && Boolean(workflow.completion?.revealToken));
     let noticePage = $state(0);
+    let dialogEl: HTMLDivElement | undefined = $state();
     let noticesElement: HTMLUListElement | undefined = $state();
     const noticePages = $derived(Math.max(1, Math.ceil((workflow.inspection?.notices.length ?? 0) / 100)));
     $effect(() => {
         if (noticePage >= noticePages) noticePage = noticePages - 1;
+    });
+    $effect(() => {
+        if (workflow.phase !== 'completed') return;
+        void tick().then(() => {
+            if (!dialogEl) return;
+            const target =
+                dialogEl.querySelector<HTMLElement>('[data-dialog-initial-focus]:not(:disabled)') ??
+                dialogEl.querySelector<HTMLElement>('button:not(:disabled)') ??
+                dialogEl;
+            target.focus({ preventScroll: true });
+        });
     });
     function changeNoticePage(page: number) {
         noticePage = page;
@@ -46,11 +64,13 @@
 {#if workflow.review && workflow.phase !== 'choosing'}
     <div class="dialog-backdrop dialog-backdrop-raised" role="presentation">
         <div
+            bind:this={dialogEl}
             class="dialog-shell files-export-dialog"
             role="dialog"
             aria-modal="true"
             aria-label="Export files"
             aria-busy={workflow.busy}
+            tabindex="-1"
             use:modal={{ onescape: () => workflow.close() }}
         >
             <header class="dialog-header">
@@ -63,30 +83,43 @@
                     onclick={() => workflow.close()}><Icon name="close" size={14} /></button
                 >
             </header>
-            <div class="files-export-content">
+            <div class="files-export-content" class:is-completed={workflow.phase === 'completed'}>
                 <div class="export-summary">
                     <strong title={workflow.review.name}>{workflow.review.name}</strong>
                     <span>{workflow.inspection ? `${workflow.entryCount} entries` : 'Inspecting'}</span>
                     <span>{workflow.inspection ? formatStoredSize(workflow.inspection.totalBytes) : ''}</span>
                 </div>
-                <p class="export-hint">
-                    Exports raw filesystem entries into a new folder on disk. To export decoded WAV audio, use Device
-                    view.
-                </p>
-                {#if workflow.inspection?.rootDirectory && workflow.inspection.entries.length === 0}
+                {#if workflow.phase === 'completed' && workflow.completion}
+                    <ExportCompletionPanel completion={workflow.completion} />
+                {:else if isActiveTransfer}
+                    <ExportProgressBar
+                        phaseLabel={workflow.phase === 'saving' ? 'Saving files to disk' : 'Exporting files'}
+                        percent={workflow.progressPercent}
+                        detailLabel={workflow.message}
+                        announcePhase={false}
+                    />
+                {:else}
+                    <p class="export-hint">
+                        Exports raw filesystem entries into a new folder on disk. To export decoded WAV audio, use
+                        Device view.
+                    </p>
+                {/if}
+                {#if workflow.phase !== 'completed' && workflow.inspection?.rootDirectory && workflow.inspection.entries.length === 0}
                     <p class="export-empty-note dialog-warning">
                         This folder contains no files; exporting will create an empty folder on disk.
                     </p>
                 {/if}
-                {#if workflow.inspection}
-                    {#key workflow.inspection}
-                        <FilesExportTree
-                            inspection={workflow.inspection}
-                            name={workflow.destinationName || suggestedExportFolderName(workflow.inspection)}
-                        />
-                    {/key}
-                {:else}<div class="export-placeholder"></div>{/if}
-                {#if workflow.inspection?.notices.length}
+                {#if workflow.phase !== 'completed'}
+                    {#if workflow.inspection}
+                        {#key workflow.inspection}
+                            <FilesExportTree
+                                inspection={workflow.inspection}
+                                name={workflow.destinationName || suggestedExportFolderName(workflow.inspection)}
+                            />
+                        {/key}
+                    {:else}<div class="export-placeholder"></div>{/if}
+                {/if}
+                {#if workflow.phase !== 'completed' && workflow.inspection?.notices.length}
                     <ul class="export-notices dialog-warning" aria-label="Export notices" bind:this={noticesElement}>
                         {#each workflow.inspection.notices.slice(noticePage * 100, (noticePage + 1) * 100) as notice}
                             <li>{notice.sourcePath}: {notice.message}</li>
@@ -112,8 +145,8 @@
                 >
                 <button
                     type="button"
-                    class="secondary-button"
-                    data-dialog-initial-focus="caret"
+                    class={workflow.phase === 'completed' && !hasReveal ? 'primary-button' : 'secondary-button'}
+                    data-dialog-initial-focus={workflow.phase === 'completed' ? (!hasReveal ? '' : undefined) : ''}
                     disabled={workflow.busy && workflow.phase !== 'inspecting' && !workflow.canCancel}
                     onclick={() => (workflow.canCancel ? void workflow.cancel() : workflow.close())}
                 >
@@ -123,7 +156,17 @@
                           ? 'Cancel'
                           : 'Close'}
                 </button>
-                {#if workflow.phase === 'unconfirmed'}
+                {#if hasReveal}
+                    <button
+                        type="button"
+                        class="primary-button"
+                        data-dialog-initial-focus=""
+                        onclick={() => void workflow.reveal()}
+                    >
+                        <Icon name="folder-open" size={14} />
+                        {revealActionLabel(workflow.completion?.revealKind)}
+                    </button>
+                {:else if workflow.phase === 'unconfirmed'}
                     <button
                         type="button"
                         class="primary-button"
@@ -168,6 +211,9 @@
         flex-direction: column;
         gap: 12px;
         padding: 12px;
+    }
+    .files-export-content.is-completed {
+        overflow-y: auto;
     }
     .export-summary {
         display: flex;

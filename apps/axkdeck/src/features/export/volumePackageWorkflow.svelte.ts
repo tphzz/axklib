@@ -1,4 +1,10 @@
 import {
+    jobProgressPercent,
+    releaseExportRevealToken,
+    runRevealExport,
+    type ExportCompletionState,
+} from '../../lib/exportCompletion';
+import {
     cancelRetainedDirectoryExport,
     saveRetainedDirectoryExport,
     selectLocalDirectoryExportDestination,
@@ -31,6 +37,8 @@ export interface VolumePackageExportRequest {
     busy: boolean;
     jobId: number | null;
     progressLabel: string;
+    progressPercent: number | null;
+    completion: ExportCompletionState | null;
     error: string;
 }
 
@@ -54,6 +62,7 @@ export class VolumePackageExportWorkflow {
     constructor(private readonly dependencies: Dependencies) {}
 
     dispose(): void {
+        releaseExportRevealToken(this.request?.completion?.revealToken);
         ++this.generation;
         if (this.nativeCandidate) {
             void cancelRetainedDirectoryExport(this.nativeCandidate.id).catch(() => undefined);
@@ -63,6 +72,18 @@ export class VolumePackageExportWorkflow {
             void this.dependencies.jobs.cancel(this.request.jobId).catch(() => undefined);
         }
         this.request = null;
+    }
+
+    async reveal(): Promise<void> {
+        const token = this.request?.completion?.revealToken;
+        await runRevealExport(token, (message) => {
+            if (this.request?.completion) {
+                this.request = {
+                    ...this.request,
+                    completion: { ...this.request.completion, revealError: message },
+                };
+            }
+        });
     }
 
     private fail(error: unknown, generation: number): void {
@@ -75,6 +96,7 @@ export class VolumePackageExportWorkflow {
             busy: false,
             jobId: null,
             progressLabel: '',
+            progressPercent: null,
             error: message,
         };
         this.dependencies.setStatus(message);
@@ -120,6 +142,8 @@ export class VolumePackageExportWorkflow {
             busy: false,
             jobId: null,
             progressLabel: '',
+            progressPercent: null,
+            completion: null,
             error: '',
         };
         this.request = request;
@@ -198,6 +222,8 @@ export class VolumePackageExportWorkflow {
             busy: true,
             jobId: null,
             progressLabel: 'Building volume packages',
+            progressPercent: null,
+            completion: null,
             error: '',
         };
         this.dependencies.setStatus('Exporting volume packages from ' + request.inspection.scopeName);
@@ -211,8 +237,12 @@ export class VolumePackageExportWorkflow {
                         destination,
                     ),
                 (update) => {
-                    if (generation === this.generation && this.request && update.progress?.label) {
-                        this.request = { ...this.request, progressLabel: update.progress.label };
+                    if (generation === this.generation && this.request && update.progress) {
+                        this.request = {
+                            ...this.request,
+                            progressLabel: update.progress.label || this.request.progressLabel,
+                            progressPercent: jobProgressPercent(update.progress),
+                        };
                     }
                 },
                 async (job) => {
@@ -233,20 +263,58 @@ export class VolumePackageExportWorkflow {
                 return;
             }
             if (!result) throw new Error(completed.error ?? 'Volume package export did not complete');
+            let revealToken: string | null = null;
             if (localDestination) {
                 if (!retained) throw new Error('Volume package export did not provide a retained download');
-                await saveRetainedDirectoryExport(
+                if (generation === this.generation && this.request) {
+                    this.request = {
+                        ...this.request,
+                        progressLabel: 'Saving volume packages',
+                        progressPercent: null,
+                    };
+                }
+                const saved = await saveRetainedDirectoryExport(
                     localDestination.candidateId,
                     retained.contentPath,
                     retained.sizeBytes,
                 );
+                revealToken = saved?.revealToken ?? null;
                 // Publication succeeded: a later source change must not turn it into a retryable failure.
-                if (generation !== this.generation || !this.request) return;
+                if (generation !== this.generation || !this.request) {
+                    releaseExportRevealToken(revealToken);
+                    return;
+                }
             }
-            this.request = null;
             const exceptions = result.failedCount + result.skippedCount;
             const packageLabel =
                 result.exportedCount + ' volume ' + (result.exportedCount === 1 ? 'package' : 'packages');
+            const destinationLabel =
+                destination.kind === 'DOWNLOAD' ? destination.directoryName : destination.output.relativePath;
+            this.request = {
+                ...this.request!,
+                busy: false,
+                jobId: null,
+                progressLabel: '',
+                progressPercent: 100,
+                error: '',
+                completion: {
+                    headline: 'Volume packages exported',
+                    detail: `Exported ${packageLabel} from ${request.inspection.scopeName} to ${destinationLabel}.`,
+                    rows: [
+                        { label: 'Scope', value: request.inspection.scopeName },
+                        { label: 'Destination', value: destinationLabel, mono: true },
+                    ],
+                    warnings:
+                        exceptions > 0
+                            ? [
+                                  `${exceptions} ${exceptions === 1 ? 'volume exception was' : 'volume exceptions were'} recorded in the export report.`,
+                              ]
+                            : [],
+                    revealToken,
+                    revealKind: revealToken ? 'directory' : null,
+                    revealError: '',
+                },
+            };
             this.dependencies.setStatus(
                 exceptions === 0
                     ? 'Exported ' + packageLabel

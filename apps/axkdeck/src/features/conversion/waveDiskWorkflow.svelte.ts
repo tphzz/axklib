@@ -1,5 +1,11 @@
 import { conversionRoutes, preferredConversionRoute } from '../../lib/conversionRoutes';
 import {
+    jobProgressPercent,
+    releaseExportRevealToken,
+    runRevealExport,
+    type ExportCompletionState,
+} from '../../lib/exportCompletion';
+import {
     requiredConversionIssues,
     type ConversionFidelity,
     type ConversionInspection,
@@ -44,6 +50,12 @@ export type WaveDiskDelivery =
 export type WaveDiskDeliveryInput =
     | { kind: 'server'; file?: FileLocation | null; directory?: DirectoryLocation | null }
     | { kind: 'download'; filename?: string; folderName?: string };
+export interface WaveDiskPublishOutcome {
+    saved: boolean;
+    revealToken?: string;
+    destinationLabel?: string;
+}
+
 export type WaveDiskRequest = {
     source: DocumentSource;
     sourceName: string;
@@ -56,7 +68,10 @@ export type WaveDiskRequest = {
     delivery: WaveDiskDelivery;
     autoSwitchedToSet: boolean;
     routePinnedByUser: boolean;
-    phase: 'inspecting' | 'idle' | 'preparing' | 'ready' | 'executing' | 'unconfirmed' | 'save-again';
+    phase: 'inspecting' | 'idle' | 'preparing' | 'ready' | 'executing' | 'completed' | 'unconfirmed' | 'save-again';
+    progressLabel: string;
+    progressPercent: number | null;
+    completion: ExportCompletionState | null;
     error: string;
     plan: ConversionPlan | null;
     retained?: RetainedDownload;
@@ -124,12 +139,16 @@ export class WaveDiskWorkflow {
     private identity = 0;
     constructor(
         private readonly transport: Transport,
-        private readonly publish: (download: RetainedDownload, name: string, kind: 'image' | 'set') => Promise<boolean>,
+        private readonly publish: (
+            download: RetainedDownload,
+            name: string,
+            kind: 'image' | 'set',
+        ) => Promise<WaveDiskPublishOutcome>,
         private readonly setStatus: (status: string) => void,
     ) {}
 
     get locked() {
-        return this.request && ['executing', 'unconfirmed', 'save-again'].includes(this.request.phase);
+        return this.request && ['executing', 'completed', 'unconfirmed', 'save-again'].includes(this.request.phase);
     }
     get canCreate() {
         const r = this.request;
@@ -163,10 +182,25 @@ export class WaveDiskWorkflow {
     private release(plan: ConversionPlan | null | undefined) {
         if (plan) void this.transport.releaseConversion(plan.planId).catch(() => undefined);
     }
+    async reveal() {
+        const token = this.request?.completion?.revealToken;
+        await runRevealExport(token, (message) => {
+            if (this.request?.completion) {
+                this.request = {
+                    ...this.request,
+                    completion: { ...this.request.completion, revealError: message },
+                };
+            }
+        });
+    }
     close() {
         if (this.request?.phase === 'executing') return;
+        this.dispose();
+    }
+    dispose() {
         this.invalidate();
         const r = this.request;
+        releaseExportRevealToken(r?.completion?.revealToken);
         if (r?.retained) void this.transport.deleteRetainedPackage(r.retained).catch(() => undefined);
         if (r?.phase !== 'unconfirmed') this.release(r?.plan);
         this.request = null;
@@ -197,6 +231,9 @@ export class WaveDiskWorkflow {
             autoSwitchedToSet: false,
             routePinnedByUser: false,
             phase: 'inspecting',
+            progressLabel: '',
+            progressPercent: null,
+            completion: null,
             plan: null,
             error: '',
         };
@@ -362,14 +399,29 @@ export class WaveDiskWorkflow {
         if (!r?.plan || !(this.canCreate || r.phase === 'unconfirmed' || r.phase === 'save-again')) return;
         const diskSet = isDiskSetProfile(r.profile);
         const disks = extractPlannedDisks(r.plan);
-        this.request = { ...r, error: '', phase: 'executing' };
+        const gen = this.identity;
+        this.request = {
+            ...r,
+            error: '',
+            phase: 'executing',
+            progressLabel: diskSet ? 'Creating disk set' : 'Creating disk image',
+            progressPercent: null,
+            completion: null,
+        };
         try {
             let retained = r.retained;
+            const warnings: string[] = [];
             let status = diskSet
                 ? disks.length
                     ? `Created TX16W Wave disk set (${disks.length} ${disks.length === 1 ? 'disk' : 'disks'})`
                     : 'Created TX16W Wave disk set'
                 : 'Created TX16W Wave disk';
+            let destinationLabel =
+                r.delivery.kind === 'server'
+                    ? diskSet
+                        ? (r.delivery.directory?.displayName ?? r.delivery.directory?.reference.relativePath ?? '')
+                        : (r.delivery.file?.displayName ?? r.delivery.file?.reference.relativePath ?? '')
+                    : (diskSet ? r.delivery.folderName : r.delivery.filename).trim();
             if (!retained) {
                 const job =
                     r.phase === 'unconfirmed'
@@ -379,13 +431,23 @@ export class WaveDiskWorkflow {
                     this.request = {
                         ...r,
                         phase: 'ready',
+                        progressLabel: '',
+                        progressPercent: null,
                         error: diskSet
                             ? 'No execution was recorded. The reviewed disk set can be created again.'
                             : 'No execution was recorded. The reviewed disk image can be created again.',
                     };
                     return;
                 }
-                const result = await this.transport.waitForJob(job.jobId, () => undefined);
+                const result = await this.transport.waitForJob(job.jobId, (update) => {
+                    if (gen === this.identity && this.request?.phase === 'executing' && update.progress) {
+                        this.request = {
+                            ...this.request,
+                            progressLabel: update.progress.label || this.request.progressLabel,
+                            progressPercent: jobProgressPercent(update.progress),
+                        };
+                    }
+                });
                 if (result.status !== 'completed') {
                     if (!['failed', 'cancelled'].includes(result.status))
                         throw new Error('Execution status is not confirmed.');
@@ -393,6 +455,8 @@ export class WaveDiskWorkflow {
                     this.request = {
                         ...r,
                         phase: 'idle',
+                        progressLabel: '',
+                        progressPercent: null,
                         plan: null,
                         error: result.error ?? 'Conversion did not complete.',
                     };
@@ -411,8 +475,10 @@ export class WaveDiskWorkflow {
                             delivered.directory.relativePath !== expected.relativePath
                         )
                             throw new Error('The execution did not confirm the reviewed output folder.');
-                        if (delivered.warnings?.length)
+                        if (delivered.warnings?.length) {
+                            warnings.push(...delivered.warnings.map((warning) => warning.message));
                             status += '. ' + delivered.warnings.map((warning) => warning.message).join(' ');
+                        }
                     } else {
                         const expected = r.delivery.file?.reference;
                         if (
@@ -422,8 +488,10 @@ export class WaveDiskWorkflow {
                             delivered.file.relativePath !== expected.relativePath
                         )
                             throw new Error('The execution did not confirm the reviewed output file.');
-                        if (delivered.warnings?.length)
+                        if (delivered.warnings?.length) {
+                            warnings.push(...delivered.warnings.map((warning) => warning.message));
                             status += '. ' + delivered.warnings.map((warning) => warning.message).join(' ');
+                        }
                     }
                 } else {
                     retained = 'download' in delivered ? delivered.download : undefined;
@@ -447,31 +515,81 @@ export class WaveDiskWorkflow {
                     }
                 }
             }
+            let revealToken: string | null = null;
             if (r.delivery.kind === 'download' && retained) {
                 const targetName = (diskSet ? r.delivery.folderName : r.delivery.filename).trim();
+                if (gen === this.identity && this.request) {
+                    this.request = {
+                        ...this.request,
+                        progressLabel: diskSet ? 'Saving disk set' : 'Saving disk image',
+                        progressPercent: null,
+                    };
+                }
                 try {
-                    if (!(await this.publish(retained, targetName, diskSet ? 'set' : 'image'))) {
+                    const outcome = await this.publish(retained, targetName, diskSet ? 'set' : 'image');
+                    if (!outcome.saved) {
                         this.request = {
                             ...r,
                             retained,
                             phase: 'save-again',
+                            progressLabel: '',
+                            progressPercent: null,
                             error: diskSet
                                 ? 'Disk set created. Choose where to save it.'
                                 : 'Disk image created. Choose where to save it.',
                         };
                         return;
                     }
+                    revealToken = outcome.revealToken ?? null;
+                    if (outcome.destinationLabel) destinationLabel = outcome.destinationLabel;
                 } catch (reason) {
-                    this.request = { ...r, retained, phase: 'save-again', error: userFacingMessage(reason) };
+                    this.request = {
+                        ...r,
+                        retained,
+                        phase: 'save-again',
+                        progressLabel: '',
+                        progressPercent: null,
+                        error: userFacingMessage(reason),
+                    };
                     return;
                 }
                 await this.transport.deleteRetainedPackage(retained).catch(() => undefined);
             }
             this.release(r.plan);
-            this.request = null;
+            if (gen !== this.identity) {
+                releaseExportRevealToken(revealToken);
+                return;
+            }
+            this.request = {
+                ...r,
+                retained: undefined,
+                plan: null,
+                phase: 'completed',
+                progressLabel: '',
+                progressPercent: 100,
+                error: '',
+                completion: {
+                    headline: diskSet ? 'Wave disk set created' : 'Wave disk image created',
+                    detail: destinationLabel ? `${status} at ${destinationLabel}.` : `${status}.`,
+                    rows: [
+                        { label: 'Source', value: r.sourceName },
+                        ...(destinationLabel ? [{ label: 'Destination', value: destinationLabel, mono: true }] : []),
+                    ],
+                    warnings,
+                    revealToken,
+                    revealKind: revealToken ? (diskSet ? 'directory' : 'file') : null,
+                    revealError: '',
+                },
+            };
             this.setStatus(status);
         } catch (reason) {
-            this.request = { ...r, phase: 'unconfirmed', error: userFacingMessage(reason) };
+            this.request = {
+                ...r,
+                phase: 'unconfirmed',
+                progressLabel: '',
+                progressPercent: null,
+                error: userFacingMessage(reason),
+            };
         }
     }
 }

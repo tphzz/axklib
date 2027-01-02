@@ -11,6 +11,7 @@ use tauri_plugin_dialog::DialogExt;
 
 use crate::desktop_preferences::DesktopPreferencesStore;
 use crate::directory_tar::{ExportControl, extract_directory_tar, receive_archive};
+use crate::file_manager_reveal::{ExportRevealStore, RevealKind, SavedLocalExport};
 use crate::local_packages::{candidate_id, valid_retained_content_path};
 use crate::{remote_settings, retained_download, server_sidecar};
 
@@ -269,12 +270,14 @@ pub(crate) async fn save_retained_directory_export(
     content_path: String,
     expected_size: u64,
     candidates: State<'_, Mutex<DirectorySaveCandidateStore>>,
+    reveals: State<'_, Mutex<ExportRevealStore>>,
     connections: State<'_, remote_settings::ServerConnectionState>,
-) -> Result<(), String> {
+) -> Result<SavedLocalExport, String> {
     let (destination, control) = candidates
         .lock()
         .map_err(|_| "directory export destination state is unavailable".to_owned())?
         .begin(&candidate_id)?;
+    let published_destination = destination.clone();
     let directory_name = destination
         .file_name()
         .map(|value| value.to_string_lossy().into_owned())
@@ -298,15 +301,17 @@ pub(crate) async fn save_retained_directory_export(
         .lock()
         .map_err(|_| "directory export destination state is unavailable".to_owned())?
         .finish(&candidate_id);
-    let outcome = result?;
-    if outcome.is_ok() {
-        log::info!(
-            "published directory export '{}' ({} archive bytes)",
-            directory_name,
-            expected_size
-        );
-    }
-    outcome
+    result??;
+    log::info!(
+        "published directory export '{}' ({} archive bytes)",
+        directory_name,
+        expected_size
+    );
+    let reveal_token = reveals
+        .lock()
+        .map_err(|_| "export location state is unavailable".to_owned())?
+        .register(published_destination, RevealKind::Directory)?;
+    Ok(SavedLocalExport { reveal_token })
 }
 
 #[tauri::command]

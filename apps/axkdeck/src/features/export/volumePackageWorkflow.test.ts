@@ -83,6 +83,10 @@ describe('VolumePackageExportWorkflow', () => {
             { kind: 'WORKSPACE', output: { rootId: 'workspace', relativePath: 'exports/Partition 1 packages' } },
         );
         expect(setStatus).toHaveBeenLastCalledWith('Exported 1 volume package; 1 recorded in the report');
+        expect(workflow.request?.busy).toBe(false);
+        expect(workflow.request?.completion?.headline).toBe('Volume packages exported');
+        expect(workflow.request?.completion?.warnings).toHaveLength(1);
+        workflow.cancel();
         expect(workflow.request).toBeNull();
     });
 });

@@ -251,4 +251,34 @@ describe('Files export review', () => {
         await fireEvent.click(view.getByRole('button', { name: 'Export...' }));
         expect(driver.chooseDestination).toHaveBeenCalledWith('computer', 'PIANO.A3P');
     });
+
+    it('renders progress bar while running and completion panel with Open folder once saved', async () => {
+        const { view, workflow } = await setup();
+        workflow.phase = 'running';
+        workflow.progressPercent = 40;
+        workflow.message = '/Documents/file';
+        await waitFor(() => expect(view.getByRole('progressbar')).toBeTruthy());
+        expect(view.getByText('40%')).toBeTruthy();
+        expect(view.getAllByRole('status')).toHaveLength(1);
+
+        const revealSpy = vi.spyOn(workflow, 'reveal').mockResolvedValue(undefined);
+        workflow.phase = 'completed';
+        workflow.completion = {
+            headline: 'Files exported',
+            detail: 'Exported 1 entry to Documents.',
+            rows: [{ label: 'Destination', value: 'Documents', mono: true }],
+            warnings: [],
+            revealToken: 'reveal-files-1',
+            revealKind: 'directory',
+            revealError: '',
+        };
+        await waitFor(() => expect(view.getByText('Files exported')).toBeTruthy());
+        expect(view.queryByRole('treegrid', { name: 'Export entries' })).toBeNull();
+        const openButton = view.getByRole('button', { name: 'Open folder' });
+        await waitFor(() => expect(document.activeElement).toBe(openButton));
+        await fireEvent.click(openButton);
+        expect(revealSpy).toHaveBeenCalledOnce();
+        await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+        await waitFor(() => expect(workflow.review).toBeNull());
+    });
 });

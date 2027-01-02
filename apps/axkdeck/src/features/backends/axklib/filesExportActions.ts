@@ -40,7 +40,7 @@ export function bindFilesystemExportActions(dependencies: Dependencies, sessionI
                     publish: async (result) => {
                         if (result.destination !== 'DOWNLOAD' || !result.download)
                             throw new Error('The export did not provide a retained download.');
-                        await saveRetainedDirectoryExport(
+                        return saveRetainedDirectoryExport(
                             candidate.candidateId,
                             result.download.contentPath,
                             result.download.sizeBytes,

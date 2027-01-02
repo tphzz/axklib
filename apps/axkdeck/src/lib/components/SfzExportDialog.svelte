@@ -1,6 +1,7 @@
 <script lang="ts">
     import { modal } from '../modal';
     import type { AudioExportDestinationFlow } from '../../features/export/workflow.svelte';
+    import { summarizeAudioInspectionIssues } from '../../features/export/workflowHelpers';
     import type { ImageSessionAudioExportInspection, ImageSessionAudioExportSelectionMode } from '../transport';
     import type { PackageExportSelection } from '../types';
     import ExportDestinationChooser from './ExportDestinationChooser.svelte';
@@ -19,12 +20,6 @@
         onworkspace: () => void;
         onlocal: () => void;
         oncancel: () => void;
-    }
-
-    interface DisplayIssue {
-        key: string;
-        message: string;
-        fatal: boolean;
     }
 
     let {
@@ -59,36 +54,7 @@
             .map(([count, label]) => `${count} ${label === 'Wave Data' || count === 1 ? label : `${label}s`}`)
             .join(' · ');
     });
-    const displayIssues = $derived.by(() => {
-        const groups = new Map<string, DisplayIssue & { count: number }>();
-        for (const issue of inspection?.issues ?? []) {
-            const fatal = issue.fatal === true;
-            const programAssignment =
-                issue.code === 'unconfirmed_relationship_excluded' &&
-                'relationshipType' in issue &&
-                issue.relationshipType.startsWith('PROG_ASSIGNMENT_TO_');
-            const key = programAssignment
-                ? `program-assignment:${fatal}`
-                : JSON.stringify([fatal, issue.code, issue.message]);
-            const existing = groups.get(key);
-            if (existing) {
-                existing.count += 1;
-            } else {
-                groups.set(key, { key, message: issue.message, fatal, count: 1 });
-            }
-        }
-        return [...groups.values()].map(({ count, ...issue }) => {
-            if (issue.key.startsWith('program-assignment:')) {
-                issue.message =
-                    count === 1
-                        ? '1 unconfirmed Program assignment was excluded from SFZ export.'
-                        : `${count} unconfirmed Program assignments were excluded from SFZ export.`;
-            } else if (count > 1) {
-                issue.message = `${issue.message} (${count} occurrences)`;
-            }
-            return issue;
-        });
-    });
+    const displayIssues = $derived(summarizeAudioInspectionIssues(inspection));
 </script>
 
 <div class="dialog-backdrop" role="presentation">

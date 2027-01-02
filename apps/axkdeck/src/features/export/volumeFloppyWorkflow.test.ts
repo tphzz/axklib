@@ -88,6 +88,10 @@ describe('VolumeFloppyExportWorkflow', () => {
             output: { rootId: 'workspace', relativePath: 'exports/Partition 1 floppies' },
         });
         expect(setStatus).toHaveBeenLastCalledWith('Exported 1 volume to 2 floppy images; 2 recorded in the report');
+        expect(workflow.request?.busy).toBe(false);
+        expect(workflow.request?.completion?.headline).toBe('Floppy sets exported');
+        expect(workflow.request?.completion?.warnings).toHaveLength(1);
+        workflow.cancel();
         expect(workflow.request).toBeNull();
     });
 });
