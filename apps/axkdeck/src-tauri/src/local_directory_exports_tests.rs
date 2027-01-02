@@ -37,3 +37,49 @@ fn pending_destinations_expire_but_active_cancellation_handles_do_not() {
     store.finish("active");
     assert_eq!(store.values.len(), 1);
 }
+
+#[test]
+fn starting_directory_falls_back_from_remembered_to_downloads_then_home_and_skips_non_directories()
+{
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root =
+        std::env::temp_dir().join(format!("axkdeck-start-dir-{}-{nonce}", std::process::id()));
+    let remembered = root.join("remembered");
+    let downloads = root.join("downloads");
+    let home = root.join("home");
+    let file = root.join("regular-file");
+    std::fs::create_dir_all(&remembered).unwrap();
+    std::fs::create_dir_all(&downloads).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(&file, b"not a directory").unwrap();
+
+    assert_eq!(
+        resolve_starting_directory(
+            Some(remembered.clone()),
+            Some(downloads.clone()),
+            Some(home.clone())
+        ),
+        Some(remembered.clone())
+    );
+    assert_eq!(
+        resolve_starting_directory(
+            Some(root.join("missing")),
+            Some(downloads.clone()),
+            Some(home.clone())
+        ),
+        Some(downloads.clone())
+    );
+    assert_eq!(
+        resolve_starting_directory(None, Some(file.clone()), Some(home.clone())),
+        Some(home.clone())
+    );
+    assert_eq!(
+        resolve_starting_directory(Some(file), None, Some(root.join("missing"))),
+        None
+    );
+
+    std::fs::remove_dir_all(root).unwrap();
+}

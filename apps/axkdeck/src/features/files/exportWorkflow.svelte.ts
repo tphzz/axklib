@@ -17,11 +17,11 @@ interface ExportReview {
     desktop: boolean;
 }
 
-function suggestedExportFolderName(inspection: FilesystemExportInspection): string {
+export function suggestedExportFolderName(inspection: FilesystemExportInspection): string {
     const candidate =
         inspection.rootDirectory?.name ??
         (inspection.entries.length === 1 ? inspection.entries[0]!.relativePath.at(-1) : undefined);
-    if (!candidate || candidate === '.' || candidate === '..' || candidate.includes('/') || candidate.includes('\\')) {
+    if (!candidate || candidate.startsWith('.') || candidate.includes('/') || candidate.includes('\\')) {
         return 'Files';
     }
     return candidate;

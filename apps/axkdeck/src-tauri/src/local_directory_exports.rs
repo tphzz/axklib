@@ -103,12 +103,15 @@ pub(crate) fn normalize_directory_destination(path: PathBuf) -> Result<PathBuf, 
     Ok(destination)
 }
 
-fn default_starting_directory(app: &AppHandle) -> Option<PathBuf> {
-    app.path()
-        .download_dir()
-        .ok()
-        .filter(|path| path.is_dir())
-        .or_else(|| app.path().home_dir().ok().filter(|path| path.is_dir()))
+pub(crate) fn resolve_starting_directory(
+    remembered: Option<PathBuf>,
+    download_dir: Option<PathBuf>,
+    home_dir: Option<PathBuf>,
+) -> Option<PathBuf> {
+    [remembered, download_dir, home_dir]
+        .into_iter()
+        .flatten()
+        .find(|path| path.is_dir())
 }
 
 #[tauri::command]
@@ -134,15 +137,19 @@ pub(crate) async fn select_local_directory_export_destination(
     ) {
         return Err("the directory export kind is unsupported".to_owned());
     }
-    let starting_directory = match preferences.lock() {
+    let remembered_directory = match preferences.lock() {
         Ok(preferences) => preferences.directory_export_directory(),
         Err(_) => {
             log::warn!("axkdeck settings state is unavailable; using the platform save location");
             None
         }
-    }
-    .or_else(|| default_starting_directory(&app));
+    };
     let selected = tauri::async_runtime::spawn_blocking(move || {
+        let starting_directory = resolve_starting_directory(
+            remembered_directory,
+            app.path().download_dir().ok(),
+            app.path().home_dir().ok(),
+        );
         let mut dialog = app
             .dialog()
             .file()

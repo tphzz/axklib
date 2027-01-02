@@ -217,4 +217,38 @@ describe('Files export review', () => {
             ).toBeTruthy(),
         );
     });
+
+    it('previews the suggested single-file folder name as the export tree root', async () => {
+        const driver: FilesystemExportActions = {
+            directComputer: true,
+            desktop: true,
+            inspect: vi.fn().mockResolvedValue({
+                rootDirectory: null,
+                imageId: 'image',
+                revision: 7,
+                totalBytes: 128,
+                entries: [
+                    {
+                        entryId: 'piano',
+                        relativePath: ['PIANO.A3P'],
+                        sourcePath: '/PIANO.A3P',
+                        sizeBytes: 128,
+                        directory: false,
+                    },
+                ],
+                notices: [],
+            }),
+            chooseDestination: vi.fn().mockResolvedValue(null),
+            execute: vi.fn(),
+            observe: vi.fn(),
+            cancel: vi.fn(),
+            release: vi.fn().mockResolvedValue(undefined),
+        };
+        const workflow = new FilesExportWorkflow();
+        await workflow.open(7, [filesystemEntry({ id: 'piano', name: 'PIANO.A3P', kind: 'file' })], driver);
+        const view = render(FilesExportDialog, { workflow });
+        expect(view.getByTitle('PIANO.A3P/PIANO.A3P')).toBeTruthy();
+        await fireEvent.click(view.getByRole('button', { name: 'Export...' }));
+        expect(driver.chooseDestination).toHaveBeenCalledWith('computer', 'PIANO.A3P');
+    });
 });

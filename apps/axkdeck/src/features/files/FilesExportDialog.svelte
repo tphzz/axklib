@@ -3,7 +3,7 @@
     import Icon from '../../lib/components/Icon.svelte';
     import ExportDestinationChooser from '../../lib/components/ExportDestinationChooser.svelte';
     import { formatStoredSize } from '../../lib/formatBytes';
-    import type { FilesExportWorkflow } from './exportWorkflow.svelte';
+    import { suggestedExportFolderName, type FilesExportWorkflow } from './exportWorkflow.svelte';
     import FilesExportTree from './FilesExportTree.svelte';
     let { workflow }: { workflow: FilesExportWorkflow } = $props();
     const failed = $derived(workflow.phase === 'failed' || workflow.phase === 'unconfirmed');
@@ -74,7 +74,7 @@
                     view.
                 </p>
                 {#if workflow.inspection?.rootDirectory && workflow.inspection.entries.length === 0}
-                    <p class="export-empty-note dialog-warning" role="status">
+                    <p class="export-empty-note dialog-warning">
                         This folder contains no files; exporting will create an empty folder on disk.
                     </p>
                 {/if}
@@ -82,7 +82,7 @@
                     {#key workflow.inspection}
                         <FilesExportTree
                             inspection={workflow.inspection}
-                            name={workflow.destinationName || workflow.inspection.rootDirectory?.name || 'Files'}
+                            name={workflow.destinationName || suggestedExportFolderName(workflow.inspection)}
                         />
                     {/key}
                 {:else}<div class="export-placeholder"></div>{/if}

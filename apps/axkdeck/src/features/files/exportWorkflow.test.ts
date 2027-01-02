@@ -237,6 +237,27 @@ describe('Files export lifecycle', () => {
         await workflow.choose('computer');
         expect(driver.chooseDestination).toHaveBeenLastCalledWith('computer', 'Files');
     });
+    it.each(['.hidden', '.', '..', 'bad/name', 'bad\\name'])(
+        'falls back to Files instead of suggesting unsafe or hidden folder name %s',
+        async (unsafeName) => {
+            const { workflow, driver, result } = setup();
+            driver.inspect.mockResolvedValueOnce({
+                ...result,
+                entries: [
+                    {
+                        entryId: 'file-1',
+                        sourcePath: `/${unsafeName}`,
+                        relativePath: [unsafeName],
+                        directory: false,
+                        sizeBytes: 4,
+                    },
+                ],
+            });
+            await workflow.open(7, [filesystemEntry({ id: 'file-1', name: unsafeName, kind: 'file' })], driver);
+            await workflow.choose('computer');
+            expect(driver.chooseDestination).toHaveBeenCalledWith('computer', 'Files');
+        },
+    );
     it('keeps the chosen computer route after a remote download save fails', async () => {
         const { workflow, driver, publish } = setup(false);
         publish.mockRejectedValueOnce(new Error('Disk full'));
