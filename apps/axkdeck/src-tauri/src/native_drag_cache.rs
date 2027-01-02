@@ -46,8 +46,36 @@ struct Record {
     phase: Phase,
 }
 
+pub(crate) struct FileLock(File);
+
+impl FileLock {
+    pub(crate) fn lock_exclusive(file: File) -> Result<Self, String> {
+        FileExt::lock_exclusive(&file).map_err(failure)?;
+        Ok(Self(file))
+    }
+
+    pub(crate) fn try_lock_exclusive(file: File) -> Result<Option<Self>, String> {
+        match FileExt::try_lock_exclusive(&file) {
+            Ok(()) => Ok(Some(Self(file))),
+            Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
+                Ok(None)
+            }
+            Err(error) => Err(failure(error)),
+        }
+    }
+}
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        // Explicitly unlock the open file description before closing the fd so
+        // a sibling thread mid-spawn (fork/posix_spawn) cannot transiently keep
+        // the flock held until exec closes O_CLOEXEC descriptors.
+        let _ = FileExt::unlock(&self.0);
+    }
+}
+
 struct Live {
-    _lease: File,
+    _lease: FileLock,
     record: Record,
     control: ExportControl,
 }
@@ -130,11 +158,10 @@ impl DragCache {
         })
     }
 
-    fn guard(&self) -> Result<File, String> {
+    fn guard(&self) -> Result<FileLock, String> {
         validate_private_directory(&self.root)?;
         let file = lock_file(&self.root.join("cache.lock"))?;
-        FileExt::lock_exclusive(&file).map_err(failure)?;
-        Ok(file)
+        FileLock::lock_exclusive(file)
     }
 
     // The global lock serializes accounting. Each live worker/OS drag holds a
@@ -172,18 +199,9 @@ impl DragCache {
             }
             let path = entry.path();
             validate_private_directory(&path)?;
-            let lease = lock_file(&path.join("lease"))?;
-            let unlocked = match FileExt::try_lock_exclusive(&lease) {
-                Ok(()) => true,
-                Err(error)
-                    if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() =>
-                {
-                    false
-                }
-                Err(error) => return Err(failure(error)),
-            };
+            let lease = FileLock::try_lock_exclusive(lock_file(&path.join("lease"))?)?;
             let record = read_record(&path);
-            if unlocked
+            if lease.is_some()
                 && (!path.join("record.json").exists()
                     || record.as_ref().is_ok_and(|record| record.expires <= now))
             {
@@ -244,8 +262,7 @@ impl DragCache {
         let path = self.root.join(&id);
         create_private_directory(&path).map_err(failure)?;
         let result = (|| {
-            let lease = lock_file(&path.join("lease"))?;
-            FileExt::lock_exclusive(&lease).map_err(failure)?;
+            let lease = FileLock::lock_exclusive(lock_file(&path.join("lease"))?)?;
             let record = Record {
                 reserved_bytes,
                 expires: now.saturating_add(self.limits.ready_seconds),
