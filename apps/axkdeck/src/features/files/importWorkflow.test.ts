@@ -352,8 +352,11 @@ describe('Files import workflow', () => {
             undefined,
         );
         expect(mutations.refresh).toHaveBeenCalledOnce();
-        expect(workflow.target).toBeNull();
+        expect(workflow.phase).toBe('completed');
+        expect(workflow.completion?.headline).toBe('Files imported');
         expect(imports.release).toHaveBeenCalledWith([source]);
+        workflow.close();
+        expect(workflow.target).toBeNull();
     });
 
     it('invalidates review after editing a name or conflict without silently changing its source snapshot', async () => {
@@ -461,6 +464,8 @@ describe('Files import workflow', () => {
         await workflow.submit();
         expect(mutations.execute).toHaveBeenCalledOnce();
         expect(mutations.observe).toHaveBeenCalledWith(9, expect.any(Function));
+        expect(workflow.phase).toBe('completed');
+        workflow.close();
         expect(workflow.target).toBeNull();
     });
 

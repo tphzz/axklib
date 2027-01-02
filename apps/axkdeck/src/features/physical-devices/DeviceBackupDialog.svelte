@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { tick } from 'svelte';
     import type { DeviceBackupWorkflow } from './backupWorkflow.svelte';
     import { deviceTargetTabs } from './deviceTargetSelection.svelte';
     import TransferProgressPanel from './TransferProgressPanel.svelte';
@@ -23,7 +24,20 @@
     const footerStatus = $derived(
         workflow.status || selection.progressStatus || (selection.busy ? 'Reading device configuration…' : ''),
     );
+    let dialogEl = $state<HTMLDivElement>();
     let xmlInput = $state<HTMLInputElement>();
+
+    $effect(() => {
+        if (workflow.phase !== 'complete') return;
+        void tick().then(() => {
+            if (!dialogEl) return;
+            const target =
+                dialogEl.querySelector<HTMLElement>('[data-dialog-initial-focus]:not(:disabled)') ??
+                dialogEl.querySelector<HTMLElement>('button:not(:disabled)') ??
+                dialogEl;
+            target.focus({ preventScroll: true });
+        });
+    });
 
     const progressRows = $derived.by(() => {
         const rows: { label: string; value: string; mono?: boolean }[] = [];
@@ -43,6 +57,7 @@
 
 <div class="dialog-backdrop dialog-backdrop-raised" role="presentation">
     <div
+        bind:this={dialogEl}
         class="dialog-shell backup-dialog"
         role="dialog"
         aria-modal="true"
@@ -251,20 +266,25 @@
                         {workflow.phase === 'cancelling' ? 'Cancelling…' : 'Cancel backup'}
                     </button>
                 {:else if workflow.phase === 'complete'}
-                    <button type="button" class="secondary-button" onclick={() => void workflow.close()}>Done</button>
                     {#if workflow.revealToken}
-                        <button type="button" class="primary-button" onclick={() => void workflow.revealResult()}>
+                        <button type="button" class="secondary-button" onclick={() => void workflow.revealResult()}>
                             <Icon name="folder-open" size={14} /> Show in folder
                         </button>
                     {:else if workflow.workspaceDestination}
                         <button
                             type="button"
-                            class="primary-button"
+                            class="secondary-button"
                             onclick={() => void workflow.openWorkspaceResult()}
                         >
                             <Icon name="folder-open" size={14} /> Open image
                         </button>
                     {/if}
+                    <button
+                        type="button"
+                        class="primary-button"
+                        data-dialog-initial-focus=""
+                        onclick={() => void workflow.close()}>Done</button
+                    >
                 {:else if workflow.phase === 'cancelled' || workflow.phase === 'error'}
                     <button type="button" class="secondary-button" onclick={() => void workflow.close()}>Close</button>
                     <button type="button" class="primary-button" onclick={() => void workflow.backToSetup()}>

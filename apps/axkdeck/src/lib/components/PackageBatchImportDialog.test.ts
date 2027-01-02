@@ -11,6 +11,10 @@ import { ImportCompletion } from '../../features/import/importCompletion.svelte'
 import { JobController } from '../../features/jobs/actions';
 
 const dialogSource = readFileSync(resolve(process.cwd(), 'src/lib/components/PackageBatchImportDialog.svelte'), 'utf8');
+const resultsSectionSource = readFileSync(
+    resolve(process.cwd(), 'src/lib/components/PackageBatchResultsSection.svelte'),
+    'utf8',
+);
 const errorCalloutSource = readFileSync(
     resolve(process.cwd(), 'src/lib/components/PackageBatchErrorCallout.svelte'),
     'utf8',
@@ -579,9 +583,9 @@ describe('PackageBatchImportDialog', () => {
         expect(statusEl.classList.contains('error-status')).toBe(true);
         expect(statusEl.querySelector('[data-icon="triangle-alert"]')).toBeTruthy();
 
-        expect(styleRule(dialogSource, '.batch-results')).toContain('overflow: hidden');
-        expect(styleRule(dialogSource, '.batch-results-scroll')).toContain('overflow-y: auto');
-        expect(styleRule(dialogSource, '.batch-results-scroll')).toContain('max-height: min(180px, 26vh)');
+        expect(styleRule(resultsSectionSource, '.batch-results')).toContain('overflow: hidden');
+        expect(styleRule(resultsSectionSource, '.batch-results-scroll')).toContain('overflow-y: auto');
+        expect(styleRule(resultsSectionSource, '.batch-results-scroll')).toContain('max-height: min(180px, 26vh)');
         expect(styleRule(errorCalloutSource, '.batch-error-message')).toContain('max-height: 96px');
         expect(styleRule(errorCalloutSource, '.batch-error-message')).toContain('overflow-y: auto');
         expect(styleRule(errorCalloutSource, '.batch-copy-button')).toContain('min-width: 96px');
@@ -1332,5 +1336,49 @@ describe('PackageBatchImportDialog', () => {
             expect(screen.getByText('0001 Patch 1')).toBeTruthy();
             expect(rowsContainer.scrollTop).toBe(0);
         });
+    });
+
+    it('renders progress bar while applying and completion panel with focused Done and Escape dismissal', async () => {
+        const completion = new ImportCompletion(
+            { waitForJob: vi.fn() },
+            new JobController({ waitForJob: vi.fn(), cancelJob: vi.fn() }),
+        );
+        completion.phase = 'importing';
+        completion.progressLabel = 'Importing portable package object';
+        completion.progressPercent = 65;
+        const oncancel = vi.fn();
+        const base = {
+            ...props(),
+            completion,
+            status: 'applying' as const,
+            oncancel,
+        };
+        const rendered = render(PackageBatchImportDialog, { props: base });
+
+        expect(screen.getByRole('progressbar', { name: 'Importing portable package object: 65%' })).toBeTruthy();
+        expect(screen.getByText('65%')).toBeTruthy();
+        expect(screen.getAllByRole('status')).toHaveLength(1);
+
+        completion.phase = 'completed';
+        completion.progressPercent = 100;
+        completion.message = 'Import complete';
+        completion.summary = {
+            headline: 'Packages imported',
+            detail: 'Imported 2 programs · 8 samples from 2 packages into Drums.',
+            rows: [
+                { label: 'Imported', value: '2 programs · 8 samples' },
+                { label: 'Destination', value: 'Drums', mono: true },
+            ],
+            warnings: ['Skipped 1 duplicate wave'],
+        };
+        await rendered.rerender({ ...base, completion });
+
+        expect(screen.getByText('Packages imported')).toBeTruthy();
+        expect(screen.getByText('Skipped 1 duplicate wave')).toBeTruthy();
+        const doneButton = screen.getByRole('button', { name: 'Done' });
+        expect(doneButton.classList.contains('primary-button')).toBe(true);
+        await waitFor(() => expect(document.activeElement).toBe(doneButton));
+        await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+        expect(oncancel).toHaveBeenCalledOnce();
     });
 });

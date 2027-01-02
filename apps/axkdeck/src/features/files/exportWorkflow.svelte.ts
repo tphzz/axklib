@@ -1,4 +1,10 @@
 import type { FilesystemEntry } from '../../lib/filesystem';
+import {
+    jobProgressPercent,
+    releaseExportRevealToken,
+    runRevealExport,
+    type ExportCompletionState,
+} from '../../lib/exportCompletion';
 import type {
     FilesystemExportActions,
     FilesystemExportInspection,
@@ -17,6 +23,16 @@ interface ExportReview {
     desktop: boolean;
 }
 
+export function suggestedExportFolderName(inspection: FilesystemExportInspection): string {
+    const candidate =
+        inspection.rootDirectory?.name ??
+        (inspection.entries.length === 1 ? inspection.entries[0]!.relativePath.at(-1) : undefined);
+    if (!candidate || candidate.startsWith('.') || candidate.includes('/') || candidate.includes('\\')) {
+        return 'Files';
+    }
+    return candidate;
+}
+
 export class FilesExportWorkflow {
     constructor(private readonly setStatus: (message: string) => void = () => undefined) {}
 
@@ -26,6 +42,8 @@ export class FilesExportWorkflow {
         'ready',
     );
     message = $state('');
+    progressPercent = $state<number | null>(null);
+    completion = $state<ExportCompletionState | null>(null);
     jobId = $state<number | null>(null);
     cancelling = $state(false);
     route = $state<FilesystemExportRoute | null>(null);
@@ -82,6 +100,8 @@ export class FilesExportWorkflow {
         this.target = null;
         this.route = null;
         this.destinationName = '';
+        this.progressPercent = null;
+        this.completion = null;
         this.jobId = null;
         this.cancelling = false;
         this.phase = 'inspecting';
@@ -119,7 +139,7 @@ export class FilesExportWorkflow {
         this.route = route;
         this.phase = 'choosing';
         try {
-            const suggestedName = this.inspection!.rootDirectory?.name ?? 'Files';
+            const suggestedName = suggestedExportFolderName(this.inspection!);
             const target = await driver.chooseDestination(route, suggestedName);
             if (generation !== this.generation) return;
             if (!target) {
@@ -155,6 +175,8 @@ export class FilesExportWorkflow {
         const generation = this.generation;
         const driver = this.driver!;
         this.phase = 'running';
+        this.progressPercent = null;
+        this.completion = null;
         this.message = 'Exporting';
         try {
             const job = await operation((update) => {
@@ -163,6 +185,7 @@ export class FilesExportWorkflow {
                     return;
                 }
                 this.jobId = update.jobId;
+                this.progressPercent = jobProgressPercent(update.progress);
                 this.message = this.cancelling ? 'Cancellation requested' : (update.progress?.label ?? 'Exporting');
             });
             const result = job.status === 'completed' ? (job.result as FilesystemExportResult | undefined) : undefined;
@@ -188,22 +211,51 @@ export class FilesExportWorkflow {
         const driver = this.driver!;
         this.retained = result;
         this.phase = 'saving';
+        this.progressPercent = null;
         this.cancelling = false;
         this.message = 'Saving files';
         try {
-            await this.target!.publish(result);
+            const published = await this.target!.publish(result);
+            const revealToken = published?.revealToken ?? null;
             this.target = null;
             const cleaned = await this.release();
-            if (generation === this.generation) {
-                this.phase = 'completed';
-                const count = result.entries.length + (result.rootDirectory ? 1 : 0);
-                this.message = `Exported ${count} ${count === 1 ? 'entry' : 'entries'}`;
-                if (!cleaned) this.message += '; temporary archive cleanup failed';
-                else if (result.notices.length)
-                    this.message += `; ${result.notices.length} ${result.notices.length === 1 ? 'notice' : 'notices'}`;
-                this.setStatus(this.message);
-                if (cleaned && !result.notices.length) this.close();
+            if (generation !== this.generation) {
+                releaseExportRevealToken(revealToken);
+                return;
             }
+            this.phase = 'completed';
+            this.progressPercent = 100;
+            const count = result.entries.length + (result.rootDirectory ? 1 : 0);
+            const base = `Exported ${count} ${count === 1 ? 'entry' : 'entries'}`;
+            this.message = this.destinationName ? `${base} to ${this.destinationName}` : base;
+            const warnings: string[] = [];
+            if (!cleaned) {
+                this.message += '; temporary archive cleanup failed';
+                warnings.push('Temporary server archive cleanup failed.');
+            }
+            if (result.notices.length) {
+                if (cleaned) {
+                    this.message += `; ${result.notices.length} ${result.notices.length === 1 ? 'notice' : 'notices'}`;
+                }
+                for (const notice of result.notices) {
+                    warnings.push(`${notice.sourcePath}: ${notice.message}`);
+                }
+            }
+            this.completion = {
+                headline: 'Files exported',
+                detail: this.destinationName ? `${base} to ${this.destinationName}.` : `${base}.`,
+                rows: [
+                    { label: 'Selection', value: this.review?.name ?? 'Files' },
+                    ...(this.destinationName
+                        ? [{ label: 'Destination', value: this.destinationName, mono: true }]
+                        : []),
+                ],
+                warnings,
+                revealToken,
+                revealKind: revealToken ? 'directory' : null,
+                revealError: '',
+            };
+            this.setStatus(this.message);
         } catch (error) {
             if (generation !== this.generation) {
                 await driver.release(result).catch(() => undefined);
@@ -245,10 +297,21 @@ export class FilesExportWorkflow {
         }
     }
 
+    async reveal(): Promise<void> {
+        const token = this.completion?.revealToken;
+        await runRevealExport(token, (message) => {
+            if (this.completion) {
+                this.completion = { ...this.completion, revealError: message };
+            }
+        });
+    }
+
     close(): void {
         if (this.busy && this.phase !== 'inspecting') return;
         if (this.phase === 'unconfirmed' && this.jobId !== null)
             void this.driver?.cancel(this.jobId).catch(() => undefined);
+        releaseExportRevealToken(this.completion?.revealToken);
+        this.completion = null;
         ++this.generation;
         this.review = null;
         void this.release();
@@ -256,6 +319,8 @@ export class FilesExportWorkflow {
 
     dispose(): void {
         this.disposed = true;
+        releaseExportRevealToken(this.completion?.revealToken);
+        this.completion = null;
         ++this.generation;
         if (['running', 'unconfirmed'].includes(this.phase) && this.jobId !== null)
             void this.driver?.cancel(this.jobId).catch(() => undefined);

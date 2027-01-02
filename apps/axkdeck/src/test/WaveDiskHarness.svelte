@@ -82,7 +82,7 @@
         transport,
         async (_, name) => {
             downloaded = name;
-            return true;
+            return { saved: true, destinationLabel: name };
         },
         () => {},
     );

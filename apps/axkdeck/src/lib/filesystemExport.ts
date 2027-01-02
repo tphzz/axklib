@@ -23,7 +23,7 @@ export type FilesystemExportRoute = 'workspace' | 'computer';
 
 export interface FilesystemExportTarget {
     destination: FilesystemExportDestination;
-    publish(result: FilesystemExportResult): Promise<void>;
+    publish(result: FilesystemExportResult): Promise<{ revealToken?: string } | void>;
     cancelPublication?(): Promise<void>;
 }
 

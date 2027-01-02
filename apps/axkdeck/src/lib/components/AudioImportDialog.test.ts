@@ -209,7 +209,7 @@ describe('AudioImportDialog', () => {
         await fireEvent.click(screen.getByRole('button', { name: 'Import' }));
         await screen.findByRole('button', { name: 'Done' });
         expect(screen.queryByText(/name already exists/)).toBeNull();
-        expect(screen.getByText('Imported', { exact: true })).toBeTruthy();
+        expect(screen.getByText('Conversion warning')).toBeTruthy();
         expect(screen.queryByText(/^Fits/)).toBeNull();
         expect(screen.queryByRole('button', { name: 'Remove Fresh.wav' })).toBeNull();
         expect(screen.queryByRole('button', { name: 'Import' })).toBeNull();
@@ -307,6 +307,10 @@ describe('AudioImportDialog', () => {
         expect((screen.getByRole('button', { name: 'Refresh' }) as HTMLButtonElement).disabled).toBe(true);
         expect(screen.queryByRole('button', { name: 'Import' })).toBeNull();
         finishRefresh();
+        const doneButton = await screen.findByRole('button', { name: 'Done' });
+        await waitFor(() => expect(document.activeElement).toBe(doneButton));
+        expect(oncancel).not.toHaveBeenCalled();
+        await fireEvent.click(doneButton);
         await waitFor(() => expect(oncancel).toHaveBeenCalledOnce());
         expect(start).toHaveBeenCalledTimes(1);
         expect(refresh).toHaveBeenCalledTimes(2);
@@ -623,9 +627,31 @@ describe('AudioImportDialog', () => {
         expect(within(stereoCard).getByText('Initial value sources')).toBeTruthy();
     });
 
-    it('reviews stereo names and releases the staged upload after one commit', async () => {
+    it('reviews stereo names, releases the staged upload, and focuses Done after async release', async () => {
+        let finishRelease!: () => void;
+        const releaseDone = new Promise<void>((resolve) => {
+            finishRelease = resolve;
+        });
         const imageTransport = transport();
-        const oncommit = vi.fn().mockResolvedValue(true);
+        imageTransport.releaseClientUpload = vi.fn(() => releaseDone);
+        const completion = new ImportCompletion(
+            { waitForJob: vi.fn() },
+            new JobController({ waitForJob: vi.fn(), cancelJob: vi.fn() }),
+        );
+        const oncommit = vi.fn(async () => {
+            completion.phase = 'completed';
+            completion.summary = {
+                headline: 'Audio imported',
+                detail: 'Imported 1 sample · 2 Wave Data into Keys.',
+                rows: [
+                    { label: 'Imported', value: '1 sample · 2 Wave Data' },
+                    { label: 'Destination', value: 'Keys', mono: true },
+                ],
+                warnings: [],
+            };
+            completion.message = 'Import complete';
+            return true;
+        });
         const oncancel = vi.fn();
         const file = new File([new Uint8Array(512)], 'Stereo piano.flac', { type: 'audio/flac' });
         render(AudioImportDialog, {
@@ -633,6 +659,7 @@ describe('AudioImportDialog', () => {
                 transport: imageTransport,
                 files: [file],
                 ...destinationProps('Keys', 2),
+                completion,
                 existingSampleNames: [],
                 existingWaveformNames: [],
                 oncommit,
@@ -678,23 +705,44 @@ describe('AudioImportDialog', () => {
         expect(imageTransport.releaseClientUpload).toHaveBeenCalledWith(
             expect.objectContaining({ reference: { uploadId: 'audio-stereo' } }),
         );
+        expect(oncancel).not.toHaveBeenCalled();
+        const doneButton = screen.getByRole('button', { name: 'Done' }) as HTMLButtonElement;
+        expect(doneButton.disabled).toBe(true);
+
+        finishRelease();
+        await waitFor(() => expect(doneButton.disabled).toBe(false));
+        await waitFor(() => expect(document.activeElement).toBe(doneButton));
+        expect(screen.getByText('Audio imported')).toBeTruthy();
+        expect(oncancel).not.toHaveBeenCalled();
+        await fireEvent.click(doneButton);
         await waitFor(() => expect(oncancel).toHaveBeenCalledOnce());
     });
 
-    it('shows neutral progress instead of self-conflicts while a committed import refreshes the catalog', async () => {
+    it('shows progress bar without duplicate status regions and dismisses completion on Escape', async () => {
         let finishCommit!: (success: boolean) => void;
         const commit = new Promise<boolean>((resolve) => {
             finishCommit = resolve;
         });
         const imageTransport = transport();
         imageTransport.inspectAudio = vi.fn().mockResolvedValue(sourceInfo({ channels: 1 }));
-        const oncommit = vi.fn(() => commit);
+        const completion = new ImportCompletion(
+            { waitForJob: vi.fn() },
+            new JobController({ waitForJob: vi.fn(), cancelJob: vi.fn() }),
+        );
+        const oncommit = vi.fn(() => {
+            completion.phase = 'importing';
+            completion.progressLabel = 'Writing Wave Data';
+            completion.progressPercent = 60;
+            completion.message = 'Writing Wave Data';
+            return commit;
+        });
         const oncancel = vi.fn();
         const file = serverFileLocation({ rootId: 'workspace', relativePath: 'Fresh.wav' }, 'Fresh.wav');
         const baseProps = {
             transport: imageTransport,
             files: [file],
             ...destinationProps('Import'),
+            completion,
             existingSampleNames: [] as string[],
             existingWaveformNames: [] as string[],
             oncommit,
@@ -711,6 +759,8 @@ describe('AudioImportDialog', () => {
             existingWaveformNames: ['Fresh'],
         });
 
+        expect((screen.getByRole('progressbar') as HTMLProgressElement).value).toBe(60);
+        expect(screen.getAllByRole('status')).toHaveLength(1);
         expect(screen.getByText('Importing…')).toBeTruthy();
         expect(screen.queryByText('Sample name already exists: Fresh')).toBeNull();
         expect(screen.queryByText('Wave data name already exists: Fresh')).toBeNull();
@@ -719,7 +769,19 @@ describe('AudioImportDialog', () => {
         expect(screen.queryByRole('button', { name: 'Remove Fresh.wav' })).toBeNull();
         expect((screen.getByRole('button', { name: 'Import' }) as HTMLButtonElement).disabled).toBe(true);
 
+        completion.phase = 'completed';
+        completion.summary = {
+            headline: 'Audio imported',
+            detail: 'Imported 1 sample · 1 Wave Data into Import.',
+            rows: [{ label: 'Destination', value: 'Import', mono: true }],
+            warnings: [],
+        };
+        completion.message = 'Import complete';
         finishCommit(true);
+        const doneButton = await screen.findByRole('button', { name: 'Done' });
+        await waitFor(() => expect(document.activeElement).toBe(doneButton));
+        expect(oncancel).not.toHaveBeenCalled();
+        await fireEvent.keyDown(screen.getByRole('dialog', { name: 'Import audio' }), { key: 'Escape' });
         await waitFor(() => expect(oncancel).toHaveBeenCalledOnce());
     });
 

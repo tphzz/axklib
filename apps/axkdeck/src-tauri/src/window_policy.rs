@@ -88,6 +88,8 @@ mod tests {
             assert!(allows_command(window, "open_developer_tools"));
             assert!(!allows_command(window, "server_connection"));
             assert!(!allows_command(window, "publish_mapping_editor"));
+            assert!(!allows_command(window, "reveal_local_export"));
+            assert!(!allows_command(window, "release_local_export_reveal"));
             assert!(!allows_command(window, "command_lower_zone"));
             assert!(!allows_command(window, "read_lower_zone_audition_bytes"));
         }
@@ -132,7 +134,7 @@ mod tests {
             "desktop_interface_scale_mode"
         ));
 
-        let cwm_commands = [
+        let main_only_commands = [
             "select_local_convert_with_moss_executable",
             "select_local_convert_with_moss_staging_directory",
             "commit_local_convert_with_moss_settings",
@@ -140,8 +142,10 @@ mod tests {
             "select_local_convert_with_moss_import_folder",
             "start_local_convert_with_moss_import",
             "open_convert_with_moss_website",
+            "reveal_local_export",
+            "release_local_export_reveal",
         ];
-        for command in cwm_commands {
+        for command in main_only_commands {
             assert!(allows_command("main", command));
             assert!(!allows_command(logs, command));
             assert!(!allows_command(alloc, command));

@@ -20,6 +20,7 @@ import {
 } from './packageDestinations';
 import { findVolumeSourceItem, sameVolumeTarget } from './volumeTarget';
 import { ImportCompletion } from './importCompletion.svelte';
+import { buildAudioImportCompletionSummary } from './importCompletionSummary';
 import { generationSampleFormat, type ASeriesGeneration } from '../../lib/aSeriesPreferences.svelte';
 
 export interface AudioImportRequest {
@@ -167,6 +168,16 @@ export class AudioImportWorkflow {
                     if (update.progress?.label) this.dependencies.setStatus(update.progress.label);
                 },
                 reviewedWarnings,
+                null,
+                (job, warnings) =>
+                    buildAudioImportCompletionSummary({
+                        itemCount: items.length,
+                        grouping: grouping.kind,
+                        sampleBankName: grouping.kind === 'SAMPLE_BANK' ? grouping.sampleBankName : undefined,
+                        destinationLabel: target.volumeName,
+                        warnings,
+                        job,
+                    }),
             );
         } catch (error) {
             this.dependencies.setStatus(userFacingMessage(error));

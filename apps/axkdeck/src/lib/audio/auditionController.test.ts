@@ -84,7 +84,7 @@ class MockAudioContext {
     });
 
     constructor(options?: AudioContextOptions) {
-        expect(options).toBeUndefined();
+        expect(options).toEqual({ latencyHint: 'playback' });
         this.state = MockAudioContext.initialState;
         MockAudioContext.instances.push(this);
         events.push('context');

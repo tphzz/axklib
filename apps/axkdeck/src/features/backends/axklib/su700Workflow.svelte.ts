@@ -5,6 +5,8 @@ import type { ClientFilesystemImportEntry } from '../../../lib/filesystemImport'
 import type { JobState } from '../../../lib/transport';
 import type { FilesController } from '../../files/controller.svelte';
 import { userFacingMessage } from '../../../lib/userFacingMessage';
+import { jobProgressPercent, type TransferCompletionSummary } from '../../../lib/exportCompletion';
+import { buildSu700ImportCompletionSummary } from '../../import/importCompletionSummary';
 import { isFloppyCandidate } from './su700Drop';
 import { AxklibApiError } from '../../../lib/httpErrors';
 
@@ -12,14 +14,19 @@ export class Su700Workflow {
     opened = $state(false);
     busy = $state(false);
     reviewed = $state(false);
-    phase = $state<'review' | 'writing' | 'unconfirmed' | 'complete' | 'refresh-failed' | 'warnings'>('review');
+    phase = $state<
+        'review' | 'writing' | 'refreshing' | 'unconfirmed' | 'complete' | 'failed' | 'refresh-failed' | 'warnings'
+    >('review');
     warnings = $state<string[]>([]);
     message = $state('Choose a floppy image');
+    progressPercent = $state<number | null>(null);
+    completion = $state<TransferCompletionSummary | null>(null);
     inspection = $state<Su700Inspection | null>(null);
     name = $state('');
     rootIndex = $state<number | null>(null);
     extras = $state<string[]>([]);
     source = $state<InputFileLocation | null>(null);
+    private sourceDisplayName = '';
     private revision = 0;
     private jobId: number | null = null;
     private pendingWrite: Su700Request | null = null;
@@ -34,6 +41,9 @@ export class Su700Workflow {
     ) {}
     get controller() {
         return this.currentController();
+    }
+    get displaySourceName() {
+        return this.source?.displayName || this.sourceDisplayName || 'SU700 floppy';
     }
     get roots() {
         return this.controller.roots.filter(
@@ -73,10 +83,13 @@ export class Su700Workflow {
     get needsReview() {
         return this.phase === 'review' && !this.reviewed;
     }
+    get isDone() {
+        return this.phase === 'complete' || this.phase === 'warnings';
+    }
     get canDismiss() {
         return (
-            this.phase !== 'unconfirmed' &&
-            !(this.busy && ['complete', 'refresh-failed', 'warnings'].includes(this.phase))
+            !['unconfirmed', 'refreshing'].includes(this.phase) &&
+            !(this.busy && ['complete', 'failed', 'refresh-failed', 'warnings'].includes(this.phase))
         );
     }
     updateName(value: string) {
@@ -98,6 +111,8 @@ export class Su700Workflow {
     }
     private update = (job: JobState) => {
         this.jobId = job.jobId;
+        if (job.progress?.label) this.message = job.progress.label;
+        this.progressPercent = jobProgressPercent(job.progress);
         if (this.abort.signal.aborted) void this.imports.su700?.cancel(job.jobId).catch(() => undefined);
     };
     private result<T>(job: JobState): T {
@@ -134,6 +149,9 @@ export class Su700Workflow {
         this.abort = new AbortController();
         this.phase = 'review';
         this.warnings = [];
+        this.progressPercent = null;
+        this.completion = null;
+        this.sourceDisplayName = '';
         this.pendingWrite = null;
         this.inspection = null;
         this.revision = this.controller.revision;
@@ -161,6 +179,7 @@ export class Su700Workflow {
                 throw new Error('Choose one complete SU700 floppy image. Disk sets are not supported.');
             }
             this.source = sources[0];
+            this.sourceDisplayName = sources[0].displayName;
             this.abort.signal.throwIfAborted();
             this.message = 'Inspecting SU700 contents';
             const result = this.result<Su700Inspection>(
@@ -230,6 +249,8 @@ export class Su700Workflow {
         }
         this.phase = 'writing';
         this.busy = true;
+        this.progressPercent = null;
+        this.completion = null;
         this.message = 'Importing';
         this.pendingWrite = {
             ...this.request(true),
@@ -241,6 +262,7 @@ export class Su700Workflow {
             await this.finish(job);
         } catch (error) {
             this.phase = 'unconfirmed';
+            this.progressPercent = null;
             this.message = `Write outcome unconfirmed. ${userFacingMessage(error)}`;
             if (
                 !this.jobId &&
@@ -249,7 +271,7 @@ export class Su700Workflow {
                 error.status < 500 &&
                 error.status !== 408
             ) {
-                this.phase = 'complete';
+                this.phase = 'failed';
                 this.message = userFacingMessage(error);
                 this.pendingWrite = null;
                 await this.release();
@@ -275,31 +297,47 @@ export class Su700Workflow {
     private async finish(job: JobState) {
         if (!['completed', 'failed', 'cancelled'].includes(job.status)) {
             this.phase = 'unconfirmed';
+            this.progressPercent = null;
             this.message = 'Write outcome unconfirmed';
             return;
         }
         await this.release();
         this.pendingWrite = null;
         if (job.status !== 'completed') {
-            this.phase = 'complete';
+            this.phase = 'failed';
+            this.progressPercent = null;
             this.message = job.error || 'Import cancelled';
             return;
         }
-        this.phase = 'complete';
-        this.message = `Imported into ${this.name}`;
         this.warnings = (job.result as Su700ImportResult | undefined)?.warnings ?? [];
         await this.retryRefresh();
     }
     async retryRefresh() {
+        this.phase = 'refreshing';
         this.busy = true;
+        this.progressPercent = 100;
+        this.message = 'Import saved; refreshing workspace';
         try {
             await this.refresh();
+            const fileCount = (this.inspection?.files ?? []).filter(
+                (file) => file.role !== 'EXTRA' || this.extras.includes(file.sourcePath),
+            ).length;
+            this.completion = buildSu700ImportCompletionSummary({
+                sourceName: this.sourceDisplayName || 'SU700 floppy',
+                destinationLabel: this.name,
+                songCount: this.inspection?.songCount ?? 0,
+                sampleCount: this.inspection?.sampleCount ?? 0,
+                fileCount,
+                warnings: this.warnings,
+            });
             this.phase = this.warnings.length ? 'warnings' : 'complete';
+            this.progressPercent = 100;
             this.message = `Imported into ${this.name}${this.warnings.length ? ' with warnings' : ''}`;
             this.setStatus(this.message);
-            this.opened = this.warnings.length > 0;
+            this.opened = true;
         } catch (error) {
             this.phase = 'refresh-failed';
+            this.progressPercent = null;
             this.message = `Import saved; refresh failed. ${userFacingMessage(error)}`;
         } finally {
             this.busy = false;

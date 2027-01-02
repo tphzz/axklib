@@ -91,6 +91,10 @@ describe('SU700 import review', () => {
         expect(workflow.opened).toBe(true);
         finish();
         await pending;
+        expect(workflow.phase).toBe('complete');
+        expect(workflow.opened).toBe(true);
+        expect(workflow.completion?.headline).toBe('SU700 floppy imported');
+        await workflow.close();
         expect(workflow.opened).toBe(false);
     });
     it('retains completion warnings without allowing another import', async () => {
@@ -138,9 +142,12 @@ describe('SU700 import review', () => {
             expectedSource: inspection.snapshot,
         });
         expect(workflow.phase).toBe('complete');
-        expect(workflow.opened).toBe(false);
+        expect(workflow.opened).toBe(true);
+        expect(workflow.completion?.headline).toBe('SU700 floppy imported');
         expect(refresh).toHaveBeenCalledOnce();
         expect(controller.selection).toEqual([]);
+        await workflow.close();
+        expect(workflow.opened).toBe(false);
     });
     it.each(['../bad', ' bad', 'bad ', '', 'x'.repeat(17), 'non-ascii-\u00e9'])(
         'rejects invalid volume name %s',
@@ -365,9 +372,16 @@ describe('SU700 import dialog footer', () => {
         });
         await fireEvent.click(view.getByRole('button', { name: 'Import' }));
         await vi.waitFor(() => expect(workflow.phase).toBe('writing'));
+        expect(view.getByRole('progressbar')).toBeTruthy();
+        expect(view.getAllByRole('status')).toHaveLength(1);
         expect(footerLabels()).toEqual(['Cancel', 'Import']);
         expect((view.getByRole('button', { name: 'Import' }) as HTMLButtonElement).disabled).toBe(true);
         finishWrite();
+        const doneButton = await view.findByRole('button', { name: 'Done' });
+        expect(workflow.displaySourceName).toBe('floppy.img');
+        expect(view.getByText('SU700 floppy imported')).toBeTruthy();
+        await vi.waitFor(() => expect(document.activeElement).toBe(doneButton));
+        await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
         await vi.waitFor(() => expect(workflow.opened).toBe(false));
     });
 });

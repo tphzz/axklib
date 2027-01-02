@@ -4,6 +4,7 @@ import type {
     ConvertWithMossFormatDescriptor,
     ImageSessionConvertWithMossExportRoot,
 } from '../../lib/convertWithMoss';
+import { releaseExportRevealToken, runRevealExport, type ExportCompletionState } from '../../lib/exportCompletion';
 import {
     cancelRetainedDirectoryExport,
     saveRetainedDirectoryExport,
@@ -25,7 +26,7 @@ export interface ConvertWithMossExportSession {
     suggestedName: string;
     roots: ImageSessionConvertWithMossExportRoot[];
     sourceSnapshot: ExportSourceSnapshot;
-    phase: 'choosing-destination' | 'running' | 'error';
+    phase: 'choosing-destination' | 'running' | 'completed' | 'error';
     lastDestination: ConvertWithMossExportDestination | null;
     jobId: number | null;
     cancelling: boolean;
@@ -34,6 +35,7 @@ export interface ConvertWithMossExportSession {
     detailLabel: string;
     consoleLines: readonly JobOutputLine[];
     consoleTruncated: boolean;
+    completion: ExportCompletionState | null;
     error: string;
 }
 
@@ -114,6 +116,7 @@ export class ConvertWithMossExportWorkflow {
             detailLabel: '',
             consoleLines: [],
             consoleTruncated: false,
+            completion: null,
             error: '',
         };
 
@@ -239,6 +242,7 @@ export class ConvertWithMossExportWorkflow {
             detailLabel: request.sourceLabel,
             consoleLines: [],
             consoleTruncated: false,
+            completion: null,
             error: '',
         };
         this.dependencies.setStatus(`Exporting ${request.sourceLabel} to ${request.format.label}…`);
@@ -329,23 +333,60 @@ export class ConvertWithMossExportWorkflow {
             if (!result) {
                 throw new Error(completed.error ?? 'ConvertWithMoss export did not complete.');
             }
+            let revealToken: string | null = null;
             if (localCandidateId) {
                 if (!retainedDownload) {
                     throw new Error('ConvertWithMoss export did not return a downloadable archive.');
                 }
+                if (this.request) {
+                    this.request = {
+                        ...this.request,
+                        percent: 95,
+                        phaseLabel: 'Saving exported files',
+                    };
+                }
                 try {
-                    await saveRetainedDirectoryExport(
+                    const saved = await saveRetainedDirectoryExport(
                         localCandidateId,
                         retainedDownload.contentPath,
                         retainedDownload.sizeBytes,
                     );
+                    revealToken = saved?.revealToken ?? null;
                 } finally {
                     if (this.nativeCandidateId === localCandidateId) this.nativeCandidateId = null;
                 }
-                if (generation !== this.generation) return;
+                if (generation !== this.generation) {
+                    releaseExportRevealToken(revealToken);
+                    return;
+                }
             }
-            this.request = null;
             const fileNoun = result.fileCount === 1 ? 'file' : 'files';
+            const destinationLabel =
+                destination.kind === 'DOWNLOAD' ? destination.directoryName : destination.output.relativePath;
+            if (this.request) {
+                this.request = {
+                    ...this.request,
+                    phase: 'completed',
+                    jobId: null,
+                    cancelling: false,
+                    percent: 100,
+                    phaseLabel: 'Export complete',
+                    error: '',
+                    completion: {
+                        headline: 'Export complete',
+                        detail: `Exported ${result.fileCount} ${fileNoun} to ${request.format.label}.`,
+                        rows: [
+                            { label: 'Source', value: request.sourceLabel },
+                            { label: 'Format', value: request.format.label },
+                            { label: 'Destination', value: destinationLabel, mono: true },
+                        ],
+                        warnings: result.warnings ?? [],
+                        revealToken,
+                        revealKind: revealToken ? 'directory' : null,
+                        revealError: '',
+                    },
+                };
+            }
             this.dependencies.setStatus(`Exported ${result.fileCount} ${fileNoun} to ${request.format.label}`);
         } catch (reason) {
             this.releaseNativeCandidate();
@@ -366,6 +407,18 @@ export class ConvertWithMossExportWorkflow {
         }
     }
 
+    async reveal(): Promise<void> {
+        const token = this.request?.completion?.revealToken;
+        await runRevealExport(token, (message) => {
+            if (this.request?.completion) {
+                this.request = {
+                    ...this.request,
+                    completion: { ...this.request.completion, revealError: message },
+                };
+            }
+        });
+    }
+
     async cancel(): Promise<void> {
         const request = this.request;
         if (!request) return;
@@ -378,6 +431,7 @@ export class ConvertWithMossExportWorkflow {
             }
             return;
         }
+        releaseExportRevealToken(request.completion?.revealToken);
         this.releaseNativeCandidate();
         ++this.generation;
         this.request = null;
@@ -385,6 +439,7 @@ export class ConvertWithMossExportWorkflow {
 
     dispose(): void {
         const activeJobId = this.request?.phase === 'running' ? this.request.jobId : null;
+        releaseExportRevealToken(this.request?.completion?.revealToken);
         this.releaseNativeCandidate();
         ++this.generation;
         this.request = null;

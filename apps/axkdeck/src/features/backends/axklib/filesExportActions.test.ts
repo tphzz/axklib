@@ -94,8 +94,10 @@ describe('Files export destinations', () => {
                 contentPath: '/downloads/id/content',
             },
         };
-        await target!.publish(result);
+        vi.mocked(saveRetainedDirectoryExport).mockResolvedValueOnce({ revealToken: 'reveal-files-dir' });
+        const published = await target!.publish(result);
         expect(saveRetainedDirectoryExport).toHaveBeenCalledWith('candidate', '/downloads/id/content', 1024);
+        expect(published).toEqual({ revealToken: 'reveal-files-dir' });
         await target!.cancelPublication!();
         expect(cancelRetainedDirectoryExport).toHaveBeenCalledWith('candidate');
         await driver.release(result);

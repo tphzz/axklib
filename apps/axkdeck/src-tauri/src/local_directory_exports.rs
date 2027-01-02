@@ -6,11 +6,12 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::{AppHandle, State, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::desktop_preferences::DesktopPreferencesStore;
 use crate::directory_tar::{ExportControl, extract_directory_tar, receive_archive};
+use crate::file_manager_reveal::{ExportRevealStore, RevealKind, SavedLocalExport};
 use crate::local_packages::{candidate_id, valid_retained_content_path};
 use crate::{remote_settings, retained_download, server_sidecar};
 
@@ -103,6 +104,17 @@ pub(crate) fn normalize_directory_destination(path: PathBuf) -> Result<PathBuf, 
     Ok(destination)
 }
 
+pub(crate) fn resolve_starting_directory(
+    remembered: Option<PathBuf>,
+    download_dir: Option<PathBuf>,
+    home_dir: Option<PathBuf>,
+) -> Option<PathBuf> {
+    [remembered, download_dir, home_dir]
+        .into_iter()
+        .flatten()
+        .find(|path| path.is_dir())
+}
+
 #[tauri::command]
 pub(crate) async fn select_local_directory_export_destination(
     app: AppHandle,
@@ -126,7 +138,7 @@ pub(crate) async fn select_local_directory_export_destination(
     ) {
         return Err("the directory export kind is unsupported".to_owned());
     }
-    let starting_directory = match preferences.lock() {
+    let remembered_directory = match preferences.lock() {
         Ok(preferences) => preferences.directory_export_directory(),
         Err(_) => {
             log::warn!("axkdeck settings state is unavailable; using the platform save location");
@@ -134,6 +146,11 @@ pub(crate) async fn select_local_directory_export_destination(
         }
     };
     let selected = tauri::async_runtime::spawn_blocking(move || {
+        let starting_directory = resolve_starting_directory(
+            remembered_directory,
+            app.path().download_dir().ok(),
+            app.path().home_dir().ok(),
+        );
         let mut dialog = app
             .dialog()
             .file()
@@ -253,12 +270,18 @@ pub(crate) async fn save_retained_directory_export(
     content_path: String,
     expected_size: u64,
     candidates: State<'_, Mutex<DirectorySaveCandidateStore>>,
+    reveals: State<'_, Mutex<ExportRevealStore>>,
     connections: State<'_, remote_settings::ServerConnectionState>,
-) -> Result<(), String> {
+) -> Result<SavedLocalExport, String> {
     let (destination, control) = candidates
         .lock()
         .map_err(|_| "directory export destination state is unavailable".to_owned())?
         .begin(&candidate_id)?;
+    let published_destination = destination.clone();
+    let directory_name = destination
+        .file_name()
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "export".to_owned());
     let connections = connections.inner().clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let connection = connections
@@ -278,7 +301,17 @@ pub(crate) async fn save_retained_directory_export(
         .lock()
         .map_err(|_| "directory export destination state is unavailable".to_owned())?
         .finish(&candidate_id);
-    result?
+    result??;
+    log::info!(
+        "published directory export '{}' ({} archive bytes)",
+        directory_name,
+        expected_size
+    );
+    let reveal_token = reveals
+        .lock()
+        .map_err(|_| "export location state is unavailable".to_owned())?
+        .register(published_destination, RevealKind::Directory)?;
+    Ok(SavedLocalExport { reveal_token })
 }
 
 #[tauri::command]

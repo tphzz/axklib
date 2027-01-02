@@ -88,14 +88,21 @@ describe('Files import dialog', () => {
         await fireEvent.click(view.getByRole('button', { name: 'Import' }));
         await waitFor(() => expect(workflow.phase).toBe('refreshing'));
         expect(view.getByRole('dialog')).toBeTruthy();
+        expect(view.getByRole('progressbar')).toBeTruthy();
+        expect(view.getAllByRole('status')).toHaveLength(1);
         expect(mutations.refresh).not.toHaveBeenCalled();
         finishCleanup();
         await waitFor(() => expect(mutations.refresh).toHaveBeenCalledOnce());
         expect(view.getByRole('dialog')).toBeTruthy();
         finishRefresh();
-        await waitFor(() => expect(view.queryByRole('dialog')).toBeNull());
+        await waitFor(() => expect(workflow.phase).toBe('completed'));
+        const doneButton = await view.findByRole('button', { name: 'Done' });
+        expect(view.getByText('Files imported')).toBeTruthy();
+        await waitFor(() => expect(document.activeElement).toBe(doneButton));
         expect(status).toHaveBeenCalledWith('Imported files');
         expect(mutations.execute).toHaveBeenCalledOnce();
+        await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+        await waitFor(() => expect(view.queryByRole('dialog')).toBeNull());
     });
     it('describes dropped folders without claiming contents-only import', async () => {
         const { workflow, view } = setup();

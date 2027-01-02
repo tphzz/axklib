@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { SavedLocalExport } from './nativeExportReveal';
 
 export interface LocalPackageDestination {
     candidateId: string;
@@ -17,6 +18,10 @@ export function selectLocalPackageDestination(suggestedName: string): Promise<Lo
     return invoke('select_local_package_destination', { suggestedName });
 }
 
-export function saveRetainedPackage(candidateId: string, contentPath: string, expectedSize: number): Promise<void> {
+export function saveRetainedPackage(
+    candidateId: string,
+    contentPath: string,
+    expectedSize: number,
+): Promise<SavedLocalExport> {
     return invoke('save_retained_package', { candidateId, contentPath, expectedSize });
 }

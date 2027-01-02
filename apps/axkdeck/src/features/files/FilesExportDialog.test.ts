@@ -191,6 +191,8 @@ describe('Files export review', () => {
 
     it('uses shared footer controls and closes with Escape', async () => {
         const { view, workflow } = await setup();
+        expect(view.getByText(/Exports raw filesystem entries into a new folder on disk/)).toBeTruthy();
+        expect(view.queryByText(/This folder contains no files/)).toBeNull();
         await waitFor(() => expect(document.activeElement).toBe(view.getByRole('button', { name: 'Cancel' })));
         expect(view.getByRole('button', { name: 'Cancel' }).classList.contains('secondary-button')).toBe(true);
         expect(view.getByRole('button', { name: 'Export...' }).classList.contains('primary-button')).toBe(true);
@@ -198,6 +200,89 @@ describe('Files export review', () => {
             true,
         );
         await fireEvent.keyDown(view.getByRole('dialog'), { key: 'Escape' });
+        await waitFor(() => expect(workflow.review).toBeNull());
+    });
+
+    it('warns clearly when exporting an empty folder', async () => {
+        const { view, workflow } = await setup();
+        workflow.inspection = {
+            ...workflow.inspection!,
+            entries: [],
+            totalBytes: 0,
+            notices: [],
+        };
+        await waitFor(() =>
+            expect(
+                view.getByText('This folder contains no files; exporting will create an empty folder on disk.'),
+            ).toBeTruthy(),
+        );
+    });
+
+    it('previews the suggested single-file folder name as the export tree root', async () => {
+        const driver: FilesystemExportActions = {
+            directComputer: true,
+            desktop: true,
+            inspect: vi.fn().mockResolvedValue({
+                rootDirectory: null,
+                imageId: 'image',
+                revision: 7,
+                totalBytes: 128,
+                entries: [
+                    {
+                        entryId: 'piano',
+                        relativePath: ['PIANO.A3P'],
+                        sourcePath: '/PIANO.A3P',
+                        sizeBytes: 128,
+                        directory: false,
+                    },
+                ],
+                notices: [],
+            }),
+            chooseDestination: vi.fn().mockResolvedValue(null),
+            execute: vi.fn(),
+            observe: vi.fn(),
+            cancel: vi.fn(),
+            release: vi.fn().mockResolvedValue(undefined),
+        };
+        const workflow = new FilesExportWorkflow();
+        await workflow.open(7, [filesystemEntry({ id: 'piano', name: 'PIANO.A3P', kind: 'file' })], driver);
+        const view = render(FilesExportDialog, { workflow });
+        expect(view.getByTitle('PIANO.A3P/PIANO.A3P')).toBeTruthy();
+        await fireEvent.click(view.getByRole('button', { name: 'Export...' }));
+        expect(driver.chooseDestination).toHaveBeenCalledWith('computer', 'PIANO.A3P');
+    });
+
+    it('renders progress bar while running and completion panel with Open folder once saved', async () => {
+        const { view, workflow } = await setup();
+        workflow.phase = 'running';
+        workflow.progressPercent = 40;
+        workflow.message = '/Documents/file';
+        await waitFor(() => expect(view.getByRole('progressbar')).toBeTruthy());
+        expect(view.getByText('40%')).toBeTruthy();
+        expect(view.getAllByRole('status')).toHaveLength(1);
+
+        const revealSpy = vi.spyOn(workflow, 'reveal').mockResolvedValue(undefined);
+        workflow.phase = 'completed';
+        workflow.completion = {
+            headline: 'Files exported',
+            detail: 'Exported 1 entry to Documents.',
+            rows: [{ label: 'Destination', value: 'Documents', mono: true }],
+            warnings: [],
+            revealToken: 'reveal-files-1',
+            revealKind: 'directory',
+            revealError: '',
+        };
+        await waitFor(() => expect(view.getByText('Files exported')).toBeTruthy());
+        expect(view.queryByRole('treegrid', { name: 'Export entries' })).toBeNull();
+        const openButton = view.getByRole('button', { name: 'Open folder' });
+        const doneButton = view.getByRole('button', { name: 'Done' });
+        expect(openButton.classList.contains('secondary-button')).toBe(true);
+        expect(doneButton.classList.contains('primary-button')).toBe(true);
+        expect(openButton.compareDocumentPosition(doneButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        await waitFor(() => expect(document.activeElement).toBe(doneButton));
+        await fireEvent.click(openButton);
+        expect(revealSpy).toHaveBeenCalledOnce();
+        await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
         await waitFor(() => expect(workflow.review).toBeNull());
     });
 });

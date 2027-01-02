@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import Harness from '../../test/WaveDiskHarness.svelte';
 
@@ -24,6 +24,10 @@ describe('Wave disk dialog', () => {
         await waitFor(() => expect(submit.disabled).toBe(false));
         await fireEvent.click(submit);
         expect(await screen.findByText('Studio.img')).toBeTruthy();
+        const doneButton = await screen.findByRole('button', { name: 'Done' });
+        await waitFor(() => expect(document.activeElement).toBe(doneButton));
+        expect(within(screen.getByRole('dialog', { name: 'Convert' })).getAllByRole('status')).toHaveLength(1);
+        await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
         await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Convert' })).toBeNull());
     });
     it('reviews checked Waves as ordered .W slots and blocks Strict losses without an acceptance gate', async () => {

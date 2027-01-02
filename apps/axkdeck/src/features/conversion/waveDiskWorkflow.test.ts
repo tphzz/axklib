@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { waveDiskRoutes, WaveDiskWorkflow } from './waveDiskWorkflow.svelte';
+
+vi.mock('../../lib/nativeExportReveal', () => ({
+    revealLocalExport: vi.fn().mockResolvedValue(undefined),
+    releaseLocalExportReveal: vi.fn().mockResolvedValue(undefined),
+}));
+
+import { releaseLocalExportReveal, revealLocalExport } from '../../lib/nativeExportReveal';
 import {
     waveSource,
     waveProfile,
@@ -17,7 +24,7 @@ import { serverDirectoryLocation, serverFileLocation } from '../../lib/storageLo
 function setup(options?: WaveFixtureOptions) {
     const api = waveFixtureTransport(options);
     const profiles = options?.profiles ?? [waveProfile, waveSetProfile];
-    const publish = vi.fn().mockResolvedValue(true),
+    const publish = vi.fn().mockResolvedValue({ saved: true, revealToken: 'reveal-wave' }),
         status = vi.fn();
     const workflow = new WaveDiskWorkflow(api, publish, status);
     const open = (ids: string[] = []) => workflow.open(waveSource, 'Keys.hds', waveProfile.sourceFormat, profiles, ids);
@@ -204,7 +211,7 @@ describe('Wave disk conversion', () => {
         await ready();
         await workflow.execute();
         expect(workflow.request?.phase).toBe('unconfirmed');
-        publish.mockResolvedValueOnce(false);
+        publish.mockResolvedValueOnce({ saved: false });
         await workflow.execute();
         expect(workflow.request?.phase).toBe('save-again');
         expect(release).not.toHaveBeenCalled();
@@ -213,6 +220,10 @@ describe('Wave disk conversion', () => {
         expect(recover).toHaveBeenCalledTimes(1);
         expect(publish).toHaveBeenLastCalledWith(waveDownload, 'Studio.img', 'image');
         expect(release).toHaveBeenCalledWith(waveDownload);
+        expect(workflow.request?.phase).toBe('completed');
+        expect(workflow.request?.completion?.revealToken).toBe('reveal-wave');
+        expect(workflow.request?.completion?.revealKind).toBe('file');
+        workflow.close();
         expect(workflow.request).toBeNull();
     });
     it.each([false, true])(
@@ -248,6 +259,11 @@ describe('Wave disk conversion', () => {
             expect(status).toHaveBeenCalledWith(
                 warn ? 'Created TX16W Wave disk. Could not confirm storage durability.' : 'Created TX16W Wave disk',
             );
+            expect(workflow.request?.phase).toBe('completed');
+            expect(workflow.request?.completion?.warnings).toEqual(
+                warn ? ['Could not confirm storage durability.'] : [],
+            );
+            workflow.close();
             expect(workflow.request).toBeNull();
         },
     );
@@ -260,6 +276,8 @@ describe('Wave disk conversion', () => {
         await workflow.execute();
         expect(publish).not.toHaveBeenCalled();
         expect(status).toHaveBeenCalledWith('Created TX16W Wave disk set (2 disks)');
+        expect(workflow.request?.phase).toBe('completed');
+        workflow.close();
         expect(workflow.request).toBeNull();
 
         await open(['wave-0', 'wave-1']);
@@ -267,6 +285,9 @@ describe('Wave disk conversion', () => {
         await vi.waitFor(() => expect(workflow.canCreate).toBe(true));
         await workflow.execute();
         expect(publish).toHaveBeenCalledWith(waveSetDownload, 'My Floppies', 'set');
+        expect(workflow.request?.phase).toBe('completed');
+        expect(workflow.request?.completion?.revealKind).toBe('directory');
+        workflow.close();
         expect(workflow.request).toBeNull();
     });
     it('preserves concurrent renameDownload edits across two-step auto-switch preparation', async () => {
@@ -331,7 +352,7 @@ describe('Wave disk conversion', () => {
         await vi.waitFor(() => expect(workflow.canCreate).toBe(true));
         await workflow.execute();
         expect(workflow.request?.phase).toBe('unconfirmed');
-        publish.mockResolvedValueOnce(false);
+        publish.mockResolvedValueOnce({ saved: false });
         await workflow.execute();
         expect(workflow.request?.phase).toBe('save-again');
         expect(release).not.toHaveBeenCalled();
@@ -340,6 +361,8 @@ describe('Wave disk conversion', () => {
         expect(recover).toHaveBeenCalledTimes(1);
         expect(publish).toHaveBeenLastCalledWith(waveSetDownload, 'Studio Set', 'set');
         expect(release).toHaveBeenCalledWith(waveSetDownload);
+        expect(workflow.request?.phase).toBe('completed');
+        workflow.close();
         expect(workflow.request).toBeNull();
     });
     it('rejects download submission when the retained plan belongs to a different profile or server binding', async () => {
@@ -363,5 +386,28 @@ describe('Wave disk conversion', () => {
         workflow.change({ delivery: { kind: 'download', filename: 'Studio.img' } });
         await vi.waitFor(() => expect(workflow.request?.phase).toBe('ready'));
         expect(workflow.canCreate).toBe(false);
+    });
+    it('invalidates in-flight execution and releases late reveal tokens when disposed during executing', async () => {
+        vi.mocked(revealLocalExport).mockResolvedValue(undefined);
+        vi.mocked(releaseLocalExportReveal).mockResolvedValue(undefined);
+        const { workflow, ready, publish, status } = setup();
+        let finishPublish!: (value: { saved: boolean; revealToken?: string }) => void;
+        publish.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    finishPublish = resolve;
+                }),
+        );
+        await ready();
+        const pending = workflow.execute();
+        await vi.waitFor(() => expect(publish).toHaveBeenCalledOnce());
+        expect(workflow.request?.phase).toBe('executing');
+        workflow.dispose();
+        expect(workflow.request).toBeNull();
+        finishPublish({ saved: true, revealToken: 'reveal-wave-late' });
+        await pending;
+        expect(releaseLocalExportReveal).toHaveBeenCalledWith('reveal-wave-late');
+        expect(workflow.request).toBeNull();
+        expect(status).not.toHaveBeenCalledWith('Created TX16W Wave disk');
     });
 });

@@ -96,6 +96,9 @@ describe.each([false, true])('package completion (batch=%s)', (batch) => {
         expect(workflow.request?.status).toBe('applying');
         finish();
         await applying;
+        expect(workflow.completion.phase).toBe('completed');
+        expect(workflow.completion.summary?.headline).toBe('Package imported');
+        await workflow.close();
         expect(workflow.request).toBeNull();
     });
 
@@ -108,9 +111,11 @@ describe.each([false, true])('package completion (batch=%s)', (batch) => {
         await workflow.apply();
         expect(run).toHaveBeenCalledOnce();
         await workflow.recoverCompletion();
-        expect(workflow.request).toBeNull();
+        expect(workflow.completion.phase).toBe('completed');
         expect(refresh).toHaveBeenCalledTimes(2);
         expect(run).toHaveBeenCalledOnce();
+        await workflow.close();
+        expect(workflow.request).toBeNull();
     });
 
     it('allows dismissal after a committed import cannot refresh', async () => {
@@ -136,8 +141,10 @@ describe.each([false, true])('package completion (batch=%s)', (batch) => {
         expect(run).toHaveBeenCalledOnce();
         await workflow.recoverCompletion();
         expect(waitForJob).toHaveBeenCalledWith(11, expect.any(Function));
-        expect(workflow.request).toBeNull();
+        expect(workflow.completion.phase).toBe('completed');
         expect(run).toHaveBeenCalledOnce();
+        await workflow.close();
+        expect(workflow.request).toBeNull();
     });
 
     it('returns to editable review after checking confirms the job failed', async () => {

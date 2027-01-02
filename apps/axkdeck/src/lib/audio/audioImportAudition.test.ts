@@ -58,12 +58,14 @@ class MockAudioContext {
     readonly close = vi.fn(async () => {
         this.state = 'closed';
     });
+    readonly options?: AudioContextOptions;
     readonly decodeAudioData = vi.fn(async () => {
         if (MockAudioContext.decodeError) throw MockAudioContext.decodeError;
         return MockAudioContext.nextBuffer as unknown as AudioBuffer;
     });
 
-    constructor() {
+    constructor(options?: AudioContextOptions) {
+        this.options = options;
         MockAudioContext.instances.push(this);
     }
 
@@ -204,6 +206,7 @@ describe('AudioImportAuditionController', () => {
         const decoded = source.buffer as unknown as MockAudioBuffer;
         expect(decoded.sampleRate).toBe(44_100);
         expect(Array.from(decoded.getChannelData(0))).toEqual([-1, 0, 32_767 / 32_768]);
+        expect(MockAudioContext.instances[0]!.options).toEqual({ latencyHint: 'playback' });
         expect(MockAudioContext.instances[0]!.decodeAudioData).not.toHaveBeenCalled();
         expect(states.at(-1)).toEqual({ rowId: 5, status: 'playing', error: '' });
         await controller.dispose();

@@ -74,7 +74,7 @@
             onlocal={() => void exportWorkflow.chooseLocalComputer()}
             oncancel={() => void exportWorkflow.cancel()}
         />
-    {:else if exportWorkflow.request.phase === 'running' || exportWorkflow.request.phase === 'error'}
+    {:else if exportWorkflow.request.phase === 'running' || exportWorkflow.request.phase === 'completed' || exportWorkflow.request.phase === 'error'}
         <ConvertWithMossProgressDialog
             mode="export"
             title={exportWorkflow.request.phase === 'running'
@@ -87,10 +87,12 @@
             retainedSummary={`Source: ${exportWorkflow.request.sourceLabel} · Format: ${exportWorkflow.request.format.label}`}
             cancelling={exportWorkflow.request.cancelling}
             error={exportWorkflow.request.error}
+            completion={exportWorkflow.request.completion}
             consoleLines={exportWorkflow.request.consoleLines}
             consoleTruncated={exportWorkflow.request.consoleTruncated}
             oncancel={() => void exportWorkflow.cancel()}
             onretry={() => void exportWorkflow.retry()}
+            onreveal={() => void exportWorkflow.reveal()}
         />
     {/if}
 {/if}

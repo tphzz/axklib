@@ -1,5 +1,4 @@
 <script lang="ts">
-    import { onDestroy } from 'svelte';
     import type { DeletionWorkflow } from '../deletion/workflow.svelte';
     import type { PickerRequest } from './picker';
     import { audioInspectionHasFatalIssues, type ExportWorkflow } from '../export/workflow.svelte';
@@ -25,7 +24,7 @@
     import ObjectDeletionDialog from '../../lib/components/ObjectDeletionDialog.svelte';
     import ObjectRenameDialog from '../../lib/components/ObjectRenameDialog.svelte';
     import PackageExportDialog from '../../lib/components/PackageExportDialog.svelte';
-    import ExportProgressDialog from '../../lib/components/ExportProgressDialog.svelte';
+    import ExportProgressHost from './ExportProgressHost.svelte';
     import PackageImportDialog from '../../lib/components/PackageImportDialog.svelte';
     import FloppyImportDialog from '../../lib/components/FloppyImportDialog.svelte';
     import type { FloppyImportWorkflow } from '../import/floppyWorkflow.svelte';
@@ -52,7 +51,6 @@
         directComputerDialogVisible,
         type DirectComputerOperation,
     } from '../file-operations/directComputerWorkflow';
-    import { DelayedExportProgressVisibility, type ExportProgressOperation } from '../export/progressVisibility.svelte';
 
     interface CompanionDialogState {
         sources: ImageLocation[];
@@ -155,7 +153,13 @@
 
     function audioExportDialogVisible(): boolean {
         const request = exports.audioRequest;
-        if (!request || request.busy || pickerRequest?.parentDialog === 'audio-export' || companionRequest)
+        if (
+            !request ||
+            request.busy ||
+            request.completion ||
+            pickerRequest?.parentDialog === 'audio-export' ||
+            companionRequest
+        )
             return false;
         if (request.destinationFlow === 'DIRECT_COMPUTER') {
             return !request.loading && (Boolean(request.error) || audioInspectionHasFatalIssues(request.inspection));
@@ -165,7 +169,13 @@
 
     function volumePackageDialogVisible(): boolean {
         const request = volumePackages.request;
-        if (!request || request.busy || request.picking || pickerRequest?.parentDialog === 'volume-package-export')
+        if (
+            !request ||
+            request.busy ||
+            request.completion ||
+            request.picking ||
+            pickerRequest?.parentDialog === 'volume-package-export'
+        )
             return false;
         if (request.destinationFlow === 'DIRECT_COMPUTER') {
             return request.loading || Boolean(request.error) || request.inspection?.exportableCount === 0;
@@ -175,7 +185,8 @@
 
     function volumeFloppyDialogVisible(): boolean {
         const request = volumeFloppies.request;
-        if (!request || request.busy || pickerRequest?.parentDialog === 'volume-floppy-export') return false;
+        if (!request || request.busy || request.completion || pickerRequest?.parentDialog === 'volume-floppy-export')
+            return false;
         if (request.destinationFlow === 'DIRECT_COMPUTER') {
             return !request.loading && (Boolean(request.error) || request.inspection?.exportableCount === 0);
         }
@@ -184,7 +195,8 @@
 
     function mediaExportDialogVisible(): boolean {
         const request = mediaExports.request;
-        if (!request || request.busy || pickerRequest?.parentDialog === 'media-export') return false;
+        if (!request || request.busy || request.completion || pickerRequest?.parentDialog === 'media-export')
+            return false;
         if (request.destinationFlow === 'DIRECT_COMPUTER') {
             return (
                 !request.loading &&
@@ -193,21 +205,6 @@
         }
         return directChoiceVisible('media-export', Boolean(request.error));
     }
-
-    const exportProgressVisibility = new DelayedExportProgressVisibility();
-
-    function busyExportOperation(): ExportProgressOperation | null {
-        if (exports.packageRequest?.busy) return 'package-export';
-        if (volumePackages.request?.busy) return 'volume-package-export';
-        if (volumeFloppies.request?.busy) return 'volume-floppy-export';
-        if (exports.audioRequest?.busy) return 'audio-export';
-        if (exports.sequenceRequest?.busy) return 'sequence-export';
-        if (mediaExports.request?.busy) return 'media-export';
-        return null;
-    }
-
-    $effect(() => exportProgressVisibility.update(busyExportOperation()));
-    onDestroy(() => exportProgressVisibility.dispose());
 </script>
 
 {#if companionRequest && pickerRequest?.parentDialog !== 'companion-disks'}
@@ -366,7 +363,7 @@
 {#if packageBatchImport.request && pickerRequest?.parentDialog !== 'package-import' && directChoiceVisible('package-batch-import', packageBatchImport.request.status !== 'choosing' || packageBatchImport.request.items.length > 0 || Boolean(packageBatchImport.request.error))}
     <PackageBatchImportHost desktop={isDesktop} workflow={packageBatchImport} />
 {/if}
-{#if exports.packageRequest && !exports.packageRequest.busy && pickerRequest?.parentDialog !== 'package-export' && !companionRequest && directChoiceVisible('package-export', Boolean(exports.packageRequest.error))}
+{#if exports.packageRequest && !exports.packageRequest.busy && !exports.packageRequest.completion && pickerRequest?.parentDialog !== 'package-export' && !companionRequest && directChoiceVisible('package-export', Boolean(exports.packageRequest.error))}
     <PackageExportDialog
         items={exports.packageRequest.items}
         desktop={isDesktop}
@@ -420,7 +417,7 @@
         oncancel={() => exports.cancelAudio()}
     />
 {/if}
-{#if exports.sequenceRequest && !exports.sequenceRequest.busy && pickerRequest?.parentDialog !== 'sequence-export' && directChoiceVisible('sequence-export', Boolean(exports.sequenceRequest.error))}
+{#if exports.sequenceRequest && !exports.sequenceRequest.busy && !exports.sequenceRequest.completion && pickerRequest?.parentDialog !== 'sequence-export' && directChoiceVisible('sequence-export', Boolean(exports.sequenceRequest.error))}
     <MidiExportDialog
         items={exports.sequenceRequest.items}
         desktop={isDesktop}
@@ -439,49 +436,7 @@
         oncancel={() => mediaExports.cancel()}
     />
 {/if}
-{#if exportProgressVisibility.operation === 'package-export' && exports.packageRequest?.busy}
-    <ExportProgressDialog
-        title="Export package"
-        progressLabel={exports.packageRequest.progressLabel || 'Exporting package…'}
-        cancellable={false}
-        oncancel={() => undefined}
-    />
-{:else if exportProgressVisibility.operation === 'volume-package-export' && volumePackages.request?.busy}
-    <ExportProgressDialog
-        title="Export volume packages"
-        progressLabel={volumePackages.request.progressLabel || 'Exporting packages…'}
-        cancellable={true}
-        oncancel={() => volumePackages.cancel()}
-    />
-{:else if exportProgressVisibility.operation === 'volume-floppy-export' && volumeFloppies.request?.busy}
-    <ExportProgressDialog
-        title="Export volumes to floppies"
-        progressLabel={volumeFloppies.request.progressLabel || 'Exporting floppy sets…'}
-        cancellable={true}
-        oncancel={() => volumeFloppies.cancel()}
-    />
-{:else if exportProgressVisibility.operation === 'audio-export' && exports.audioRequest?.busy}
-    <ExportProgressDialog
-        title={exports.audioRequest.selectionMode === 'SELECTED_AUDIO_OBJECTS' ? 'Export WAV' : 'Export audio'}
-        progressLabel={exports.audioRequest.progressLabel || 'Exporting audio…'}
-        cancellable={true}
-        oncancel={() => exports.cancelAudio()}
-    />
-{:else if exportProgressVisibility.operation === 'sequence-export' && exports.sequenceRequest?.busy}
-    <ExportProgressDialog
-        title="Export MIDI"
-        progressLabel={exports.sequenceRequest.progressLabel || 'Exporting MIDI…'}
-        cancellable={true}
-        oncancel={() => exports.cancelSequence()}
-    />
-{:else if exportProgressVisibility.operation === 'media-export' && mediaExports.request?.busy}
-    <ExportProgressDialog
-        title="Export sampler media"
-        progressLabel={mediaExports.request.progressLabel || 'Exporting sampler media…'}
-        cancellable={true}
-        oncancel={() => mediaExports.cancel()}
-    />
-{/if}
+<ExportProgressHost {exports} {volumePackages} {volumeFloppies} {mediaExports} />
 {#if deletion.objectRequest}
     <ObjectDeletionDialog
         inspection={deletion.objectRequest.inspection}
@@ -565,7 +520,10 @@
         ondestinationpartition={(partitionIndex) => audioImport.setDestinationPartition(partitionIndex)}
         ondestinationname={(volumeName) => audioImport.setDestinationVolumeName(volumeName)}
         oncommit={(items, grouping, reviewedWarnings) => audioImport.commit(items, grouping, reviewedWarnings)}
-        oncancel={() => (audioImport.request = null)}
+        oncancel={() => {
+            audioImport.completion.reset();
+            audioImport.request = null;
+        }}
     />
 {/if}
 {#if sequenceImport.request && pickerRequest?.parentDialog !== 'sequence-import' && directChoiceVisible('sequence-import', sequenceImport.request.files.length > 0)}
@@ -591,7 +549,10 @@
         ondestinationpartition={(partitionIndex) => sequenceImport.setDestinationPartition(partitionIndex)}
         ondestinationname={(volumeName) => sequenceImport.setDestinationVolumeName(volumeName)}
         oncommit={(items, systemExclusivePolicy) => sequenceImport.commit(items, systemExclusivePolicy)}
-        oncancel={() => (sequenceImport.request = null)}
+        oncancel={() => {
+            sequenceImport.completion.reset();
+            sequenceImport.request = null;
+        }}
     />
 {/if}
 {#if tx16wImport.request && pickerRequest?.parentDialog !== 'conversion-destination'}

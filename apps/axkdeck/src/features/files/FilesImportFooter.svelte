@@ -25,23 +25,26 @@
         title={workflow.message}>{workflow.message}</span
     >
     <div class="dialog-footer-actions">
-        <button
-            class="secondary-button"
-            type="button"
-            data-dialog-initial-focus="caret"
-            disabled={!workflow.canDismiss}
-            onclick={dismiss}>{workflow.phase === 'warnings' ? 'Done' : 'Cancel'}</button
-        >
-        {#if ['unconfirmed', 'checking', 'refresh-failed', 'refreshing', 'write-failed'].includes(workflow.phase)}
+        {#if workflow.isDone}
+            <button class="primary-button" type="button" data-dialog-initial-focus="" onclick={dismiss}>Done</button>
+        {:else}
             <button
-                class="primary-button"
+                class="secondary-button"
                 type="button"
-                disabled={workflow.busy || (workflow.phase === 'unconfirmed' && workflow.jobId === null)}
-                onclick={() => void workflow.submit()}
-                >{['unconfirmed', 'checking'].includes(workflow.phase) ? 'Check status' : 'Refresh'}</button
+                data-dialog-initial-focus="caret"
+                disabled={!workflow.canDismiss}
+                onclick={dismiss}
+                >{workflow.phase === 'refresh-failed' || workflow.phase === 'write-failed' ? 'Close' : 'Cancel'}</button
             >
-        {:else if workflow.phase !== 'warnings'}
-            {#if needsReview}
+            {#if ['unconfirmed', 'checking', 'refresh-failed', 'refreshing', 'write-failed'].includes(workflow.phase)}
+                <button
+                    class="primary-button"
+                    type="button"
+                    disabled={workflow.busy || (workflow.phase === 'unconfirmed' && workflow.jobId === null)}
+                    onclick={() => void workflow.submit()}
+                    >{['unconfirmed', 'checking'].includes(workflow.phase) ? 'Check status' : 'Refresh'}</button
+                >
+            {:else if needsReview}
                 <button
                     class="primary-button"
                     type="button"

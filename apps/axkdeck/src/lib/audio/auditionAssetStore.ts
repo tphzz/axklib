@@ -6,6 +6,7 @@ import type {
 } from '../transport';
 import { audioIdentityKey, sameAudioIdentity } from './audioIdentity';
 import { isReversePlayback } from './playbackTimeline';
+import { decodeRiffWavePcm } from './riffWavePcm';
 import { readContext, readTrace } from '../readDiagnostics';
 import type {
     AuditionAssetEventSink,
@@ -355,35 +356,58 @@ export class AuditionAssetStore {
 
             const decodeStarted = monotonicNow();
             const entries = new Map<string, CachedAudition>();
+            const validateDecodedLane = (lane: AuditionLaneDescriptor, decoded: AudioBuffer): AudioBuffer => {
+                const minimumFrames = Math.max(1, Math.floor((lane.frameCount * decoded.sampleRate) / lane.sampleRate));
+                if (speculative && decoded.length < minimumFrames) {
+                    throw new Error(
+                        `Decoded ${lane.role} Wave Data is truncated (${decoded.length} of ${minimumFrames} frames)`,
+                    );
+                }
+                if (decoded.numberOfChannels !== 1) {
+                    throw new Error(
+                        `Decoded ${lane.role} Wave Data has ${decoded.numberOfChannels} channels; expected 1`,
+                    );
+                }
+                return decoded;
+            };
             for (const clip of bundle.clips) {
-                const laneBuffers = await Promise.all(
+                let laneBuffers = await Promise.all(
                     clip.lanes.map(async (lane) => {
                         const start = lane.contentOffsetBytes;
                         const end = start + lane.wavSizeBytes;
-                        const decoded = await decoder.decodeAudioData(content.slice(start, end));
-                        const minimumFrames = Math.max(
-                            1,
-                            Math.floor((lane.frameCount * decoder.sampleRate) / lane.sampleRate),
-                        );
-                        if (speculative && decoded.length < minimumFrames) {
-                            throw new Error(
-                                `Decoded ${lane.role} Wave Data is truncated (${decoded.length} of ${minimumFrames} frames)`,
-                            );
+                        const slice = content.slice(start, end);
+                        const direct = decodeRiffWavePcm(decoder, slice);
+                        if (direct) {
+                            if (direct.sampleRate !== lane.sampleRate || direct.length !== lane.frameCount) {
+                                throw new Error(
+                                    `Decoded ${lane.role} Wave Data does not match the audition descriptor`,
+                                );
+                            }
+                            return validateDecodedLane(lane, direct);
                         }
-                        if (decoded.numberOfChannels !== 1) {
-                            throw new Error(
-                                `Decoded ${lane.role} Wave Data has ${decoded.numberOfChannels} channels; expected 1`,
-                            );
-                        }
-                        return decoded;
+                        const decoded = await decoder.decodeAudioData(slice);
+                        return validateDecodedLane(lane, decoded);
                     }),
                 );
+                if (
+                    laneBuffers.length > 1 &&
+                    laneBuffers.some((laneBuffer) => laneBuffer.sampleRate !== laneBuffers[0]!.sampleRate)
+                ) {
+                    laneBuffers = await Promise.all(
+                        clip.lanes.map(async (lane) => {
+                            const start = lane.contentOffsetBytes;
+                            const end = start + lane.wavSizeBytes;
+                            const decoded = await decoder.decodeAudioData(content.slice(start, end));
+                            return validateDecodedLane(lane, decoded);
+                        }),
+                    );
+                }
                 checkIdentity();
                 const frameCount = Math.max(...laneBuffers.map((buffer) => buffer.length));
                 const buffer =
                     laneBuffers.length === 1
                         ? laneBuffers[0]!
-                        : decoder.createBuffer(laneBuffers.length, frameCount, decoder.sampleRate);
+                        : decoder.createBuffer(laneBuffers.length, frameCount, laneBuffers[0]!.sampleRate);
                 if (laneBuffers.length > 1) {
                     laneBuffers.forEach((laneBuffer, channel) => {
                         buffer.getChannelData(channel).set(laneBuffer.getChannelData(0));
@@ -496,7 +520,9 @@ export class AuditionAssetStore {
     }
 
     private estimatedClipBytes(clip: AuditionClipDescriptor, outputSampleRate: number): number {
-        const outputFrames = Math.max(...clip.lanes.map((lane) => this.resampledFrameCount(lane, outputSampleRate)));
+        const outputFrames = Math.max(
+            ...clip.lanes.map((lane) => Math.max(lane.frameCount, this.resampledFrameCount(lane, outputSampleRate))),
+        );
         return outputFrames * clip.lanes.length * Float32Array.BYTES_PER_ELEMENT;
     }
 

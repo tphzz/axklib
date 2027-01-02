@@ -5,6 +5,9 @@
     import { modal } from '../modal';
     import { importDestination } from '../../features/import/packageDestinations';
     import type { FloppyImportWorkflow } from '../../features/import/floppyWorkflow.svelte';
+    import { focusDialogCompletionCta } from '../../features/import/importCompletionSummary';
+    import ExportCompletionPanel from './ExportCompletionPanel.svelte';
+    import ExportProgressBar from './ExportProgressBar.svelte';
     import Icon from './Icon.svelte';
     import ImportDestinationChooser from './ImportDestinationChooser.svelte';
     import ImportCapacityControl from './ImportCapacityControl.svelte';
@@ -15,8 +18,10 @@
     import ImportReviewLayout from './ImportReviewLayout.svelte';
     import ImportCapacityDetails from './ImportCapacityDetails.svelte';
     let { workflow }: { workflow: FloppyImportWorkflow } = $props();
+    let shell = $state<HTMLDivElement>();
     let input = $state<HTMLInputElement>();
     const r = $derived(workflow.request);
+    const isDone = $derived(workflow.completion.isDone);
     const selection = $derived(workflow.selection());
     const destinations = $derived(workflow.destinations());
     const groups = [
@@ -129,16 +134,26 @@
         const scroller = results?.closest('.import-pane-scroll');
         if (scroller) scroller.scrollTop = 0;
     }
+    const ariaBusy = $derived(
+        workflow.completion.busy ||
+            ['loading', 'discovering', 'planning'].includes(r?.status ?? '') ||
+            (r?.status === 'applying' && workflow.completion.phase === 'idle'),
+    );
+    $effect(() => {
+        if (isDone) focusDialogCompletionCta(shell);
+    });
 </script>
 
 {#if r}
     <div class="dialog-backdrop" role="presentation">
         <div
+            bind:this={shell}
             class="dialog-shell dialog-shell-wide dialog-popovers-visible floppy-dialog"
             role="dialog"
             aria-modal="true"
             aria-label="Import floppy"
-            aria-busy={workflow.busy}
+            aria-busy={ariaBusy}
+            tabindex="-1"
             use:modal={{ onescape: locked ? undefined : () => void workflow.close() }}
         >
             <header class="dialog-header">
@@ -150,269 +165,293 @@
                     ><Icon name="close" size={15} /></button
                 >
             </header>
-            <div class="floppy-content">
-                <input
-                    bind:this={input}
-                    type="file"
-                    accept=".img,.ima"
-                    multiple
-                    hidden
-                    onchange={(event) => {
-                        const files = [...(event.currentTarget.files ?? [])].map(browserUploadSource);
-                        event.currentTarget.value = '';
-                        void workflow.add(files);
-                    }}
-                />
-                {#if !r.members.length}
-                    {#if workflow.directSource}
-                        <ImportSourceHeader label="No disks added" summary="">
-                            {#snippet actions()}<button
-                                    class="secondary-button"
-                                    disabled={controlsDisabled}
-                                    onclick={() => void workflow.chooseWorkspace(true)}
-                                    ><Icon name="folder" size={13} />Add disks...</button
-                                >{/snippet}
-                        </ImportSourceHeader>
-                    {:else}<ImportSourceChoice
-                            label="Floppy sources"
-                            heading="Choose floppy source"
-                            description="A-series floppy or companion disk set"
-                            workspaceDetail="Select floppy images or unpacked disk folders"
-                            computerDetail="Select local floppy images"
-                            computerAvailable={true}
-                            onchooseworkspace={() => void workflow.chooseWorkspace()}
-                            onchooselocal={() => input?.click()}
-                        />{/if}
-                    {#if r.error}<p class="dialog-error" role="alert">{r.error}</p>{/if}
+            <div class="floppy-content" class:is-completed={isDone}>
+                {#if isDone}
+                    <ExportCompletionPanel
+                        completion={workflow.completion.displaySummary}
+                        warningsLabel="Import warnings"
+                        warningDetailsLabel="Import warning details"
+                    />
                 {:else}
-                    <ImportSourceHeader
-                        label={r.inspection?.label?.trim() || r.members[0]?.name || 'Floppy source'}
-                        summary={`${selection.included.size} selected · ${supported.length} available · ${excludedCount} excluded · ${r.inspection?.members.length || r.members.length} ${(r.inspection?.members.length || r.members.length) === 1 ? 'disk' : 'disks'} · ${formatStoredSize(bytes)}`}
-                        members={r.members.map((member) => ({
-                            id: member.id,
-                            name: member.name,
-                            autoAdded: member.origin === 'AUTO_ADDED',
-                        }))}
-                        disabled={controlsDisabled}
-                        onremove={(id) => workflow.remove(id)}
-                    >
-                        {#snippet actions()}
-                            <button
-                                class="secondary-button"
-                                disabled={controlsDisabled}
-                                title="Add floppy images or unpacked disk folders from a storage location"
-                                onclick={() => void workflow.chooseWorkspace()}
-                                ><Icon name="folder" size={13} />{workflow.directSource
-                                    ? 'Add disks...'
-                                    : 'Workspace'}</button
-                            >
-                            {#if !workflow.directSource}<button
+                    {#if r.status === 'applying' && workflow.completion.busy}
+                        <ExportProgressBar
+                            phaseLabel={workflow.completion.progressLabel || 'Importing floppy'}
+                            percent={workflow.completion.progressPercent}
+                            announcePhase={false}
+                        />
+                    {/if}
+                    <input
+                        bind:this={input}
+                        type="file"
+                        accept=".img,.ima"
+                        multiple
+                        hidden
+                        onchange={(event) => {
+                            const files = [...(event.currentTarget.files ?? [])].map(browserUploadSource);
+                            event.currentTarget.value = '';
+                            void workflow.add(files);
+                        }}
+                    />
+                    {#if !r.members.length}
+                        {#if workflow.directSource}
+                            <ImportSourceHeader label="No disks added" summary="">
+                                {#snippet actions()}<button
+                                        class="secondary-button"
+                                        disabled={controlsDisabled}
+                                        onclick={() => void workflow.chooseWorkspace(true)}
+                                        ><Icon name="folder" size={13} />Add disks...</button
+                                    >{/snippet}
+                            </ImportSourceHeader>
+                        {:else}<ImportSourceChoice
+                                label="Floppy sources"
+                                heading="Choose floppy source"
+                                description="A-series floppy or companion disk set"
+                                workspaceDetail="Select floppy images or unpacked disk folders"
+                                computerDetail="Select local floppy images"
+                                computerAvailable={true}
+                                onchooseworkspace={() => void workflow.chooseWorkspace()}
+                                onchooselocal={() => input?.click()}
+                            />{/if}
+                        {#if r.error}<p class="dialog-error" role="alert">{r.error}</p>{/if}
+                    {:else}
+                        <ImportSourceHeader
+                            label={r.inspection?.label?.trim() || r.members[0]?.name || 'Floppy source'}
+                            summary={`${selection.included.size} selected · ${supported.length} available · ${excludedCount} excluded · ${r.inspection?.members.length || r.members.length} ${(r.inspection?.members.length || r.members.length) === 1 ? 'disk' : 'disks'} · ${formatStoredSize(bytes)}`}
+                            members={r.members.map((member) => ({
+                                id: member.id,
+                                name: member.name,
+                                autoAdded: member.origin === 'AUTO_ADDED',
+                            }))}
+                            disabled={controlsDisabled}
+                            onremove={(id) => workflow.remove(id)}
+                        >
+                            {#snippet actions()}
+                                <button
                                     class="secondary-button"
                                     disabled={controlsDisabled}
-                                    title="Add floppy images from this computer"
-                                    onclick={() => input?.click()}><Icon name="upload" size={13} />Computer</button
-                                >{/if}
-                        {/snippet}
-                    </ImportSourceHeader>
-                    <DiskImportSettings>
-                        <ImportDestinationChooser
-                            compact
-                            mode={r.mode}
-                            partitionIndex={r.partitionIndex}
-                            volumeName={r.volumeName}
-                            partitions={destinations.partitions}
-                            volumes={destinations.volumes}
-                            disabled={controlsDisabled}
-                            onmode={(mode) => workflow.setMode(mode)}
-                            onvolume={(index, name) => workflow.setDestination('existing', index, name)}
-                            onpartition={(index) => workflow.setPartition(index)}
-                            onname={(name) => workflow.setDestination(r.mode, r.partitionIndex, name)}
-                        />
-                        <ImportCapacityControl
-                            compact
-                            showSummary={false}
-                            review={workflow.completion.capacity}
-                            disabled={controlsDisabled}
-                            onchange={() => void workflow.review()}
-                        />
-                    </DiskImportSettings>
-                    {#if r.inspection?.requiresAcknowledgement}
-                        <label class="floppy-source-acknowledgement">
-                            <input
-                                class="dialog-checkbox"
-                                type="checkbox"
-                                checked={r.acknowledgeSourceIssues}
-                                disabled={controlsDisabled}
-                                onchange={(event) => workflow.acknowledgeSourceIssues(event.currentTarget.checked)}
-                            />
-                            Import available objects despite source issues
-                        </label>
-                    {/if}
-                    <ImportReviewLayout
-                        bind:active
-                        contentsSummary={`${selection.included.size} selected / ${supported.length}`}
-                        reviewSummary={issueCount
-                            ? `${issueCount} ${issueCount === 1 ? 'issue' : 'issues'}`
-                            : `Import into ${r.volumeName || 'new volume'}`}
-                        reviewNotice={issueCount ? `${issueCount} ${issueCount === 1 ? 'issue' : 'issues'}` : ''}
-                    >
-                        {#snippet columns()}
-                            <div class="floppy-table-heading">
-                                <label
-                                    ><input
-                                        class="dialog-checkbox"
-                                        type="checkbox"
-                                        aria-label="Select all objects"
-                                        disabled={controlsDisabled || !supported.length}
-                                        checked={supported.length > 0 && selection.included.size === supported.length}
-                                        indeterminate={selection.included.size > 0 &&
-                                            selection.included.size < supported.length}
-                                        onchange={(event) => workflow.selectAll(event.currentTarget.checked)}
-                                    />Object</label
-                                ><span>Size</span>
-                            </div>
-                        {/snippet}
-                        {#snippet contents()}
-                            <div class="floppy-rows">
-                                {#if !r.inspection && (r.status === 'discovering' || r.status === 'loading')}
-                                    <p class="floppy-progress-copy" role="status">
-                                        {r.status === 'discovering'
-                                            ? 'Looking for companion disks...'
-                                            : 'Inspecting floppy source...'}
-                                    </p>
-                                {/if}
-                                {#each groups as [type, label]}
-                                    {@const objects = r.inspection?.objects.filter((o) => o.objectType === type) ?? []}
-                                    {#if objects.length}<h3>{label}<span>{objects.length}</span></h3>{/if}
-                                    {#each objects as object (object.objectKey)}
-                                        <label
-                                            class="floppy-row"
-                                            class:excluded={!!object.exclusionReason}
-                                            title={object.exclusionReason ||
-                                                (selection.required.has(object.objectKey)
-                                                    ? 'Required by a selected object'
-                                                    : object.displayName)}
-                                        >
-                                            <input
-                                                class="dialog-checkbox"
-                                                type="checkbox"
-                                                aria-label={`Import ${object.displayName || object.name}`}
-                                                checked={selection.included.has(object.objectKey)}
-                                                disabled={controlsDisabled ||
-                                                    !!object.exclusionReason ||
-                                                    selection.required.has(object.objectKey)}
-                                                onchange={(event) =>
-                                                    workflow.toggle(object.objectKey, event.currentTarget.checked)}
-                                            />
-                                            <span
-                                                ><strong>{object.displayName || object.name || 'Unnamed'}</strong><small
-                                                    >{object.sources
-                                                        .map((source) => `${source.memberName}: ${source.path}`)
-                                                        .join('; ')}</small
-                                                >{#if object.exclusionReason}<small>{object.exclusionReason}</small
-                                                    >{:else if selection.required.has(object.objectKey)}<small
-                                                        >Required</small
-                                                    >{/if}</span
-                                            ><small>{formatStoredSize(object.sizeBytes)}</small>
-                                        </label>
-                                    {/each}
-                                {/each}
-                                {#if r.inspection?.excludedFiles.length}<h3>Excluded files</h3>{/if}
-                                {#each r.inspection?.excludedFiles ?? [] as file}<div class="floppy-row excluded">
-                                        <Icon name="archive" size={13} /><span
-                                            ><strong>{file.path}</strong><small>{file.memberName}</small><small
-                                                >{file.reason}</small
-                                            ></span
-                                        ><small>{formatStoredSize(file.sizeBytes)}</small>
-                                    </div>{/each}
-                            </div>
-                        {/snippet}
-                        {#snippet review()}
-                            <div class="floppy-results" tabindex="-1" bind:this={results}>
-                                {#if r.discovery.error}
-                                    <div class="discovery-recovery">
-                                        <p class="dialog-error" role="alert">
-                                            {r.discovery.message}
-                                            {r.discovery.error}
-                                        </p>
-                                        <button
-                                            class="secondary-button"
-                                            disabled={controlsDisabled}
-                                            onclick={() => {
-                                                results?.focus();
-                                                void workflow.retryDiscovery();
-                                            }}>Retry</button
-                                        >
-                                    </div>
-                                {:else if r.discovery.message && r.discovery.state !== 'searching' && r.discovery.state !== 'complete'}
-                                    <p class="package-warning" role="status">{r.discovery.message}</p>
-                                {/if}
-                                {#each workflow.completion.warnings as warning}<p class="package-warning">
-                                        {warning}
-                                    </p>{/each}
-                                {#if r.error}<p class="dialog-error" role="alert">{r.error}</p>{/if}
-                                <ImportPlanReview
-                                    partitions={destinations.partitions}
-                                    plan={r.plan}
-                                    busy={controlsDisabled}
-                                    compact
-                                    stale={r.dirty}
-                                    targetName={r.volumeName || 'new volume'}
-                                    renames={r.renames}
-                                    programSlots={r.programSlots}
-                                    opaqueSequenceActions={r.opaqueSequenceActions}
-                                    onrename={(id, name) => workflow.rename(id, name)}
-                                    onprogramslot={(id, slot) => workflow.programSlot(id, slot)}
-                                    onprogramstart={(id, slot) => workflow.programStart(id, slot)}
-                                    onopaquesequenceaction={(id, action) => workflow.opaqueSequenceAction(id, action)}
+                                    title="Add floppy images or unpacked disk folders from a storage location"
+                                    onclick={() => void workflow.chooseWorkspace()}
+                                    ><Icon name="folder" size={13} />{workflow.directSource
+                                        ? 'Add disks...'
+                                        : 'Workspace'}</button
                                 >
-                                    {#snippet capacity()}<ImportCapacityDetails
-                                            review={workflow.completion.capacity}
-                                            admission={r.plan?.capacity}
-                                            pending={r.dirty || r.status === 'planning'}
-                                        />{/snippet}
-                                </ImportPlanReview>
-                                {#each r.inspection?.issues ?? [] as issue}<p class="package-warning">
-                                        {issue.message}
-                                    </p>{/each}
-                            </div>
-                        {/snippet}
-                    </ImportReviewLayout>
+                                {#if !workflow.directSource}<button
+                                        class="secondary-button"
+                                        disabled={controlsDisabled}
+                                        title="Add floppy images from this computer"
+                                        onclick={() => input?.click()}><Icon name="upload" size={13} />Computer</button
+                                    >{/if}
+                            {/snippet}
+                        </ImportSourceHeader>
+                        <DiskImportSettings>
+                            <ImportDestinationChooser
+                                compact
+                                mode={r.mode}
+                                partitionIndex={r.partitionIndex}
+                                volumeName={r.volumeName}
+                                partitions={destinations.partitions}
+                                volumes={destinations.volumes}
+                                disabled={controlsDisabled}
+                                onmode={(mode) => workflow.setMode(mode)}
+                                onvolume={(index, name) => workflow.setDestination('existing', index, name)}
+                                onpartition={(index) => workflow.setPartition(index)}
+                                onname={(name) => workflow.setDestination(r.mode, r.partitionIndex, name)}
+                            />
+                            <ImportCapacityControl
+                                compact
+                                showSummary={false}
+                                review={workflow.completion.capacity}
+                                disabled={controlsDisabled}
+                                onchange={() => void workflow.review()}
+                            />
+                        </DiskImportSettings>
+                        {#if r.inspection?.requiresAcknowledgement}
+                            <label class="floppy-source-acknowledgement">
+                                <input
+                                    class="dialog-checkbox"
+                                    type="checkbox"
+                                    checked={r.acknowledgeSourceIssues}
+                                    disabled={controlsDisabled}
+                                    onchange={(event) => workflow.acknowledgeSourceIssues(event.currentTarget.checked)}
+                                />
+                                Import available objects despite source issues
+                            </label>
+                        {/if}
+                        <ImportReviewLayout
+                            bind:active
+                            contentsSummary={`${selection.included.size} selected / ${supported.length}`}
+                            reviewSummary={issueCount
+                                ? `${issueCount} ${issueCount === 1 ? 'issue' : 'issues'}`
+                                : `Import into ${r.volumeName || 'new volume'}`}
+                            reviewNotice={issueCount ? `${issueCount} ${issueCount === 1 ? 'issue' : 'issues'}` : ''}
+                        >
+                            {#snippet columns()}
+                                <div class="floppy-table-heading">
+                                    <label
+                                        ><input
+                                            class="dialog-checkbox"
+                                            type="checkbox"
+                                            aria-label="Select all objects"
+                                            disabled={controlsDisabled || !supported.length}
+                                            checked={supported.length > 0 &&
+                                                selection.included.size === supported.length}
+                                            indeterminate={selection.included.size > 0 &&
+                                                selection.included.size < supported.length}
+                                            onchange={(event) => workflow.selectAll(event.currentTarget.checked)}
+                                        />Object</label
+                                    ><span>Size</span>
+                                </div>
+                            {/snippet}
+                            {#snippet contents()}
+                                <div class="floppy-rows">
+                                    {#if !r.inspection && (r.status === 'discovering' || r.status === 'loading')}
+                                        <p class="floppy-progress-copy" role="status">
+                                            {r.status === 'discovering'
+                                                ? 'Looking for companion disks...'
+                                                : 'Inspecting floppy source...'}
+                                        </p>
+                                    {/if}
+                                    {#each groups as [type, label]}
+                                        {@const objects =
+                                            r.inspection?.objects.filter((o) => o.objectType === type) ?? []}
+                                        {#if objects.length}<h3>{label}<span>{objects.length}</span></h3>{/if}
+                                        {#each objects as object (object.objectKey)}
+                                            <label
+                                                class="floppy-row"
+                                                class:excluded={!!object.exclusionReason}
+                                                title={object.exclusionReason ||
+                                                    (selection.required.has(object.objectKey)
+                                                        ? 'Required by a selected object'
+                                                        : object.displayName)}
+                                            >
+                                                <input
+                                                    class="dialog-checkbox"
+                                                    type="checkbox"
+                                                    aria-label={`Import ${object.displayName || object.name}`}
+                                                    checked={selection.included.has(object.objectKey)}
+                                                    disabled={controlsDisabled ||
+                                                        !!object.exclusionReason ||
+                                                        selection.required.has(object.objectKey)}
+                                                    onchange={(event) =>
+                                                        workflow.toggle(object.objectKey, event.currentTarget.checked)}
+                                                />
+                                                <span
+                                                    ><strong>{object.displayName || object.name || 'Unnamed'}</strong
+                                                    ><small
+                                                        >{object.sources
+                                                            .map((source) => `${source.memberName}: ${source.path}`)
+                                                            .join('; ')}</small
+                                                    >{#if object.exclusionReason}<small>{object.exclusionReason}</small
+                                                        >{:else if selection.required.has(object.objectKey)}<small
+                                                            >Required</small
+                                                        >{/if}</span
+                                                ><small>{formatStoredSize(object.sizeBytes)}</small>
+                                            </label>
+                                        {/each}
+                                    {/each}
+                                    {#if r.inspection?.excludedFiles.length}<h3>Excluded files</h3>{/if}
+                                    {#each r.inspection?.excludedFiles ?? [] as file}<div class="floppy-row excluded">
+                                            <Icon name="archive" size={13} /><span
+                                                ><strong>{file.path}</strong><small>{file.memberName}</small><small
+                                                    >{file.reason}</small
+                                                ></span
+                                            ><small>{formatStoredSize(file.sizeBytes)}</small>
+                                        </div>{/each}
+                                </div>
+                            {/snippet}
+                            {#snippet review()}
+                                <div class="floppy-results" tabindex="-1" bind:this={results}>
+                                    {#if r.discovery.error}
+                                        <div class="discovery-recovery">
+                                            <p class="dialog-error" role="alert">
+                                                {r.discovery.message}
+                                                {r.discovery.error}
+                                            </p>
+                                            <button
+                                                class="secondary-button"
+                                                disabled={controlsDisabled}
+                                                onclick={() => {
+                                                    results?.focus();
+                                                    void workflow.retryDiscovery();
+                                                }}>Retry</button
+                                            >
+                                        </div>
+                                    {:else if r.discovery.message && r.discovery.state !== 'searching' && r.discovery.state !== 'complete'}
+                                        <p class="package-warning" role="status">{r.discovery.message}</p>
+                                    {/if}
+                                    {#each workflow.completion.warnings as warning}<p class="package-warning">
+                                            {warning}
+                                        </p>{/each}
+                                    {#if r.error}<p class="dialog-error" role="alert">{r.error}</p>{/if}
+                                    <ImportPlanReview
+                                        partitions={destinations.partitions}
+                                        plan={r.plan}
+                                        busy={controlsDisabled}
+                                        compact
+                                        stale={r.dirty}
+                                        targetName={r.volumeName || 'new volume'}
+                                        renames={r.renames}
+                                        programSlots={r.programSlots}
+                                        opaqueSequenceActions={r.opaqueSequenceActions}
+                                        onrename={(id, name) => workflow.rename(id, name)}
+                                        onprogramslot={(id, slot) => workflow.programSlot(id, slot)}
+                                        onprogramstart={(id, slot) => workflow.programStart(id, slot)}
+                                        onopaquesequenceaction={(id, action) =>
+                                            workflow.opaqueSequenceAction(id, action)}
+                                    >
+                                        {#snippet capacity()}<ImportCapacityDetails
+                                                review={workflow.completion.capacity}
+                                                admission={r.plan?.capacity}
+                                                pending={r.dirty || r.status === 'planning'}
+                                            />{/snippet}
+                                    </ImportPlanReview>
+                                    {#each r.inspection?.issues ?? [] as issue}<p class="package-warning">
+                                            {issue.message}
+                                        </p>{/each}
+                                </div>
+                            {/snippet}
+                        </ImportReviewLayout>
+                    {/if}
                 {/if}
             </div>
             <footer class="dialog-footer">
                 <span class="dialog-footer-status" role="status" aria-live="polite" title={status}>{status}</span>
                 <div class="dialog-footer-actions">
-                    <button class="secondary-button" disabled={locked} onclick={() => void workflow.close()}
-                        >{workflow.completion.phase === 'warnings' || workflow.completion.phase === 'completed'
-                            ? 'Done'
-                            : workflow.completion.phase === 'refresh-failed'
-                              ? 'Close'
-                              : 'Cancel'}</button
-                    >
-                    {#if recovery}<button
+                    {#if isDone}
+                        <button
                             class="primary-button"
-                            disabled={workflow.completion.busy ||
-                                (workflow.completion.phase === 'unconfirmed' && !workflow.completion.canCheck)}
-                            onclick={() => void workflow.recover()}
-                            >{['unconfirmed', 'checking'].includes(workflow.completion.phase)
-                                ? 'Check status'
-                                : 'Refresh'}</button
+                            type="button"
+                            data-dialog-initial-focus=""
+                            onclick={() => void workflow.close()}>Done</button
                         >
-                    {:else if !['warnings', 'completed'].includes(workflow.completion.phase)}
-                        {#if needsReview}<button
+                    {:else}
+                        <button class="secondary-button" disabled={locked} onclick={() => void workflow.close()}
+                            >{workflow.completion.phase === 'refresh-failed' ? 'Close' : 'Cancel'}</button
+                        >
+                        {#if recovery}<button
                                 class="primary-button"
-                                type="button"
-                                disabled={!canReview}
-                                title={canReview ? '' : status}
-                                onclick={() => void review()}>Review to proceed</button
-                            >{:else}<button
-                                class="primary-button"
-                                type="button"
-                                disabled={!ready}
-                                title={ready ? '' : status}
-                                onclick={() => void workflow.apply()}>Import</button
-                            >{/if}
+                                disabled={workflow.completion.busy ||
+                                    (workflow.completion.phase === 'unconfirmed' && !workflow.completion.canCheck)}
+                                onclick={() => void workflow.recover()}
+                                >{['unconfirmed', 'checking'].includes(workflow.completion.phase)
+                                    ? 'Check status'
+                                    : 'Refresh'}</button
+                            >
+                        {:else}
+                            {#if needsReview}<button
+                                    class="primary-button"
+                                    type="button"
+                                    disabled={!canReview}
+                                    title={canReview ? '' : status}
+                                    onclick={() => void review()}>Review to proceed</button
+                                >{:else}<button
+                                    class="primary-button"
+                                    type="button"
+                                    disabled={!ready}
+                                    title={ready ? '' : status}
+                                    onclick={() => void workflow.apply()}>Import</button
+                                >{/if}
+                        {/if}
                     {/if}
                 </div>
             </footer>
@@ -438,6 +477,9 @@
         flex-direction: column;
         gap: 4px;
         padding: 12px;
+    }
+    .floppy-content.is-completed {
+        overflow-y: auto;
     }
     .floppy-source-acknowledgement {
         display: flex;

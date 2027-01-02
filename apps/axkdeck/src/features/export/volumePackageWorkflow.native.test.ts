@@ -197,9 +197,12 @@ describe('native volume-package export ownership', () => {
             download.sizeBytes,
         );
         expect(h.remove).toHaveBeenCalledExactlyOnceWith(download);
-        expect(h.workflow.request).toBeNull();
+        expect(h.workflow.request?.busy).toBe(false);
+        expect(h.workflow.request?.completion?.headline).toBe('Volume packages exported');
         expect(h.setStatus).toHaveBeenLastCalledWith('Exported 15 volume packages');
         expect(h.chooseLocation).not.toHaveBeenCalled();
+        h.workflow.cancel();
+        expect(h.workflow.request).toBeNull();
     });
 
     it('closes a cancelled native chooser without submitting an export', async () => {
@@ -265,7 +268,9 @@ describe('native volume-package export ownership', () => {
 
         await h.workflow.toComputer(true);
 
-        expect(h.workflow.request).toBeNull();
+        expect(h.workflow.request?.busy).toBe(false);
+        expect(h.workflow.request?.error).toBe('');
+        expect(h.workflow.request?.completion?.headline).toBe('Volume packages exported');
         expect(h.setStatus).toHaveBeenLastCalledWith('Exported 15 volume packages');
         expect(h.remove).toHaveBeenCalledExactlyOnceWith(download);
     });

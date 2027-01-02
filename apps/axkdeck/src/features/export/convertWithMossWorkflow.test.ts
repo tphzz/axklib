@@ -13,11 +13,17 @@ vi.mock('../../lib/nativeDirectoryExports', () => ({
     cancelRetainedDirectoryExport: vi.fn(),
 }));
 
+vi.mock('../../lib/nativeExportReveal', () => ({
+    revealLocalExport: vi.fn(),
+    releaseLocalExportReveal: vi.fn(),
+}));
+
 import {
     cancelRetainedDirectoryExport,
     saveRetainedDirectoryExport,
     selectLocalDirectoryExportDestination,
 } from '../../lib/nativeDirectoryExports';
+import { releaseLocalExportReveal, revealLocalExport } from '../../lib/nativeExportReveal';
 
 const sfzFormat: ConvertWithMossFormatDescriptor = {
     id: 'sfz',
@@ -45,7 +51,9 @@ const sampleObject: PackageExportObject = {
 describe('ConvertWithMossExportWorkflow', () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        vi.mocked(saveRetainedDirectoryExport).mockResolvedValue(undefined);
+        vi.mocked(saveRetainedDirectoryExport).mockResolvedValue({
+            revealToken: 'reveal-cwm-default',
+        });
         vi.mocked(cancelRetainedDirectoryExport).mockResolvedValue(undefined);
     });
 
@@ -64,7 +72,7 @@ describe('ConvertWithMossExportWorkflow', () => {
             fileCount: 7,
             imageId: 'image-5',
             revision: 2,
-            warnings: [],
+            warnings: ['Clipped notes below MIDI 21'],
         };
         const transport = {
             connectionMode: 'local',
@@ -100,6 +108,7 @@ describe('ConvertWithMossExportWorkflow', () => {
             setStatus,
         });
 
+        vi.mocked(saveRetainedDirectoryExport).mockResolvedValueOnce({ revealToken: 'reveal-cwm-1' });
         await workflow.startForTreeItem(sfzFormat, volumeItem);
 
         expect(selectLocalDirectoryExportDestination).toHaveBeenCalledWith('Warm Strings', 'ConvertWithMoss');
@@ -111,8 +120,18 @@ describe('ConvertWithMossExportWorkflow', () => {
         );
         expect(saveRetainedDirectoryExport).toHaveBeenCalledWith('dir-cand-1', '/api/v1/downloads/pkg-1', 12345);
         expect(transport.deleteRetainedPackage).toHaveBeenCalledWith(exportResult.download);
-        expect(workflow.request).toBeNull();
+        expect(workflow.request?.phase).toBe('completed');
+        expect(workflow.request?.completion?.warnings).toEqual(['Clipped notes below MIDI 21']);
+        expect(workflow.request?.completion?.revealToken).toBe('reveal-cwm-1');
+        expect(workflow.request?.completion?.revealKind).toBe('directory');
         expect(setStatus).toHaveBeenLastCalledWith('Exported 7 files to SFZ');
+        vi.mocked(revealLocalExport).mockResolvedValueOnce(undefined);
+        await workflow.reveal();
+        expect(revealLocalExport).toHaveBeenCalledWith('reveal-cwm-1');
+        vi.mocked(releaseLocalExportReveal).mockResolvedValueOnce(undefined);
+        await workflow.cancel();
+        expect(releaseLocalExportReveal).toHaveBeenCalledWith('reveal-cwm-1');
+        expect(workflow.request).toBeNull();
     });
 
     it('pauses on destination chooser for desktop-remote and writes directly to chosen server workspace', async () => {
@@ -169,8 +188,11 @@ describe('ConvertWithMossExportWorkflow', () => {
             [{ kind: 'SBNK', objectId: 'sbnk-1' }],
             { kind: 'WORKSPACE', output: { rootId: 'ws-1', relativePath: 'exports/Piano Bank' }, overwrite: false },
         );
-        expect(workflow.request).toBeNull();
+        expect(workflow.request?.phase).toBe('completed');
+        expect(workflow.request?.completion?.revealToken).toBeNull();
         expect(setStatus).toHaveBeenLastCalledWith('Exported 1 file to SFZ');
+        await workflow.cancel();
+        expect(workflow.request).toBeNull();
     });
 
     it('cleans up native candidate on failure and exposes error recovery state', async () => {

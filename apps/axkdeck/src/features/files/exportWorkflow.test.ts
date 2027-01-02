@@ -4,6 +4,13 @@ import { filesystemEntry } from '../../lib/testing/filesystem';
 import type { FilesystemExportActions, FilesystemExportResult } from '../../lib/filesystemExport';
 import type { JobState } from '../../lib/transport';
 
+vi.mock('../../lib/nativeExportReveal', () => ({
+    revealLocalExport: vi.fn(),
+    releaseLocalExportReveal: vi.fn(),
+}));
+
+import { releaseLocalExportReveal, revealLocalExport } from '../../lib/nativeExportReveal';
+
 function setup(directComputer = true) {
     const result: FilesystemExportResult = {
         rootDirectory: null,
@@ -69,10 +76,13 @@ describe('Files export lifecycle', () => {
             expect.any(Function),
             'EXPORT_FOLDER',
         );
+        expect(workflow.phase).toBe('completed');
+        expect(workflow.review).not.toBeNull();
+        workflow.close();
         expect(workflow.review).toBeNull();
     });
 
-    it('closes automatically only after publication and cleanup have completed', async () => {
+    it('transitions to completed only after publication and cleanup have completed', async () => {
         const { driver } = setup();
         const status = vi.fn();
         const workflow = new FilesExportWorkflow(status);
@@ -86,12 +96,17 @@ describe('Files export lifecycle', () => {
         await workflow.open(7, [filesystemEntry()], driver);
         const exporting = workflow.choose('computer');
         await vi.waitFor(() => expect(driver.release).toHaveBeenCalledOnce());
+        expect(workflow.phase).toBe('saving');
         expect(workflow.review).not.toBeNull();
         expect(status).not.toHaveBeenCalled();
         finish();
         await exporting;
+        expect(workflow.phase).toBe('completed');
+        expect(workflow.completion?.headline).toBe('Files exported');
+        expect(workflow.review).not.toBeNull();
+        expect(status).toHaveBeenCalledWith('Exported 1 entry to Files');
+        workflow.close();
         expect(workflow.review).toBeNull();
-        expect(status).toHaveBeenCalledWith('Exported 1 entry');
     });
 
     it('cancels local publication and retries the retained archive without another export job', async () => {
@@ -184,7 +199,7 @@ describe('Files export lifecycle', () => {
         failCancel(new Error('Late cancellation failure'));
         await cancelling;
         expect(workflow.phase).toBe('completed');
-        expect(workflow.message).toBe('Exported 1 entry');
+        expect(workflow.message).toBe('Exported 1 entry to Files');
     });
 
     it('does not let late progress from a closed review overwrite a new review', async () => {
@@ -213,6 +228,51 @@ describe('Files export lifecycle', () => {
         await workflow.choose('computer');
         expect(driver.chooseDestination).toHaveBeenCalledWith('computer', 'A_B');
     });
+    it('suggests the sanitized file name for a single-file export and falls back to Files for multi-file selections', async () => {
+        const { workflow, driver, result } = setup();
+        await workflow.open(7, [filesystemEntry({ id: 'file', name: 'file', kind: 'file' })], driver);
+        await workflow.choose('computer');
+        expect(driver.chooseDestination).toHaveBeenCalledWith('computer', 'file');
+        workflow.close();
+        driver.inspect.mockResolvedValueOnce({
+            ...result,
+            entries: [
+                { entryId: 'file-1', sourcePath: '/a', relativePath: ['a'], directory: false, sizeBytes: 4 },
+                { entryId: 'file-2', sourcePath: '/b', relativePath: ['b'], directory: false, sizeBytes: 4 },
+            ],
+        });
+        await workflow.open(
+            7,
+            [
+                filesystemEntry({ id: 'file-1', name: 'a', kind: 'file' }),
+                filesystemEntry({ id: 'file-2', name: 'b', kind: 'file' }),
+            ],
+            driver,
+        );
+        await workflow.choose('computer');
+        expect(driver.chooseDestination).toHaveBeenLastCalledWith('computer', 'Files');
+    });
+    it.each(['.hidden', '.', '..', 'bad/name', 'bad\\name'])(
+        'falls back to Files instead of suggesting unsafe or hidden folder name %s',
+        async (unsafeName) => {
+            const { workflow, driver, result } = setup();
+            driver.inspect.mockResolvedValueOnce({
+                ...result,
+                entries: [
+                    {
+                        entryId: 'file-1',
+                        sourcePath: `/${unsafeName}`,
+                        relativePath: [unsafeName],
+                        directory: false,
+                        sizeBytes: 4,
+                    },
+                ],
+            });
+            await workflow.open(7, [filesystemEntry({ id: 'file-1', name: unsafeName, kind: 'file' })], driver);
+            await workflow.choose('computer');
+            expect(driver.chooseDestination).toHaveBeenCalledWith('computer', 'Files');
+        },
+    );
     it('keeps the chosen computer route after a remote download save fails', async () => {
         const { workflow, driver, publish } = setup(false);
         publish.mockRejectedValueOnce(new Error('Disk full'));
@@ -351,5 +411,27 @@ describe('Files export lifecycle', () => {
         await workflow.open(7, [filesystemEntry({ filesystemMetadata: true })], driver);
         expect(workflow.review).toBeNull();
         expect(driver.inspect).not.toHaveBeenCalled();
+    });
+
+    it('surfaces reveal errors, clears them on successful retry, and releases reveal tokens on close', async () => {
+        vi.clearAllMocks();
+        vi.mocked(revealLocalExport).mockRejectedValueOnce(new Error('Explorer unavailable'));
+        vi.mocked(releaseLocalExportReveal).mockResolvedValue(undefined);
+        const { workflow, driver, publish } = setup();
+        publish.mockResolvedValueOnce({ revealToken: 'reveal-files-9' });
+        await workflow.open(7, [filesystemEntry()], driver);
+        await workflow.choose('computer');
+        expect(workflow.phase).toBe('completed');
+        expect(workflow.completion?.revealToken).toBe('reveal-files-9');
+
+        await workflow.reveal();
+        expect(workflow.completion?.revealError).toContain('Explorer unavailable');
+
+        vi.mocked(revealLocalExport).mockResolvedValueOnce(undefined);
+        await workflow.reveal();
+        expect(workflow.completion?.revealError).toBe('');
+
+        workflow.close();
+        expect(releaseLocalExportReveal).toHaveBeenCalledWith('reveal-files-9');
     });
 });

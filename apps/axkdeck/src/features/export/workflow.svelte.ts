@@ -1,10 +1,10 @@
-import { saveRetainedDirectoryExport, selectLocalDirectoryExportDestination } from '../../lib/nativeDirectoryExports';
+import { jobProgressPercent, releaseExportRevealToken, runRevealExport } from '../../lib/exportCompletion';
+import { selectLocalDirectoryExportDestination } from '../../lib/nativeDirectoryExports';
 import { saveRetainedPackage, selectLocalPackageDestination } from '../../lib/nativePackages';
 import { packageExportFilename } from '../../lib/packageExport';
 import type { DirectoryRef, ImageLocation } from '../../lib/storageLocations';
 import type {
     ImageSessionAudioExportDestination,
-    ImageSessionAudioExportInspection,
     ImageSessionAudioExportResult,
     ImageSessionAudioExportSelectionMode,
     ImageSessionPackageExportResult,
@@ -17,57 +17,38 @@ import { userFacingMessage } from '../../lib/userFacingMessage';
 import type { PickerController } from '../dialogs/picker';
 import type { JobController } from '../jobs/actions';
 import { exportSelectionLabel, imageSessionExportRoots } from './selection';
+import {
+    audioInspectionHasFatalIssues,
+    buildAudioCompletion,
+    buildPackageCompletion,
+    buildSequenceCompletion,
+    clearBusyWithError,
+    initialAudioRequest,
+    initialPackageRequest,
+    initialSequenceRequest,
+    isValidWavSelection,
+    LocalDirectorySaveTracker,
+    markCompleted,
+    sequenceDirectoryName,
+    sequenceSelectionLabel,
+    withRevealError,
+    type AudioExportDestinationFlow,
+    type AudioExportRequest,
+    type ExportCompanionRetry,
+    type PackageExportDestination,
+    type PackageExportRequest,
+    type SequenceExportRequest,
+} from './workflowHelpers';
 
-export interface PackageExportRequest {
-    items: PackageExportSelection[];
-    busy: boolean;
-    progressLabel: string;
-    error: string;
-}
-
-export interface AudioExportRequest {
-    items: PackageExportSelection[];
-    inspection: ImageSessionAudioExportInspection | null;
-    format: 'SFZ' | 'WAV';
-    selectionMode: ImageSessionAudioExportSelectionMode;
-    destinationFlow: AudioExportDestinationFlow;
-    loading: boolean;
-    busy: boolean;
-    jobId: number | null;
-    progressLabel: string;
-    error: string;
-}
-
-export type AudioExportDestinationFlow = 'CHOOSER' | 'DIRECT_COMPUTER';
-
-export function audioInspectionHasFatalIssues(inspection: ImageSessionAudioExportInspection | null): boolean {
-    return inspection?.issues.some((issue) => issue.fatal === true) ?? false;
-}
-
-export interface SequenceExportRequest {
-    items: PackageExportSelection[];
-    busy: boolean;
-    jobId: number | null;
-    progressLabel: string;
-    error: string;
-}
-
-export type PackageExportDestination =
-    | { kind: 'WORKSPACE'; output: { rootId: string; relativePath: string }; overwrite: boolean }
-    | { kind: 'DOWNLOAD'; filename: string };
-
-export type ExportCompanionRetry =
-    | {
-          kind: 'package-export';
-          destination: PackageExportDestination;
-          localDestination?: { candidateId: string };
-      }
-    | {
-          kind: 'audio-export';
-          destination: ImageSessionAudioExportDestination;
-          format: 'SFZ' | 'WAV';
-          localDestination?: { candidateId: string };
-      };
+export {
+    audioInspectionHasFatalIssues,
+    type AudioExportDestinationFlow,
+    type AudioExportRequest,
+    type ExportCompanionRetry,
+    type PackageExportDestination,
+    type PackageExportRequest,
+    type SequenceExportRequest,
+};
 
 interface ExportWorkflowDependencies {
     transport: ImageTransport;
@@ -87,6 +68,8 @@ export class ExportWorkflow {
     private generation = 0;
     private audioGeneration = 0;
     private sequenceGeneration = 0;
+    private readonly audioSaves = new LocalDirectorySaveTracker();
+    private readonly sequenceSaves = new LocalDirectorySaveTracker();
     private lastPackageDirectory = $state<DirectoryRef | null>(null);
     private lastAudioDirectory = $state<DirectoryRef | null>(null);
     private lastSequenceDirectory = $state<DirectoryRef | null>(null);
@@ -94,6 +77,11 @@ export class ExportWorkflow {
     constructor(private readonly dependencies: ExportWorkflowDependencies) {}
 
     dispose(): void {
+        this.audioSaves.dispose();
+        this.sequenceSaves.dispose();
+        releaseExportRevealToken(this.packageRequest?.completion?.revealToken);
+        releaseExportRevealToken(this.audioRequest?.completion?.revealToken);
+        releaseExportRevealToken(this.sequenceRequest?.completion?.revealToken);
         ++this.generation;
         ++this.audioGeneration;
         ++this.sequenceGeneration;
@@ -103,22 +91,38 @@ export class ExportWorkflow {
     }
 
     requestPackage(items: PackageExportSelection[]): void {
+        releaseExportRevealToken(this.packageRequest?.completion?.revealToken);
         ++this.generation;
-        this.packageRequest = { items: [...items], busy: false, progressLabel: '', error: '' };
+        this.packageRequest = initialPackageRequest(items);
     }
 
     closePackage(): void {
         if (this.packageRequest?.busy) return;
+        releaseExportRevealToken(this.packageRequest?.completion?.revealToken);
         ++this.generation;
         this.packageRequest = null;
+    }
+
+    async revealPackage(): Promise<void> {
+        await runRevealExport(this.packageRequest?.completion?.revealToken, (message) => {
+            this.packageRequest = withRevealError(this.packageRequest, message);
+        });
     }
 
     async runPackage(destination: PackageExportDestination, localDestination?: { candidateId: string }): Promise<void> {
         const request = this.packageRequest;
         const sessionId = this.dependencies.sessionId();
         if (!request || sessionId === null) return;
+        const generation = this.generation;
         const exportLabel = exportSelectionLabel(request.items);
-        this.packageRequest = { ...request, busy: true, progressLabel: 'Building package', error: '' };
+        this.packageRequest = {
+            ...request,
+            busy: true,
+            progressLabel: 'Building package',
+            progressPercent: null,
+            completion: null,
+            error: '',
+        };
         this.dependencies.setStatus(`Exporting ${exportLabel}`);
         let retained: ImageSessionPackageExportResult['download'] = null;
         try {
@@ -130,14 +134,25 @@ export class ExportWorkflow {
                         destination,
                     ),
                 (update) => {
-                    if (this.packageRequest && update.progress?.label) {
-                        this.packageRequest = { ...this.packageRequest, progressLabel: update.progress.label };
+                    if (generation === this.generation && this.packageRequest && update.progress) {
+                        this.packageRequest = {
+                            ...this.packageRequest,
+                            progressLabel: update.progress.label || this.packageRequest.progressLabel,
+                            progressPercent: jobProgressPercent(update.progress),
+                        };
                     }
                 },
             );
             if (completed.status !== 'completed') {
                 if (completed.errorCode === 'companion_disks_required') {
-                    this.packageRequest = { ...request, busy: false, progressLabel: '', error: '' };
+                    this.packageRequest = {
+                        ...request,
+                        busy: false,
+                        progressLabel: '',
+                        progressPercent: null,
+                        completion: null,
+                        error: '',
+                    };
                     this.dependencies.requestCompanionDisks({
                         kind: 'package-export',
                         destination,
@@ -149,26 +164,35 @@ export class ExportWorkflow {
             }
             const result = completed.result as ImageSessionPackageExportResult;
             retained = result.download;
+            let revealToken: string | null = null;
             if (localDestination) {
                 if (!retained) throw new Error('Package export did not provide a retained download');
-                await saveRetainedPackage(localDestination.candidateId, retained.contentPath, retained.sizeBytes);
-            }
-            this.packageRequest = null;
-            const warnings = result.issues.filter((issue) => issue.fatal !== true);
-            if (warnings.length === 1) {
-                this.dependencies.setStatus(`Exported ${exportLabel}; warning: ${warnings[0].message}`);
-            } else if (warnings.length > 1) {
-                this.dependencies.setStatus(
-                    `Exported ${exportLabel}; ${warnings.length} warnings: ${warnings.map((issue) => issue.message).join('; ')}`,
+                if (generation === this.generation && this.packageRequest) {
+                    this.packageRequest = {
+                        ...this.packageRequest,
+                        progressLabel: 'Saving package file',
+                        progressPercent: null,
+                    };
+                }
+                const saved = await saveRetainedPackage(
+                    localDestination.candidateId,
+                    retained.contentPath,
+                    retained.sizeBytes,
                 );
-            } else {
-                this.dependencies.setStatus(`Exported ${exportLabel}`);
+                revealToken = saved?.revealToken ?? null;
             }
+            if (generation !== this.generation) {
+                releaseExportRevealToken(revealToken);
+                return;
+            }
+            const { completion, statusMessage } = buildPackageCompletion(exportLabel, destination, result, revealToken);
+            this.packageRequest = markCompleted(request, completion);
+            this.dependencies.setStatus(statusMessage);
         } catch (error) {
             const message = userFacingMessage(error);
             this.dependencies.setStatus(message);
             if (this.packageRequest) {
-                this.packageRequest = { ...this.packageRequest, busy: false, progressLabel: '', error: message };
+                this.packageRequest = clearBusyWithError(this.packageRequest, message);
             }
         } finally {
             if (retained) await this.dependencies.transport.deleteRetainedPackage(retained).catch(() => undefined);
@@ -227,19 +251,9 @@ export class ExportWorkflow {
     ): Promise<void> {
         const sessionId = this.dependencies.sessionId();
         if (sessionId === null || items.length === 0) return;
+        releaseExportRevealToken(this.audioRequest?.completion?.revealToken);
         const generation = ++this.audioGeneration;
-        this.audioRequest = {
-            items: [...items],
-            inspection: null,
-            format: selectionMode === 'SELECTED_AUDIO_OBJECTS' ? 'WAV' : 'SFZ',
-            selectionMode,
-            destinationFlow,
-            loading: true,
-            busy: false,
-            jobId: null,
-            progressLabel: '',
-            error: '',
-        };
+        this.audioRequest = initialAudioRequest(items, selectionMode, destinationFlow);
         try {
             const inspection = await this.dependencies.transport.inspectImageAudioExport(
                 sessionId,
@@ -278,11 +292,7 @@ export class ExportWorkflow {
         items: PackageExportSelection[],
         destinationFlow: AudioExportDestinationFlow,
     ): Promise<void> {
-        if (
-            items.length === 0 ||
-            !items.every((item) => item.kind === items[0]!.kind) ||
-            (items[0]!.kind !== 'SBNK' && items[0]!.kind !== 'SMPL')
-        ) {
+        if (!isValidWavSelection(items)) {
             this.dependencies.setStatus('Export WAV requires only Samples or only Wave Data');
             return;
         }
@@ -313,6 +323,8 @@ export class ExportWorkflow {
             busy: true,
             jobId: null,
             progressLabel: 'Preparing audio export',
+            progressPercent: null,
+            completion: null,
             error: '',
         };
         this.dependencies.setStatus(`Exporting audio from ${label}`);
@@ -328,8 +340,12 @@ export class ExportWorkflow {
                         destination,
                     ),
                 (update) => {
-                    if (generation === this.audioGeneration && this.audioRequest && update.progress?.label) {
-                        this.audioRequest = { ...this.audioRequest, progressLabel: update.progress.label };
+                    if (generation === this.audioGeneration && this.audioRequest && update.progress) {
+                        this.audioRequest = {
+                            ...this.audioRequest,
+                            progressLabel: update.progress.label || this.audioRequest.progressLabel,
+                            progressPercent: jobProgressPercent(update.progress),
+                        };
                     }
                 },
                 async (job) => {
@@ -340,7 +356,7 @@ export class ExportWorkflow {
                     this.audioRequest = { ...this.audioRequest, jobId: job.jobId };
                 },
             );
-            if (completed.status === 'cancelled') {
+            if (completed.status === 'cancelled' || this.audioSaves.isCancelled(generation)) {
                 if (generation === this.audioGeneration) this.audioRequest = null;
                 this.dependencies.setStatus('Audio export cancelled');
                 return;
@@ -353,6 +369,8 @@ export class ExportWorkflow {
                         busy: false,
                         jobId: null,
                         progressLabel: '',
+                        progressPercent: null,
+                        completion: null,
                         error: '',
                     };
                     this.dependencies.requestCompanionDisks({
@@ -367,26 +385,40 @@ export class ExportWorkflow {
             }
             const result = completed.result as ImageSessionAudioExportResult;
             retained = result.download;
+            let revealToken: string | null = null;
             if (localDestination) {
                 if (!retained) throw new Error('Audio export did not provide a retained download');
-                await saveRetainedDirectoryExport(
-                    localDestination.candidateId,
-                    retained.contentPath,
-                    retained.sizeBytes,
-                );
+                if (generation === this.audioGeneration && this.audioRequest) {
+                    this.audioRequest = {
+                        ...this.audioRequest,
+                        progressLabel: 'Saving exported files',
+                        progressPercent: null,
+                    };
+                }
+                revealToken = await this.audioSaves.save(localDestination.candidateId, generation, retained);
             }
-            if (generation === this.audioGeneration) this.audioRequest = null;
+            if (generation !== this.audioGeneration || this.audioSaves.isCancelled(generation)) {
+                releaseExportRevealToken(revealToken);
+                if (generation === this.audioGeneration && this.audioSaves.isCancelled(generation)) {
+                    this.audioRequest = null;
+                    this.dependencies.setStatus('Audio export cancelled');
+                }
+                return;
+            }
+            this.audioRequest = markCompleted(
+                { ...request, format },
+                buildAudioCompletion(label, format, destination, result, request.inspection, revealToken),
+            );
             this.dependencies.setStatus(`Exported audio from ${label}`);
         } catch (error) {
             if (generation !== this.audioGeneration || !this.audioRequest) return;
+            if (this.audioSaves.isCancelled(generation)) {
+                this.audioRequest = null;
+                this.dependencies.setStatus('Audio export cancelled');
+                return;
+            }
             const message = userFacingMessage(error);
-            this.audioRequest = {
-                ...this.audioRequest,
-                busy: false,
-                jobId: null,
-                progressLabel: '',
-                error: message,
-            };
+            this.audioRequest = clearBusyWithError(this.audioRequest, message);
             this.dependencies.setStatus(message);
         } finally {
             if (retained) await this.dependencies.transport.deleteRetainedPackage(retained).catch(() => undefined);
@@ -450,6 +482,7 @@ export class ExportWorkflow {
         const request = this.audioRequest;
         if (!request) return;
         if (request.busy) {
+            this.audioSaves.cancel(this.audioGeneration);
             if (request.jobId === null) {
                 ++this.audioGeneration;
                 this.audioRequest = null;
@@ -460,20 +493,22 @@ export class ExportWorkflow {
             void this.dependencies.jobs.cancel(request.jobId);
             return;
         }
+        releaseExportRevealToken(request.completion?.revealToken);
         ++this.audioGeneration;
         this.audioRequest = null;
     }
 
+    async revealAudio(): Promise<void> {
+        await runRevealExport(this.audioRequest?.completion?.revealToken, (message) => {
+            this.audioRequest = withRevealError(this.audioRequest, message);
+        });
+    }
+
     requestSequence(items: PackageExportSelection[]): void {
         if (items.length === 0 || items.some((item) => item.kind !== 'SEQU')) return;
+        releaseExportRevealToken(this.sequenceRequest?.completion?.revealToken);
         ++this.sequenceGeneration;
-        this.sequenceRequest = {
-            items: [...items],
-            busy: false,
-            jobId: null,
-            progressLabel: '',
-            error: '',
-        };
+        this.sequenceRequest = initialSequenceRequest(items);
     }
 
     async runSequence(
@@ -490,6 +525,8 @@ export class ExportWorkflow {
             busy: true,
             jobId: null,
             progressLabel: 'Preparing MIDI export',
+            progressPercent: null,
+            completion: null,
             error: '',
         };
         this.dependencies.setStatus(`Exporting MIDI from ${label}`);
@@ -506,8 +543,12 @@ export class ExportWorkflow {
                         destination,
                     ),
                 (update) => {
-                    if (generation === this.sequenceGeneration && this.sequenceRequest && update.progress?.label) {
-                        this.sequenceRequest = { ...this.sequenceRequest, progressLabel: update.progress.label };
+                    if (generation === this.sequenceGeneration && this.sequenceRequest && update.progress) {
+                        this.sequenceRequest = {
+                            ...this.sequenceRequest,
+                            progressLabel: update.progress.label || this.sequenceRequest.progressLabel,
+                            progressPercent: jobProgressPercent(update.progress),
+                        };
                     }
                 },
                 async (job) => {
@@ -518,7 +559,7 @@ export class ExportWorkflow {
                     this.sequenceRequest = { ...this.sequenceRequest, jobId: job.jobId };
                 },
             );
-            if (completed.status === 'cancelled') {
+            if (completed.status === 'cancelled' || this.sequenceSaves.isCancelled(generation)) {
                 if (generation === this.sequenceGeneration) this.sequenceRequest = null;
                 this.dependencies.setStatus('MIDI export cancelled');
                 return;
@@ -528,26 +569,37 @@ export class ExportWorkflow {
             }
             const result = completed.result as ImageSessionSequenceExportResult;
             retained = result.download;
+            let revealToken: string | null = null;
             if (localDestination) {
                 if (!retained) throw new Error('MIDI export did not provide a retained download');
-                await saveRetainedDirectoryExport(
-                    localDestination.candidateId,
-                    retained.contentPath,
-                    retained.sizeBytes,
-                );
+                if (generation === this.sequenceGeneration && this.sequenceRequest) {
+                    this.sequenceRequest = {
+                        ...this.sequenceRequest,
+                        progressLabel: 'Saving MIDI files',
+                        progressPercent: null,
+                    };
+                }
+                revealToken = await this.sequenceSaves.save(localDestination.candidateId, generation, retained);
             }
-            if (generation === this.sequenceGeneration) this.sequenceRequest = null;
+            if (generation !== this.sequenceGeneration || this.sequenceSaves.isCancelled(generation)) {
+                releaseExportRevealToken(revealToken);
+                if (generation === this.sequenceGeneration && this.sequenceSaves.isCancelled(generation)) {
+                    this.sequenceRequest = null;
+                    this.dependencies.setStatus('MIDI export cancelled');
+                }
+                return;
+            }
+            this.sequenceRequest = markCompleted(request, buildSequenceCompletion(label, destination, revealToken));
             this.dependencies.setStatus(`Exported MIDI from ${label}`);
         } catch (error) {
             if (generation !== this.sequenceGeneration || !this.sequenceRequest) return;
+            if (this.sequenceSaves.isCancelled(generation)) {
+                this.sequenceRequest = null;
+                this.dependencies.setStatus('MIDI export cancelled');
+                return;
+            }
             const message = userFacingMessage(error);
-            this.sequenceRequest = {
-                ...this.sequenceRequest,
-                busy: false,
-                jobId: null,
-                progressLabel: '',
-                error: message,
-            };
+            this.sequenceRequest = clearBusyWithError(this.sequenceRequest, message);
             this.dependencies.setStatus(message);
         } finally {
             if (retained) await this.dependencies.transport.deleteRetainedPackage(retained).catch(() => undefined);
@@ -606,6 +658,7 @@ export class ExportWorkflow {
         const request = this.sequenceRequest;
         if (!request) return;
         if (request.busy) {
+            this.sequenceSaves.cancel(this.sequenceGeneration);
             if (request.jobId === null) {
                 ++this.sequenceGeneration;
                 this.sequenceRequest = null;
@@ -616,21 +669,14 @@ export class ExportWorkflow {
             void this.dependencies.jobs.cancel(request.jobId);
             return;
         }
+        releaseExportRevealToken(request.completion?.revealToken);
         ++this.sequenceGeneration;
         this.sequenceRequest = null;
     }
-}
 
-function sequenceSelectionLabel(items: readonly PackageExportSelection[]): string {
-    return items.length === 1 ? `Sequence “${items[0]!.name}”` : `${items.length} Sequences`;
-}
-
-function sequenceDirectoryName(items: readonly PackageExportSelection[]): string {
-    const source = items.length === 1 ? items[0]!.name : `${items[0]?.name ?? 'Sequences'} and others`;
-    return (
-        source
-            .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_')
-            .replace(/[ .]+$/g, '')
-            .trim() || 'Sequences'
-    );
+    async revealSequence(): Promise<void> {
+        await runRevealExport(this.sequenceRequest?.completion?.revealToken, (message) => {
+            this.sequenceRequest = withRevealError(this.sequenceRequest, message);
+        });
+    }
 }

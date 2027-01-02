@@ -864,6 +864,33 @@ jobs:
           path: build/artifacts/${{ steps.package.outputs.cli_artifact_stem }}.*
           if-no-files-found: error
 
+      - name: Stage Windows release signing kit
+        if: runner.os == 'Windows' && !inputs.debug
+        shell: bash
+        env:
+          AXK_CLI_ARTIFACT_STEM: ${{ steps.package.outputs.cli_artifact_stem }}
+        run: |
+          set -euo pipefail
+          desktop_installer=$(find "build/artifacts/axkdeck-${{ inputs.artifact }}" -maxdepth 1 -type f -name '*.exe' -print -quit)
+          test -n "$desktop_installer"
+          "$AXK_PYTHON" tools/python/windows_signing_kit.py \
+            --nsis-dir "apps/axkdeck/src-tauri/target/release/nsis/${{ inputs.desktop_architecture }}" \
+            --cli-zip "build/artifacts/${AXK_CLI_ARTIFACT_STEM}.zip" \
+            --desktop-installer-name "$(basename "$desktop_installer")" \
+            --arch "${{ inputs.desktop_architecture }}" \
+            --version-metadata-file build/native/release/version_metadata.json \
+            --package-basename-file build/native/release/package_basename.txt \
+            --commit "$GITHUB_SHA" \
+            --output-dir "build/artifacts/axklib-${{ inputs.artifact }}-release-signing-kit"
+
+      - name: Upload Windows release signing kit
+        if: runner.os == 'Windows' && !inputs.debug
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: axklib-${{ inputs.artifact }}-release-signing-kit
+          path: build/artifacts/axklib-${{ inputs.artifact }}-release-signing-kit/*
+          if-no-files-found: error
+
       - name: Record sccache statistics
         if: always()
         shell: bash

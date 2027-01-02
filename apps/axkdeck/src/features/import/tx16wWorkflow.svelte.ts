@@ -9,7 +9,14 @@ import type {
 } from '../../lib/transport';
 import { collectImportDestinations } from './packageDestinations';
 import { conversionRoutes, preferredConversionRoute } from '../../lib/conversionRoutes';
-import { droppedPlacement, placementError, type PlacementOptions } from './tx16wPlacement';
+import {
+    droppedPlacement,
+    isTx16wFileLocation,
+    placementError,
+    tx16wSourceName,
+    validateTx16wSources,
+    type PlacementOptions,
+} from './tx16wPlacement';
 import {
     requiredConversionIssues,
     type ConversionPlan,
@@ -20,9 +27,9 @@ import {
 import type { PickerController } from '../dialogs/picker';
 import type { DiskTreeItem, WorkspaceView } from '../../lib/types';
 import { userFacingMessage } from '../../lib/userFacingMessage';
-import { tx16wDiskMediaType } from '../../lib/tx16wImport';
 import type { JobController } from '../jobs/actions';
 import { ImportCompletion } from './importCompletion.svelte';
+import { buildTx16wImportCompletionSummary } from './importCompletionSummary';
 import { AxklibApiError } from '../../lib/httpErrors';
 import { imageLocation } from '../../lib/httpImageSources';
 import {
@@ -252,23 +259,13 @@ export class Tx16wImportWorkflow {
         sourceFormat: NonNullable<Tx16wImportRequest['sourceFormat']> = 'yamaha.tx16w',
     ): Promise<void> {
         if (!this.canStart()) return;
-        const admitted = admittedSources(files);
-        if (files.some((source) => tx16wDiskMediaType(sourceName(source)) === null) || admitted.length === 0) {
-            this.dependencies.setStatus('Drop one or more TX16W .img or .ima disk images');
+        const { admitted, error } = validateTx16wSources(files, 'Drop one or more TX16W .img or .ima disk images');
+        if (error) {
+            this.dependencies.setStatus(error);
             return;
         }
         if (admitted.length > 32) {
             this.dependencies.setStatus('A TX16W disk set can contain at most 32 images');
-            return;
-        }
-        if (
-            admitted.some(
-                (source) =>
-                    !isFileLocation(source) &&
-                    (!Number.isSafeInteger(source.size) || source.size < 0 || source.size > 4 * 1024 * 1024),
-            )
-        ) {
-            this.dependencies.setStatus('Each TX16W disk image must be at most 4 MiB');
             return;
         }
         if (!this.dropAvailable()) {
@@ -278,7 +275,7 @@ export class Tx16wImportWorkflow {
         await this.close();
         if (this.request) return;
         this.completion.reset();
-        const target = droppedPlacement(selected, sourceName(admitted[0]));
+        const target = droppedPlacement(selected, tx16wSourceName(admitted[0]));
         this.request = {
             members: admitted.map((source) => {
                 const member = this.member(source);
@@ -303,19 +300,9 @@ export class Tx16wImportWorkflow {
     async addFiles(files: (ClientUploadSource | FileLocation)[]): Promise<void> {
         const request = this.request;
         if (!request || this.completion.locked || request.documentSource) return;
-        const admitted = admittedSources(files);
-        if (files.some((source) => tx16wDiskMediaType(sourceName(source)) === null) || admitted.length === 0) {
-            request.error = 'Choose one or more TX16W .img or .ima disk images';
-            return;
-        }
-        if (
-            admitted.some(
-                (source) =>
-                    !isFileLocation(source) &&
-                    (!Number.isSafeInteger(source.size) || source.size < 0 || source.size > 4 * 1024 * 1024),
-            )
-        ) {
-            request.error = 'Each TX16W disk image must be at most 4 MiB';
+        const { admitted, error } = validateTx16wSources(files, 'Choose one or more TX16W .img or .ima disk images');
+        if (error) {
+            request.error = error;
             return;
         }
         const existing = new Map(request.members.map((member) => [member.sourceIdentity, member]));
@@ -435,6 +422,14 @@ export class Tx16wImportWorkflow {
         request.status = 'importing';
         request.error = '';
         const sampler = request.sourceFormat === 'nuedge.typhoon' ? 'Typhoon' : 'TX16W';
+        const sourceLabel = request.documentSource
+            ? request.sourceName || `${sampler} document`
+            : request.members.length === 1
+              ? (request.members[0]?.sourceName ?? `${sampler} disk`)
+              : `${request.members.length} ${sampler} disk images`;
+        const destinationLabel = request.documentSource
+            ? `${request.destinationName || 'Image'} · ${target.volumeName}`
+            : target.volumeName;
         this.dependencies.setStatus(`Importing ${sampler} disk set`);
         try {
             if (!this.ownedTarget) await this.dependencies.invalidateSession(sessionId);
@@ -446,19 +441,27 @@ export class Tx16wImportWorkflow {
                         this.dependencies.selectWorkspace('programs');
                         await this.dependencies.refreshSession(target);
                     }
+                    await this.releaseCompletedResources(request);
                     this.dependencies.reportTiming('tx16w-disk-set-import', started, objectCount);
                     this.dependencies.setStatus(
                         request.documentSource
                             ? `Converted ${sampler} document to ${request.destinationName}`
                             : `Imported ${request.members.length} ${sampler} disk image${request.members.length === 1 ? '' : 's'}`,
                     );
-                    if (this.completion.warnings.length === 0) await this.releaseAndClose();
                 },
                 (update) => {
                     if (update.progress?.label) this.dependencies.setStatus(update.progress.label);
                 },
                 plan.report!.issues.map((issue) => issue.message),
                 async () => this.dependencies.transport.conversionExecution(plan.planId),
+                (_job, warnings) =>
+                    buildTx16wImportCompletionSummary({
+                        sourceLabel,
+                        formatLabel: sampler,
+                        destinationLabel,
+                        actionCount: objectCount,
+                        warnings,
+                    }),
             );
             this.updateCompletionError();
             if (this.completion.failure) request.plan = null;
@@ -495,7 +498,11 @@ export class Tx16wImportWorkflow {
             try {
                 await this.dependencies.transport.releaseConversion(id);
             } catch (error) {
-                if (!(error instanceof AxklibApiError && error.status === 404)) throw error;
+                if (!(
+                    error instanceof AxklibApiError &&
+                    (error.status === 404 || error.code === 'conversion_already_submitted')
+                ))
+                    throw error;
             }
             this.unreleasedPlans.delete(id);
         }
@@ -503,6 +510,10 @@ export class Tx16wImportWorkflow {
 
     private updateCompletionError(): void {
         if (!this.request) return;
+        if (this.completion.isDone) {
+            this.request.error = '';
+            return;
+        }
         if (!this.completion.locked) this.request.status = 'ready';
         this.request.error = this.completion.message;
         this.dependencies.setStatus(this.completion.message);
@@ -511,8 +522,12 @@ export class Tx16wImportWorkflow {
     async close(): Promise<void> {
         if (this.completion.busy || this.completion.phase === 'unconfirmed') return;
         ++this.targetGeneration;
+        if (this.request && (this.completion.isDone || this.completion.phase === 'refresh-failed')) {
+            this.request.plan = null;
+        }
         try {
             await this.releaseAndClose();
+            this.completion.reset();
         } catch (error) {
             if (this.request) this.request.error = userFacingMessage(error);
             this.dependencies.setStatus(userFacingMessage(error));
@@ -525,20 +540,22 @@ export class Tx16wImportWorkflow {
         await this.close();
     }
 
+    private async releaseCompletedResources(request: Tx16wImportRequest): Promise<void> {
+        for (const member of request.members) await this.releaseMemberUpload(member);
+        await this.companions.releaseDebt();
+        if (this.ownedTarget) {
+            await this.dependencies.transport.closeImage(this.ownedTarget.sessionId);
+            this.ownedTarget = null;
+        }
+    }
+
     private async releaseAndClose(): Promise<void> {
         this.abortController?.abort();
         this.abortController = null;
         const request = this.request;
         if (request && (request.plan?.state === 'READY' || this.unreleasedPlans.size) && !this.completion.locked)
             await this.discardPlan(request);
-        for (const member of request?.members ?? []) {
-            await this.releaseMemberUpload(member);
-        }
-        await this.companions.releaseDebt();
-        if (this.ownedTarget) {
-            await this.dependencies.transport.closeImage(this.ownedTarget.sessionId);
-            this.ownedTarget = null;
-        }
+        if (request) await this.releaseCompletedResources(request);
         if (this.request === request) {
             this.request = null;
             this.companions.reset();
@@ -571,8 +588,8 @@ export class Tx16wImportWorkflow {
         return {
             id: this.nextMemberId++,
             source,
-            sourceName: sourceName(source),
-            resolvedSource: isFileLocation(source) ? source : null,
+            sourceName: tx16wSourceName(source),
+            resolvedSource: isTx16wFileLocation(source) ? source : null,
             upload: null,
             origin: 'SELECTED',
             sourceIdentity: tx16wSourceKey(source),
@@ -671,23 +688,4 @@ export class Tx16wImportWorkflow {
             if (this.abortController === controller) this.abortController = null;
         }
     }
-}
-
-function admittedSources(files: (ClientUploadSource | FileLocation)[]): (ClientUploadSource | FileLocation)[] {
-    const seen = new Set<string | object>();
-    return files.filter((source) => {
-        if (tx16wDiskMediaType(sourceName(source)) === null || seen.has(tx16wSourceKey(source))) return false;
-        seen.add(tx16wSourceKey(source));
-        return true;
-    });
-}
-
-function isFileLocation(source: ClientUploadSource | FileLocation): source is FileLocation {
-    return 'kind' in source && source.kind === 'server-file';
-}
-
-function sourceName(source: ClientUploadSource | FileLocation): string {
-    return isFileLocation(source)
-        ? (source.reference.relativePath.split('/').at(-1) ?? source.displayName)
-        : source.name;
 }

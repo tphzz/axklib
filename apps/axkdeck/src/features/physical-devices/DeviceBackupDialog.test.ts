@@ -169,7 +169,14 @@ describe('DeviceBackupDialog', () => {
         );
         expect(view.getByText('a'.repeat(64))).toBeTruthy();
 
-        await fireEvent.click(view.getByRole('button', { name: /Open image/ }));
+        const openImageButton = view.getByRole('button', { name: /Open image/ });
+        const doneButton = view.getByRole('button', { name: 'Done' });
+        expect(openImageButton.classList.contains('secondary-button')).toBe(true);
+        expect(doneButton.classList.contains('primary-button')).toBe(true);
+        expect(openImageButton.compareDocumentPosition(doneButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        await waitFor(() => expect(document.activeElement).toBe(doneButton));
+
+        await fireEvent.click(openImageButton);
         await waitFor(() => expect(images.open).toHaveBeenCalledOnce());
         expect(service.close).not.toHaveBeenCalled();
     });

@@ -1,4 +1,5 @@
-use crate::native_drag_cache::{DragCache, Limits};
+use crate::native_drag_cache::{DragCache, FileLock, Limits};
+use std::fs::OpenOptions;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn root() -> std::path::PathBuf {
@@ -86,5 +87,33 @@ fn failed_or_cancelled_preparation_cannot_be_claimed() {
     assert!(cache.reserve(u64::MAX, 100).is_err());
     assert!(cache.claim("../escape", 100).is_err());
     drop(cache);
+    std::fs::remove_dir_all(parent).unwrap();
+}
+
+#[test]
+fn dropping_file_lock_releases_flock_even_with_duplicated_descriptor() {
+    let parent = root();
+    let lock_path = parent.join("lease");
+    let open = || {
+        OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+            .unwrap()
+    };
+
+    let original = open();
+    // Simulate a sibling thread transiently duplicating the open file
+    // description during fork/posix_spawn before exec closes O_CLOEXEC fds.
+    let duplicated = original.try_clone().unwrap();
+    let lock = FileLock::lock_exclusive(original).unwrap();
+    assert!(FileLock::try_lock_exclusive(open()).unwrap().is_none());
+
+    drop(lock);
+    assert!(FileLock::try_lock_exclusive(open()).unwrap().is_some());
+
+    drop(duplicated);
     std::fs::remove_dir_all(parent).unwrap();
 }

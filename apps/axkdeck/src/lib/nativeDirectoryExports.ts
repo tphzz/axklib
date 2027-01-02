@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { SavedLocalExport } from './nativeExportReveal';
 
 export interface LocalDirectoryExportDestination {
     candidateId: string;
@@ -16,7 +17,7 @@ export function saveRetainedDirectoryExport(
     candidateId: string,
     contentPath: string,
     expectedSize: number,
-): Promise<void> {
+): Promise<SavedLocalExport> {
     return invoke('save_retained_directory_export', { candidateId, contentPath, expectedSize });
 }
 

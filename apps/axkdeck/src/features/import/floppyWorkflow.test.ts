@@ -302,6 +302,9 @@ describe('floppy import', () => {
         expect(workflow.request?.members).toHaveLength(1);
         await workflow.review();
         await workflow.apply();
+        expect(workflow.completion.phase).toBe('completed');
+        expect(workflow.completion.summary?.headline).toBe('Floppy imported');
+        await workflow.close();
         expect(workflow.request).toBeNull();
     });
     it('opens the storage picker directly for the bundled server and preserves the target', async () => {
@@ -404,8 +407,11 @@ describe('floppy import', () => {
         expect(transport.releaseFloppyInspection).toHaveBeenCalledWith('inspection');
         finish();
         await applying;
-        expect(workflow.request).toBeNull();
+        expect(workflow.completion.phase).toBe('completed');
+        expect(workflow.completion.summary?.headline).toBe('Floppy imported');
         expect(transport.startFloppyImport).toHaveBeenCalledTimes(1);
+        await workflow.close();
+        expect(workflow.request).toBeNull();
     });
     it('retains refresh failure recovery without repeating the write', async () => {
         const { workflow, transport, refresh } = setup();
@@ -418,6 +424,8 @@ describe('floppy import', () => {
         await workflow.recover();
         expect(transport.startFloppyImport).toHaveBeenCalledTimes(1);
         expect(refresh).toHaveBeenCalledTimes(2);
+        expect(workflow.completion.phase).toBe('completed');
+        await workflow.close();
         expect(workflow.request).toBeNull();
     });
     it('blocks incomplete disk sets and forwards recognized TX16W content to its importer', async () => {

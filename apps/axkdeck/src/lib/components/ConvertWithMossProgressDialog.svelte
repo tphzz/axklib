@@ -1,24 +1,29 @@
 <script lang="ts">
     import { onDestroy, tick } from 'svelte';
+    import type { ExportCompletionState } from '../exportCompletion';
+    import { revealActionLabel } from '../exportCompletion';
     import type { JobOutputLine } from '../jobOutput';
     import { modal } from '../modal';
+    import ExportCompletionPanel from './ExportCompletionPanel.svelte';
     import Icon from './Icon.svelte';
 
     interface Props {
         mode: 'import' | 'export';
         title: string;
-        phase: 'running' | 'error';
+        phase: 'running' | 'completed' | 'error';
         percent: number;
         phaseLabel: string;
         detailLabel: string;
         retainedSummary: string;
         cancelling: boolean;
         error: string;
+        completion?: ExportCompletionState | null;
         consoleLines?: readonly JobOutputLine[];
         consoleTruncated?: boolean;
         stagingCleanedUp?: boolean;
         oncancel: () => void;
         onretry?: () => void;
+        onreveal?: () => void;
     }
 
     let {
@@ -31,11 +36,13 @@
         retainedSummary,
         cancelling,
         error,
+        completion = null,
         consoleLines = [],
         consoleTruncated = false,
         stagingCleanedUp = true,
         oncancel,
         onretry,
+        onreveal,
     }: Props = $props();
 
     let dialogEl = $state<HTMLDivElement>();
@@ -52,14 +59,19 @@
             : 'Synthesizing temporary A-Series image and running ConvertWithMoss. Temporary staging files are removed automatically.',
     );
     const footerStatus = $derived(
-        phase === 'error'
-            ? mode === 'import'
-                ? 'Conversion failed'
-                : 'Export failed'
-            : cancelling
-              ? 'Cancelling ConvertWithMoss…'
-              : 'Running ConvertWithMoss…',
+        phase === 'completed'
+            ? completion && completion.warnings.length > 0
+                ? 'Exported with warnings'
+                : 'Export complete'
+            : phase === 'error'
+              ? mode === 'import'
+                  ? 'Conversion failed'
+                  : 'Export failed'
+              : cancelling
+                ? 'Cancelling ConvertWithMoss…'
+                : 'Running ConvertWithMoss…',
     );
+    const hasReveal = $derived(phase === 'completed' && Boolean(completion?.revealToken && onreveal));
     const showConsole = $derived(phase === 'running' || consoleLines.length > 0);
     const consoleMeta = $derived.by(() => {
         const count = consoleLines.length;
@@ -68,6 +80,7 @@
             return `Last ${count} ${noun} · truncated`;
         }
         if (count === 0) return phase === 'running' ? 'waiting' : 'empty';
+        if (phase === 'completed') return `${count} ${noun} · finished`;
         return phase === 'running' ? `${count} ${noun} · live` : `${count} ${noun} · failed`;
     });
 
@@ -110,9 +123,10 @@
 
     $effect(() => {
         const currentPhase = phase;
-        void currentPhase;
+        if (currentPhase === 'completed') consoleExpanded = false;
         void tick().then(() => {
-            if (!dialogEl || dialogEl.contains(document.activeElement)) return;
+            if (!dialogEl) return;
+            if (currentPhase !== 'completed' && dialogEl.contains(document.activeElement)) return;
             const target =
                 dialogEl.querySelector<HTMLElement>('[data-dialog-initial-focus]:not(:disabled)') ??
                 dialogEl.querySelector<HTMLElement>('button:not(:disabled)') ??
@@ -170,6 +184,8 @@
                 <div class="cwm-detail-well" title={detailLabel}>
                     <span>{detailLabel || 'Waiting for ConvertWithMoss progress…'}</span>
                 </div>
+            {:else if phase === 'completed' && completion}
+                <ExportCompletionPanel {completion} />
             {:else}
                 <!-- svelte-ignore a11y_no_noninteractive_tabindex (The bounded error region must support keyboard scrolling.) -->
                 <div class="cwm-error-card" role="alert" tabindex="0" aria-label="Error details">
@@ -266,6 +282,16 @@
                         onclick={oncancel}
                     >
                         Cancel
+                    </button>
+                {:else if phase === 'completed'}
+                    {#if hasReveal}
+                        <button class="secondary-button" type="button" onclick={onreveal}>
+                            <Icon name="folder-open" size={14} />
+                            {revealActionLabel(completion?.revealKind)}
+                        </button>
+                    {/if}
+                    <button class="primary-button" type="button" data-dialog-initial-focus="" onclick={oncancel}>
+                        Done
                     </button>
                 {:else}
                     <button

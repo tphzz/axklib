@@ -797,4 +797,65 @@ describe('PackageImportDialog', () => {
         await view.rerender({ ...base, status: 'planning' });
         expect((screen.getByRole('button', { name: 'Review to proceed' }) as HTMLButtonElement).disabled).toBe(true);
     });
+
+    it('renders progress bar during apply, clears aria-busy on refresh-failed and completion, and dismisses Done via Escape', async () => {
+        const completion = new ImportCompletion(
+            { waitForJob: vi.fn() },
+            new JobController({ waitForJob: vi.fn(), cancelJob: vi.fn() }),
+        );
+        const oncancel = vi.fn();
+        completion.phase = 'importing';
+        completion.progressLabel = 'Importing package objects';
+        completion.progressPercent = 40;
+        completion.message = 'Importing package objects';
+        const base = {
+            targetName: 'TARGET',
+            desktop: true,
+            sourceName: 'drums.axkvol',
+            inspection,
+            plan: plan(),
+            renames: {},
+            programSlots: {},
+            status: 'applying' as const,
+            progress: 1,
+            error: '',
+            ...callbacks,
+            oncancel,
+            completion,
+        };
+        const view = render(PackageImportDialog, { props: base });
+        const dialog = screen.getByRole('dialog', { name: 'Import axklib package' });
+        expect(dialog.classList.contains('package-import-review')).toBe(true);
+        expect(dialog.getAttribute('aria-busy')).toBe('true');
+        expect((screen.getByRole('progressbar') as HTMLProgressElement).value).toBe(40);
+        expect(screen.getAllByRole('status')).toHaveLength(1);
+
+        completion.phase = 'refresh-failed';
+        completion.message = 'Import saved; refresh failed: Offline';
+        await vi.waitFor(() => expect(dialog.getAttribute('aria-busy')).toBe('false'));
+        expect(dialog.querySelector('.dialog-footer .secondary-button')?.textContent?.trim()).toBe('Close');
+
+        completion.phase = 'completed';
+        completion.summary = {
+            headline: 'Package imported',
+            detail: 'Imported 1 sample · 1 Wave Data from drums.axkvol into TARGET.',
+            rows: [
+                { label: 'Source', value: 'drums.axkvol' },
+                { label: 'Imported', value: '1 sample · 1 Wave Data' },
+                { label: 'Destination', value: 'TARGET', mono: true },
+            ],
+            warnings: [],
+        };
+        completion.message = 'Import complete';
+        await view.rerender(base);
+        const doneButton = await screen.findByRole('button', { name: 'Done' });
+        await vi.waitFor(() => expect(document.activeElement).toBe(doneButton));
+        expect(dialog.classList.contains('package-import-review')).toBe(false);
+        expect(dialog.getAttribute('aria-busy')).toBe('false');
+        expect(screen.getByText('Package imported')).toBeTruthy();
+        expect(screen.getByText('1 sample · 1 Wave Data')).toBeTruthy();
+
+        await fireEvent.keyDown(dialog, { key: 'Escape' });
+        expect(oncancel).toHaveBeenCalledOnce();
+    });
 });

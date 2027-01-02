@@ -11,6 +11,8 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_fs::FsExt;
 
 use crate::desktop_preferences::DesktopPreferencesStore;
+use crate::file_manager_reveal::{ExportRevealStore, RevealKind, SavedLocalExport};
+use crate::local_directory_exports::resolve_starting_directory;
 use crate::{file_publication, remote_settings, retained_download, server_sidecar};
 
 const MAX_RETAINED_PACKAGE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
@@ -227,7 +229,7 @@ pub(crate) async fn select_local_package_destination(
         .ok_or_else(|| "the suggested package filename has an unsupported extension".to_owned())?
         .to_owned();
     let picker_extension = expected_extension.clone();
-    let starting_directory = match preferences.lock() {
+    let remembered_directory = match preferences.lock() {
         Ok(preferences) => preferences.package_export_directory(),
         Err(_) => {
             log::warn!("axkdeck settings state is unavailable; using the platform save location");
@@ -235,6 +237,11 @@ pub(crate) async fn select_local_package_destination(
         }
     };
     let selected = tauri::async_runtime::spawn_blocking(move || {
+        let starting_directory = resolve_starting_directory(
+            remembered_directory,
+            app.path().download_dir().ok(),
+            app.path().home_dir().ok(),
+        );
         let mut dialog = app
             .dialog()
             .file()
@@ -303,7 +310,7 @@ pub(crate) async fn select_local_media_destination(
         .ok_or_else(|| "the suggested media filename has an unsupported extension".to_owned())?
         .to_owned();
     let picker_extension = expected_extension.clone();
-    let starting_directory = match preferences.lock() {
+    let remembered_directory = match preferences.lock() {
         Ok(preferences) => preferences.media_export_directory(),
         Err(_) => {
             log::warn!("axkdeck settings state is unavailable; using the platform save location");
@@ -311,6 +318,11 @@ pub(crate) async fn select_local_media_destination(
         }
     };
     let selected = tauri::async_runtime::spawn_blocking(move || {
+        let starting_directory = resolve_starting_directory(
+            remembered_directory,
+            app.path().download_dir().ok(),
+            app.path().home_dir().ok(),
+        );
         let mut dialog = app
             .dialog()
             .file()
@@ -469,8 +481,9 @@ pub(crate) async fn save_retained_package(
     content_path: String,
     expected_size: u64,
     candidates: State<'_, Mutex<PackageSaveCandidateStore>>,
+    reveals: State<'_, Mutex<ExportRevealStore>>,
     connections: State<'_, remote_settings::ServerConnectionState>,
-) -> Result<(), String> {
+) -> Result<SavedLocalExport, String> {
     let destination = candidates
         .lock()
         .map_err(|_| "package destination state is unavailable".to_owned())?
@@ -479,6 +492,11 @@ pub(crate) async fn save_retained_package(
         .filter(|(_, created)| created.elapsed() < Duration::from_secs(300))
         .map(|(path, _)| path)
         .ok_or_else(|| "package destination expired; choose it again".to_owned())?;
+    let published_destination = destination.clone();
+    let filename = destination
+        .file_name()
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "package".to_owned());
     let connections = connections.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let connection = connections
@@ -487,7 +505,17 @@ pub(crate) async fn save_retained_package(
         download_retained_file(connection, destination, content_path, expected_size)
     })
     .await
-    .map_err(|error| format!("save package worker failed: {error}"))?
+    .map_err(|error| format!("save package worker failed: {error}"))??;
+    log::info!(
+        "published package export '{}' ({} bytes)",
+        filename,
+        expected_size
+    );
+    let reveal_token = reveals
+        .lock()
+        .map_err(|_| "export location state is unavailable".to_owned())?
+        .register(published_destination, RevealKind::File)?;
+    Ok(SavedLocalExport { reveal_token })
 }
 
 #[tauri::command]
@@ -496,8 +524,9 @@ pub(crate) async fn save_retained_media(
     content_path: String,
     expected_size: u64,
     candidates: State<'_, Mutex<PackageSaveCandidateStore>>,
+    reveals: State<'_, Mutex<ExportRevealStore>>,
     connections: State<'_, remote_settings::ServerConnectionState>,
-) -> Result<(), String> {
+) -> Result<SavedLocalExport, String> {
     let destination = candidates
         .lock()
         .map_err(|_| "media destination state is unavailable".to_owned())?
@@ -506,6 +535,11 @@ pub(crate) async fn save_retained_media(
         .filter(|(_, created)| created.elapsed() < Duration::from_secs(300))
         .map(|(path, _)| path)
         .ok_or_else(|| "media destination expired; choose it again".to_owned())?;
+    let published_destination = destination.clone();
+    let filename = destination
+        .file_name()
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "media".to_owned());
     let connections = connections.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let connection = connections
@@ -514,5 +548,15 @@ pub(crate) async fn save_retained_media(
         download_retained_file(connection, destination, content_path, expected_size)
     })
     .await
-    .map_err(|error| format!("save media image worker failed: {error}"))?
+    .map_err(|error| format!("save media image worker failed: {error}"))??;
+    log::info!(
+        "published media export '{}' ({} bytes)",
+        filename,
+        expected_size
+    );
+    let reveal_token = reveals
+        .lock()
+        .map_err(|_| "export location state is unavailable".to_owned())?
+        .register(published_destination, RevealKind::File)?;
+    Ok(SavedLocalExport { reveal_token })
 }

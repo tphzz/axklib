@@ -17,7 +17,10 @@
     import DiskImportSettings from './DiskImportSettings.svelte';
     import ImportCapacityDetails from './ImportCapacityDetails.svelte';
     import ImportReviewLayout from './ImportReviewLayout.svelte';
+    import ExportCompletionPanel from './ExportCompletionPanel.svelte';
+    import ExportProgressBar from './ExportProgressBar.svelte';
     import type { ImportCompletion } from '../../features/import/importCompletion.svelte';
+    import { focusDialogCompletionCta } from '../../features/import/importCompletionSummary';
 
     let {
         request,
@@ -75,9 +78,16 @@
             });
         }
     });
+    const isDone = $derived(completion.isDone);
     const busy = $derived(
-        completion.locked ||
-            ['opening-target', 'uploading', 'discovering', 'inspecting', 'importing'].includes(request.status),
+        !isDone &&
+            (completion.locked ||
+                ['opening-target', 'uploading', 'discovering', 'inspecting', 'importing'].includes(request.status)),
+    );
+    const ariaBusy = $derived(
+        completion.busy ||
+            ['opening-target', 'uploading', 'discovering', 'inspecting'].includes(request.status) ||
+            (request.status === 'importing' && completion.phase === 'idle'),
     );
     const report = $derived(request.plan?.report);
     const sourceObjects = $derived(request.sourceObjects ?? report?.sourceObjects ?? []);
@@ -102,7 +112,7 @@
     let rememberedImage: string | undefined;
     const canDismiss = $derived(
         completion.canDismiss &&
-            (request.status !== 'importing' || ['warnings', 'refresh-failed'].includes(completion.phase)),
+            (request.status !== 'importing' || ['completed', 'warnings', 'refresh-failed'].includes(completion.phase)),
     );
     function existingVolume(index: number) {
         if (rememberedImage !== request.destinationName) {
@@ -132,6 +142,9 @@
             volumeName: mode === 'create' ? newName : (existing?.volumeName ?? ''),
         });
     }
+    $effect(() => {
+        if (isDone) focusDialogCompletionCta(shell);
+    });
 </script>
 
 <div class="dialog-backdrop dialog-backdrop-raised" role="presentation">
@@ -140,6 +153,8 @@
         role="dialog"
         aria-modal="true"
         aria-label={title}
+        aria-busy={ariaBusy}
+        tabindex="-1"
         bind:this={shell}
         use:modal={{
             onescape: () => {
@@ -153,200 +168,224 @@
                 ><Icon name="close" size={15} /></button
             >
         </header>
-        <div class="disk-import-body">
-            {#if request.documentSource}
-                <ConversionImageDestination
-                    {sourceLabel}
-                    source={request.sourceName}
-                    profile={request.destinationProfile ?? report?.profileId}
-                    targetLabel={request.targetLabel}
-                    destination={request.destinationName}
-                    disabled={busy}
-                    {onbrowse}
+        <div class="disk-import-body" class:is-completed={isDone}>
+            {#if isDone}
+                <ExportCompletionPanel
+                    completion={completion.displaySummary}
+                    warningsLabel="Import warnings"
+                    warningDetailsLabel="Import warning details"
                 />
             {:else}
-                <ImportSourceHeader
-                    label={sourceLabel}
-                    summary={`${request.members.length} ${request.members.length === 1 ? 'disk' : 'disks'}${report ? ` · ${report.actionCount} planned objects` : ''}`}
-                    members={request.members.map((member) => ({
-                        id: member.id,
-                        name: member.sourceName,
-                        autoAdded: member.origin === 'AUTO_ADDED',
-                    }))}
-                    disabled={busy}
-                    {onremove}
-                >
-                    {#snippet actions()}
-                        <DiskSourcePicker
-                            disabled={busy}
-                            {onadd}
-                            onerror={(message) => {
-                                request.error = message;
-                            }}
-                        />
-                    {/snippet}
-                </ImportSourceHeader>
-            {/if}
-            {#snippet capacityControl()}
-                <ImportCapacityControl
-                    compact
-                    showSummary={false}
-                    review={completion.capacity}
-                    disabled={busy}
-                    onchange={onprepare}
-                />
-            {/snippet}
-            <DiskImportSettings>
-                {#key request.destinationName}
-                    <ImportDestinationChooser
-                        compact
-                        placement
-                        mode={creating ? 'create' : 'existing'}
-                        {partitionIndex}
-                        volumeName={request.target?.volumeName ?? ''}
-                        partitions={destinations.partitions}
-                        volumes={destinations.volumes}
-                        disabled={completion.locked ||
-                            request.status === 'importing' ||
-                            request.status === 'opening-target' ||
-                            (!!request.documentSource && !request.destinationName)}
-                        unavailableModes={{
-                            create: partitionIndex === null ? 'Choose a partition first' : undefined,
-                            existing: partitionVolumes.length ? undefined : 'No existing volumes in this partition',
-                        }}
-                        nameError={creating ? error : ''}
-                        onmode={chooseMode}
-                        onname={(value) => {
-                            if (partitionIndex === null) return;
-                            editedName = { destination: request.destinationName, value };
-                            ontarget({ kind: 'CREATE_VOLUME', partitionIndex, volumeName: value }, true);
-                        }}
-                        onvolume={(index, volumeName) => {
-                            if (index !== null)
-                                ontarget({ kind: 'EXISTING_VOLUME', partitionIndex: index, volumeName });
-                        }}
-                        onpartition={choosePartition}
+                {#if request.status === 'importing' && completion.busy}
+                    <ExportProgressBar
+                        phaseLabel={completion.progressLabel || 'Importing conversion'}
+                        percent={completion.progressPercent}
+                        announcePhase={false}
                     />
-                {/key}
-                {#if !creating || !error}<small class="placement-note"
-                        >{!creating
-                            ? 'Existing objects are kept.'
-                            : partitionVolumes.length
-                              ? 'Existing volumes are kept.'
-                              : 'No existing volumes in this partition.'}</small
-                    >{/if}
-            </DiskImportSettings>
-            <div class="mode-controls">
-                <div class="mode-option">
-                    <span class="mode-label">Import mode</span>
-                    <div
-                        class="dialog-segmented-control dialog-segmented-control--compact conversion-mode"
-                        role="group"
-                        aria-label="Import content"
+                {:else if request.status === 'uploading'}
+                    <ExportProgressBar
+                        phaseLabel="Uploading disk images"
+                        percent={Math.round(request.progress * 100)}
+                        announcePhase={false}
+                    />
+                {/if}
+                {#if request.documentSource}
+                    <ConversionImageDestination
+                        {sourceLabel}
+                        source={request.sourceName}
+                        profile={request.destinationProfile ?? report?.profileId}
+                        targetLabel={request.targetLabel}
+                        destination={request.destinationName}
+                        disabled={busy}
+                        {onbrowse}
+                    />
+                {:else}
+                    <ImportSourceHeader
+                        label={sourceLabel}
+                        summary={`${request.members.length} ${request.members.length === 1 ? 'disk' : 'disks'}${report ? ` · ${report.actionCount} planned objects` : ''}`}
+                        members={request.members.map((member) => ({
+                            id: member.id,
+                            name: member.sourceName,
+                            autoAdded: member.origin === 'AUTO_ADDED',
+                        }))}
+                        disabled={busy}
+                        {onremove}
                     >
-                        <button
-                            disabled={busy}
-                            aria-pressed={request.importMode === 'HIERARCHY'}
-                            onclick={() => onmode('HIERARCHY')}>Programs and samples</button
+                        {#snippet actions()}
+                            <DiskSourcePicker
+                                disabled={busy}
+                                {onadd}
+                                onerror={(message) => {
+                                    request.error = message;
+                                }}
+                            />
+                        {/snippet}
+                    </ImportSourceHeader>
+                {/if}
+                {#snippet capacityControl()}
+                    <ImportCapacityControl
+                        compact
+                        showSummary={false}
+                        review={completion.capacity}
+                        disabled={busy}
+                        onchange={onprepare}
+                    />
+                {/snippet}
+                <DiskImportSettings>
+                    {#key request.destinationName}
+                        <ImportDestinationChooser
+                            compact
+                            placement
+                            mode={creating ? 'create' : 'existing'}
+                            {partitionIndex}
+                            volumeName={request.target?.volumeName ?? ''}
+                            partitions={destinations.partitions}
+                            volumes={destinations.volumes}
+                            disabled={completion.locked ||
+                                request.status === 'importing' ||
+                                request.status === 'opening-target' ||
+                                (!!request.documentSource && !request.destinationName)}
+                            unavailableModes={{
+                                create: partitionIndex === null ? 'Choose a partition first' : undefined,
+                                existing: partitionVolumes.length ? undefined : 'No existing volumes in this partition',
+                            }}
+                            nameError={creating ? error : ''}
+                            onmode={chooseMode}
+                            onname={(value) => {
+                                if (partitionIndex === null) return;
+                                editedName = { destination: request.destinationName, value };
+                                ontarget({ kind: 'CREATE_VOLUME', partitionIndex, volumeName: value }, true);
+                            }}
+                            onvolume={(index, volumeName) => {
+                                if (index !== null)
+                                    ontarget({ kind: 'EXISTING_VOLUME', partitionIndex: index, volumeName });
+                            }}
+                            onpartition={choosePartition}
+                        />
+                    {/key}
+                    {#if !creating || !error}<small class="placement-note"
+                            >{!creating
+                                ? 'Existing objects are kept.'
+                                : partitionVolumes.length
+                                  ? 'Existing volumes are kept.'
+                                  : 'No existing volumes in this partition.'}</small
+                        >{/if}
+                </DiskImportSettings>
+                <div class="mode-controls">
+                    <div class="mode-option">
+                        <span class="mode-label">Import mode</span>
+                        <div
+                            class="dialog-segmented-control dialog-segmented-control--compact conversion-mode"
+                            role="group"
+                            aria-label="Import content"
                         >
-                        <button
-                            disabled={busy}
-                            aria-pressed={request.importMode === 'WAVE_DATA_ONLY'}
-                            onclick={() => onmode('WAVE_DATA_ONLY')}>Wave Data only</button
-                        >
+                            <button
+                                disabled={busy}
+                                aria-pressed={request.importMode === 'HIERARCHY'}
+                                onclick={() => onmode('HIERARCHY')}>Programs and samples</button
+                            >
+                            <button
+                                disabled={busy}
+                                aria-pressed={request.importMode === 'WAVE_DATA_ONLY'}
+                                onclick={() => onmode('WAVE_DATA_ONLY')}>Wave Data only</button
+                            >
+                        </div>
                     </div>
+                    <div class="mode-option">
+                        <span class="mode-label fidelity-label">Fidelity</span>
+                        <div
+                            class="dialog-segmented-control dialog-segmented-control--compact"
+                            role="group"
+                            aria-label="Conversion fidelity"
+                        >
+                            <button
+                                disabled={busy}
+                                aria-pressed={request.fidelity === 'BEST'}
+                                onclick={() => onfidelity('BEST')}>Best</button
+                            >
+                            <button
+                                disabled={busy}
+                                aria-pressed={request.fidelity === 'STRICT'}
+                                onclick={() => onfidelity('STRICT')}>Strict</button
+                            >
+                        </div>
+                    </div>
+                    <div class="target-model">{@render capacityControl()}</div>
                 </div>
-                <div class="mode-option">
-                    <span class="mode-label fidelity-label">Fidelity</span>
-                    <div
-                        class="dialog-segmented-control dialog-segmented-control--compact"
-                        role="group"
-                        aria-label="Conversion fidelity"
+                {#snippet capacityDetails()}<ImportCapacityDetails
+                        review={completion.capacity}
+                        admission={report?.capacity}
+                        pending={['uploading', 'discovering', 'inspecting'].includes(request.status)}
+                    />{/snippet}
+                {#snippet capacity()}
+                    {#if request.documentSource && report}
+                        <details class="capacity-disclosure" open={report.capacity?.allowed === false}>
+                            <summary
+                                >Sampler capacity <span
+                                    >{report.capacity
+                                        ? report.capacity.allowed
+                                            ? 'Fits'
+                                            : 'Does not fit'
+                                        : 'Not checked'}</span
+                                ></summary
+                            >
+                            {@render capacityDetails()}
+                        </details>
+                    {:else}{@render capacityDetails()}{/if}
+                {/snippet}
+                {#snippet feedback()}
+                    {#if request.discovery.error}<div class="discovery-recovery">
+                            <p class="dialog-error" role="alert">
+                                {request.discovery.message}
+                                {request.discovery.error}
+                            </p>
+                            <button class="secondary-button" disabled={busy} onclick={onprepare}>Retry</button>
+                        </div>{/if}
+                    {#if request.error}<p class="dialog-error" role="alert">{request.error}</p>{/if}
+                    {#each completion.warnings as warning}<p class="package-warning">{warning}</p>{/each}
+                {/snippet}
+                {#snippet sourceSelection()}<ConversionSourceList
+                        objects={sourceObjects}
+                        selected={request.sourceObjectIds}
+                        onchange={(ids) => onsources?.(ids)}
+                        disabled={completion.locked ||
+                            !request.target ||
+                            !onsources ||
+                            ['importing', 'opening-target'].includes(request.status)}
+                    />{/snippet}
+                {#if report || sourceObjects.length}
+                    <ConversionReport
+                        sourceSelection={sourceObjects.length && onsources ? sourceSelection : undefined}
+                        sourceSummary={`${request.sourceObjectIds?.length ?? sourceObjects.filter((o) => o.selectable).length} selected`}
+                        report={report ?? null}
+                        bind:active
+                        bind:acknowledged={request.acknowledgedIssueIds}
+                        disabled={busy}
+                        {capacity}
+                        {feedback}
+                        feedbackNotice={completion.warnings.length
+                            ? `${completion.warnings.length} ${completion.warnings.length === 1 ? 'warning' : 'warnings'}`
+                            : request.error || request.discovery.error
+                              ? '1 issue'
+                              : ''}
+                    />
+                {:else}
+                    <ImportReviewLayout
+                        bind:active
+                        reviewNotice={request.error || request.discovery.error ? '1 issue' : ''}
                     >
-                        <button
-                            disabled={busy}
-                            aria-pressed={request.fidelity === 'BEST'}
-                            onclick={() => onfidelity('BEST')}>Best</button
-                        >
-                        <button
-                            disabled={busy}
-                            aria-pressed={request.fidelity === 'STRICT'}
-                            onclick={() => onfidelity('STRICT')}>Strict</button
-                        >
-                    </div>
-                </div>
-                <div class="target-model">{@render capacityControl()}</div>
-            </div>
-            {#snippet capacityDetails()}<ImportCapacityDetails
-                    review={completion.capacity}
-                    admission={report?.capacity}
-                    pending={['uploading', 'discovering', 'inspecting'].includes(request.status)}
-                />{/snippet}
-            {#snippet capacity()}
-                {#if request.documentSource && report}
-                    <details class="capacity-disclosure" open={report.capacity?.allowed === false}>
-                        <summary
-                            >Sampler capacity <span
-                                >{report.capacity
-                                    ? report.capacity.allowed
-                                        ? 'Fits'
-                                        : 'Does not fit'
-                                    : 'Not checked'}</span
-                            ></summary
-                        >
-                        {@render capacityDetails()}
-                    </details>
-                {:else}{@render capacityDetails()}{/if}
-            {/snippet}
-            {#snippet feedback()}
-                {#if request.discovery.error}<div class="discovery-recovery">
-                        <p class="dialog-error" role="alert">{request.discovery.message} {request.discovery.error}</p>
-                        <button class="secondary-button" disabled={busy} onclick={onprepare}>Retry</button>
-                    </div>{/if}
-                {#if request.error}<p class="dialog-error" role="alert">{request.error}</p>{/if}
-                {#each completion.warnings as warning}<p class="package-warning">{warning}</p>{/each}
-            {/snippet}
-            {#snippet sourceSelection()}<ConversionSourceList
-                    objects={sourceObjects}
-                    selected={request.sourceObjectIds}
-                    onchange={(ids) => onsources?.(ids)}
-                    disabled={completion.locked ||
-                        !request.target ||
-                        !onsources ||
-                        ['importing', 'opening-target'].includes(request.status)}
-                />{/snippet}
-            {#if report || sourceObjects.length}
-                <ConversionReport
-                    sourceSelection={sourceObjects.length && onsources ? sourceSelection : undefined}
-                    sourceSummary={`${request.sourceObjectIds?.length ?? sourceObjects.filter((o) => o.selectable).length} selected`}
-                    report={report ?? null}
-                    bind:active
-                    bind:acknowledged={request.acknowledgedIssueIds}
-                    disabled={busy}
-                    {capacity}
-                    {feedback}
-                    feedbackNotice={completion.warnings.length
-                        ? `${completion.warnings.length} ${completion.warnings.length === 1 ? 'warning' : 'warnings'}`
-                        : request.error || request.discovery.error
-                          ? '1 issue'
-                          : ''}
-                />
-            {:else}
-                <ImportReviewLayout
-                    bind:active
-                    reviewNotice={request.error || request.discovery.error ? '1 issue' : ''}
-                >
-                    {#snippet contents()}<p class="empty-report">
-                            {request.status === 'uploading'
-                                ? 'Uploading disk images'
-                                : request.status === 'discovering'
-                                  ? 'Looking for companion disks...'
-                                  : request.status === 'inspecting'
-                                    ? 'Preparing conversion'
-                                    : 'No prepared conversion'}
-                        </p>{/snippet}
-                    {#snippet review()}{@render feedback()}{@render capacity()}{/snippet}
-                </ImportReviewLayout>
+                        {#snippet contents()}<p class="empty-report">
+                                {request.status === 'uploading'
+                                    ? 'Uploading disk images'
+                                    : request.status === 'discovering'
+                                      ? 'Looking for companion disks...'
+                                      : request.status === 'inspecting'
+                                        ? 'Preparing conversion'
+                                        : 'No prepared conversion'}
+                            </p>{/snippet}
+                        {#snippet review()}{@render feedback()}{@render capacity()}{/snippet}
+                    </ImportReviewLayout>
+                {/if}
             {/if}
         </div>
         <footer class="dialog-footer">
@@ -376,33 +415,37 @@
                                 : 'Choose a destination')}</span
             >
             <div class="dialog-footer-actions">
-                <button class="secondary-button" disabled={!canDismiss} onclick={oncancel}
-                    >{completion.phase === 'warnings'
-                        ? 'Done'
-                        : completion.phase === 'refresh-failed'
-                          ? 'Close'
-                          : 'Cancel'}</button
-                >
-                {#if ['unconfirmed', 'checking', 'refresh-failed', 'refreshing'].includes(completion.phase)}
-                    <button
-                        class="primary-button"
-                        disabled={completion.busy || (completion.phase === 'unconfirmed' && !completion.canCheck)}
-                        onclick={onrecover}
-                        >{['unconfirmed', 'checking'].includes(completion.phase) ? 'Check status' : 'Refresh'}</button
+                {#if isDone}
+                    <button class="primary-button" type="button" data-dialog-initial-focus="" onclick={oncancel}
+                        >Done</button
                     >
-                {:else if completion.phase !== 'warnings'}
-                    {#if !request.plan && request.sourceObjectIds?.length !== 0 && request.status === 'ready' && !request.discovery.error && (request.members.length || request.documentSource)}<button
-                            class="secondary-button"
-                            disabled={busy}
-                            onclick={onprepare}>Prepare again</button
-                        >{/if}
-                    <button class="primary-button" disabled={!canConfirm} onclick={onconfirm}
-                        >{creating
-                            ? 'Create volume and import'
-                            : request.documentSource
-                              ? 'Add to volume'
-                              : 'Import'}</button
+                {:else}
+                    <button class="secondary-button" disabled={!canDismiss} onclick={oncancel}
+                        >{completion.phase === 'refresh-failed' ? 'Close' : 'Cancel'}</button
                     >
+                    {#if ['unconfirmed', 'checking', 'refresh-failed', 'refreshing'].includes(completion.phase)}
+                        <button
+                            class="primary-button"
+                            disabled={completion.busy || (completion.phase === 'unconfirmed' && !completion.canCheck)}
+                            onclick={onrecover}
+                            >{['unconfirmed', 'checking'].includes(completion.phase)
+                                ? 'Check status'
+                                : 'Refresh'}</button
+                        >
+                    {:else}
+                        {#if !request.plan && request.sourceObjectIds?.length !== 0 && request.status === 'ready' && !request.discovery.error && (request.members.length || request.documentSource)}<button
+                                class="secondary-button"
+                                disabled={busy}
+                                onclick={onprepare}>Prepare again</button
+                            >{/if}
+                        <button class="primary-button" disabled={!canConfirm} onclick={onconfirm}
+                            >{creating
+                                ? 'Create volume and import'
+                                : request.documentSource
+                                  ? 'Add to volume'
+                                  : 'Import'}</button
+                        >
+                    {/if}
                 {/if}
             </div>
         </footer>
@@ -427,6 +470,9 @@
         gap: 4px;
         min-height: 0;
         padding: 12px;
+    }
+    .disk-import-body.is-completed {
+        overflow-y: auto;
     }
     .mode-controls {
         display: flex;

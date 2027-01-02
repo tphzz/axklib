@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -10,6 +9,7 @@ use serde_json::Value;
 use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::file_manager_reveal::{RevealKind, open_in_file_manager};
 use crate::local_packages::candidate_id;
 use crate::{remote_settings, server_sidecar};
 
@@ -512,49 +512,7 @@ pub(crate) fn reveal_local_device_backup_file(
         .lock()
         .map_err(|_| "device imaging selection state is unavailable".to_owned())?
         .peek_reveal_file(&reveal_token)?;
-    if !target.exists() {
-        return Err("backup file no longer exists at its saved location".to_owned());
-    }
-    let mut command = {
-        #[cfg(target_os = "windows")]
-        {
-            use std::os::windows::process::CommandExt;
-            let raw = target
-                .to_str()
-                .ok_or_else(|| "backup path is not valid UTF-8".to_owned())?;
-            if raw.contains('"') {
-                return Err("backup path cannot be passed safely to Explorer".to_owned());
-            }
-            let mut cmd = Command::new("explorer.exe");
-            cmd.raw_arg(format!("/select,\"{raw}\""));
-            cmd
-        }
-        #[cfg(target_os = "macos")]
-        {
-            let mut cmd = Command::new("/usr/bin/open");
-            cmd.arg("-R").arg(&target);
-            cmd
-        }
-        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-        {
-            let parent = target.parent().unwrap_or(target.as_path());
-            let mut cmd = Command::new("xdg-open");
-            cmd.arg(parent);
-            cmd
-        }
-    };
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|error| format!("reveal backup file in file manager: {error}"))?;
-    let _ = std::thread::Builder::new()
-        .name("device-backup-reveal-reaper".to_owned())
-        .spawn(move || {
-            let _ = child.wait();
-        });
-    Ok(())
+    open_in_file_manager(&target, RevealKind::File)
 }
 
 #[cfg(test)]

@@ -1,8 +1,8 @@
 <script lang="ts">
     import { tick } from 'svelte';
     import { importCapacityGroups } from '../importCapacity';
-    import ImportCapacityIssues from './ImportCapacityIssues.svelte';
     import type { ImportCompletion } from '../../features/import/importCompletion.svelte';
+    import { focusDialogCompletionCta } from '../../features/import/importCompletionSummary';
     import {
         batchSelectionPlanKey,
         compiledSelectionExceedsLimit,
@@ -24,16 +24,16 @@
     import { modal } from '../modal';
     import type { ImageSessionPackageImportPlan, PackageOpaqueSequenceDecision } from '../transport';
     import ConvertWithMossStagedHeader from './ConvertWithMossStagedHeader.svelte';
+    import ExportCompletionPanel from './ExportCompletionPanel.svelte';
+    import ExportProgressBar from './ExportProgressBar.svelte';
     import Icon from './Icon.svelte';
     import ImportSourceChoice from './ImportSourceChoice.svelte';
-    import PackageBatchConflictControls from './PackageBatchConflictControls.svelte';
-    import PackageBatchConflictsCard from './PackageBatchConflictsCard.svelte';
     import PackageBatchDestinationChooser from './PackageBatchDestinationChooser.svelte';
     import PackageBatchErrorCallout from './PackageBatchErrorCallout.svelte';
     import ImportCapacityControl from './ImportCapacityControl.svelte';
     import PackageBatchFilterBar from './PackageBatchFilterBar.svelte';
     import PackageBatchItemsTable from './PackageBatchItemsTable.svelte';
-    import PackageBatchSequenceDecisions from './PackageBatchSequenceDecisions.svelte';
+    import PackageBatchResultsSection from './PackageBatchResultsSection.svelte';
     import {
         formatBatchSummaryDetail,
         isBatchRecoveryPhase,
@@ -150,11 +150,19 @@
         oncancel,
         onconfirm,
     }: Props = $props();
+    let dialogEl = $state<HTMLDivElement>();
     let batchPackageContent = $state<HTMLDivElement>();
     let batchResultsScroll = $state<HTMLDivElement>();
 
-    const busy = $derived(status === 'loading' || status === 'planning' || status === 'applying');
-    const locked = $derived(completion.phase !== 'refresh-failed' && (completion.locked || status === 'applying'));
+    const isDone = $derived(completion.isDone);
+    const busy = $derived(!isDone && (status === 'loading' || status === 'planning' || status === 'applying'));
+    const ariaBusy = $derived(
+        completion.busy ||
+            status === 'loading' ||
+            status === 'planning' ||
+            (status === 'applying' && completion.phase === 'idle'),
+    );
+    const locked = $derived(!completion.canDismiss || (status === 'applying' && completion.phase === 'idle'));
     const changeSources = $derived(items.some((item) => item.localPath !== null) ? onchooselocal : onchooseworkspace);
     const selectedItems = $derived(items.filter((item) => item.selected));
     const selectedCount = $derived(selectedItems.length);
@@ -257,7 +265,7 @@
     );
     const showResults = $derived(Boolean(calloutState) || hasScrollableResults);
     const showPinnedResults = $derived(
-        !(items.length === 0 && status === 'choosing') && status !== 'loading' && showResults,
+        !isDone && !(items.length === 0 && status === 'choosing') && status !== 'loading' && showResults,
     );
     const footerState = $derived(
         resolveBatchFooterState({
@@ -301,14 +309,20 @@
         if (tableRows) tableRows.scrollTop = 0;
         if (batchResultsScroll) batchResultsScroll.scrollTop = 0;
     }
+    $effect(() => {
+        if (isDone) focusDialogCompletionCta(dialogEl);
+    });
 </script>
 
 <div class="dialog-backdrop" role="presentation">
     <div
+        bind:this={dialogEl}
         class="dialog-shell dialog-shell-wide batch-package-dialog"
         role="dialog"
         aria-modal="true"
         aria-labelledby="batch-package-title"
+        aria-busy={ariaBusy}
+        tabindex="-1"
         use:modal={{ onescape: locked ? undefined : oncancel }}
     >
         <header class="dialog-header">
@@ -321,8 +335,19 @@
             >
         </header>
 
-        <div class="batch-package-content" class:has-results={showPinnedResults} bind:this={batchPackageContent}>
-            {#if items.length === 0 && status === 'choosing'}
+        <div
+            class="batch-package-content"
+            class:has-results={showPinnedResults}
+            class:is-completed={isDone}
+            bind:this={batchPackageContent}
+        >
+            {#if isDone}
+                <ExportCompletionPanel
+                    completion={completion.displaySummary}
+                    warningsLabel="Import warnings"
+                    warningDetailsLabel="Import warning details"
+                />
+            {:else if items.length === 0 && status === 'choosing'}
                 <div class="batch-choosing-body">
                     <ImportSourceChoice
                         label="Package sources"
@@ -343,12 +368,22 @@
                     {/if}
                 </div>
             {:else if status === 'loading'}
-                <section class="batch-progress" aria-live="polite">
-                    <strong>Preparing packages</strong>
-                    <progress value={Math.max(completedFiles, progress)} max={Math.max(1, totalFiles)}></progress>
-                    <small>{completedFiles} of {totalFiles} files inspected</small>
+                <section class="batch-progress">
+                    <ExportProgressBar
+                        phaseLabel="Preparing packages"
+                        percent={Math.round((Math.max(completedFiles, progress) / Math.max(1, totalFiles)) * 100)}
+                        detailLabel={`${completedFiles} of ${totalFiles} files inspected`}
+                        announcePhase={false}
+                    />
                 </section>
             {:else}
+                {#if status === 'applying' && completion.busy}
+                    <ExportProgressBar
+                        phaseLabel={completion.progressLabel || 'Importing packages'}
+                        percent={completion.progressPercent}
+                        announcePhase={false}
+                    />
+                {/if}
                 {#if stagedConvertWithMossOrigin}
                     <ConvertWithMossStagedHeader
                         origin={stagedConvertWithMossOrigin}
@@ -431,52 +466,24 @@
         </div>
 
         {#if showPinnedResults}
-            <section class="batch-results" class:has-callout={Boolean(calloutState)} aria-label="Import results">
-                {#if calloutState}
-                    <PackageBatchErrorCallout
-                        variant={calloutState.variant}
-                        message={calloutState.message}
-                        canCheck={completion.canCheck}
-                    />
-                {/if}
-                {#if hasScrollableResults}
-                    <!-- svelte-ignore a11y_no_noninteractive_tabindex (Bounded scrollable results area must be keyboard scrollable.) -->
-                    <div
-                        class="batch-results-scroll"
-                        tabindex="0"
-                        aria-label="Import details"
-                        bind:this={batchResultsScroll}
-                    >
-                        <ImportCapacityIssues groups={capacityGroups} />
-                        {#if displayPlan?.opaqueSequences.length}
-                            <PackageBatchSequenceDecisions
-                                sequences={displayPlan.opaqueSequences}
-                                {conflictItems}
-                                {opaqueSequenceActions}
-                                {busy}
-                                {onopaquesequenceaction}
-                            />
-                        {/if}
-
-                        {#if displayPlan}
-                            <PackageBatchConflictControls
-                                items={conflictItems}
-                                plan={displayPlan}
-                                {renames}
-                                {programSlots}
-                                disabled={busy}
-                                {onrename}
-                                {onprogramslot}
-                                {onprogramstart}
-                            />
-                        {/if}
-
-                        {#if visibleConflicts.length > 0}
-                            <PackageBatchConflictsCard conflicts={visibleConflicts} {conflictItems} />
-                        {/if}
-                    </div>
-                {/if}
-            </section>
+            <PackageBatchResultsSection
+                {calloutState}
+                canCheck={completion.canCheck}
+                {hasScrollableResults}
+                {capacityGroups}
+                {displayPlan}
+                {conflictItems}
+                {visibleConflicts}
+                {renames}
+                {programSlots}
+                {opaqueSequenceActions}
+                {busy}
+                bind:scrollContainer={batchResultsScroll}
+                {onrename}
+                {onprogramslot}
+                {onprogramstart}
+                {onopaquesequenceaction}
+            />
         {/if}
 
         <footer class="dialog-footer">
@@ -494,38 +501,46 @@
                 <span class="batch-footer-status-text">{footerState.text}</span>
             </p>
             <div class="dialog-footer-actions">
-                <button class="secondary-button" type="button" disabled={locked} onclick={oncancel}
-                    >{completion.phase === 'refresh-failed' ? 'Close' : 'Cancel'}</button
-                >
-                {#if isBatchRecoveryPhase(completion.phase)}
-                    <button
-                        class="primary-button"
-                        type="button"
-                        disabled={completion.busy || (completion.phase === 'unconfirmed' && !completion.canCheck)}
-                        onclick={onrecover}
-                        >{['unconfirmed', 'checking'].includes(completion.phase) ? 'Check status' : 'Refresh'}</button
+                {#if isDone}
+                    <button class="primary-button" type="button" data-dialog-initial-focus="" onclick={oncancel}
+                        >Done</button
                     >
-                {:else if items.length > 0}
-                    {#if needsReview}
+                {:else}
+                    <button class="secondary-button" type="button" disabled={locked} onclick={oncancel}
+                        >{completion.phase === 'refresh-failed' ? 'Close' : 'Cancel'}</button
+                    >
+                    {#if isBatchRecoveryPhase(completion.phase)}
                         <button
                             class="primary-button"
                             type="button"
-                            data-dialog-initial-focus={stagedConvertWithMossOrigin && selectedCount > 0
-                                ? ''
-                                : undefined}
-                            disabled={busy || selectedCount === 0 || compiledSelectionTooLarge}
-                            onclick={() => void replanAndRevealSummary()}>Review to proceed</button
+                            disabled={completion.busy || (completion.phase === 'unconfirmed' && !completion.canCheck)}
+                            onclick={onrecover}
+                            >{['unconfirmed', 'checking'].includes(completion.phase)
+                                ? 'Check status'
+                                : 'Refresh'}</button
                         >
-                    {:else}
-                        <button
-                            class="primary-button"
-                            type="button"
-                            data-dialog-initial-focus={stagedConvertWithMossOrigin ? '' : undefined}
-                            disabled={!canImport}
-                            onclick={onconfirm}
-                        >
-                            Import
-                        </button>
+                    {:else if items.length > 0}
+                        {#if needsReview}
+                            <button
+                                class="primary-button"
+                                type="button"
+                                data-dialog-initial-focus={stagedConvertWithMossOrigin && selectedCount > 0
+                                    ? ''
+                                    : undefined}
+                                disabled={busy || selectedCount === 0 || compiledSelectionTooLarge}
+                                onclick={() => void replanAndRevealSummary()}>Review to proceed</button
+                            >
+                        {:else}
+                            <button
+                                class="primary-button"
+                                type="button"
+                                data-dialog-initial-focus={stagedConvertWithMossOrigin ? '' : undefined}
+                                disabled={!canImport}
+                                onclick={onconfirm}
+                            >
+                                Import
+                            </button>
+                        {/if}
                     {/if}
                 {/if}
             </div>
@@ -549,7 +564,8 @@
         padding: 8px 12px;
     }
 
-    .batch-package-content.has-results {
+    .batch-package-content.has-results,
+    .batch-package-content.is-completed {
         overflow-y: auto;
     }
 
@@ -557,24 +573,14 @@
         min-height: 156px;
     }
 
-    .batch-progress,
+    .batch-progress {
+        padding: 36px 24px;
+    }
+
     .batch-summary {
         display: flex;
         align-items: center;
         gap: 12px;
-    }
-
-    .batch-progress {
-        min-height: 180px;
-        flex-direction: column;
-        justify-content: center;
-    }
-
-    .batch-progress progress {
-        width: min(420px, 100%);
-    }
-
-    .batch-summary {
         justify-content: space-between;
     }
 
@@ -601,36 +607,6 @@
         gap: 10px;
         min-height: 0;
         overflow-y: auto;
-    }
-
-    .batch-results {
-        display: flex;
-        flex: none;
-        flex-direction: column;
-        gap: 8px;
-        min-height: 0;
-        overflow: hidden;
-        border-top: 1px solid var(--color-border);
-        padding: 8px 12px;
-    }
-
-    .batch-results-scroll {
-        display: grid;
-        gap: 8px;
-        flex: 1 1 auto;
-        min-height: 0;
-        max-height: min(180px, 26vh);
-        overflow-y: auto;
-    }
-
-    .batch-results.has-callout .batch-results-scroll {
-        max-height: min(120px, 18vh);
-    }
-
-    .batch-results-scroll:focus-visible {
-        outline: 2px solid var(--state-focus);
-        outline-offset: -2px;
-        border-radius: 4px;
     }
 
     .batch-footer-status {
@@ -661,9 +637,6 @@
     }
 
     @media (forced-colors: active) {
-        .batch-results-scroll:focus-visible {
-            outline: 2px solid Highlight;
-        }
         .batch-footer-status :global(.batch-footer-status-icon),
         .error-status,
         .warning-status {
@@ -679,12 +652,6 @@
             flex: 0 0 auto;
             height: min(220px, 34vh);
             min-height: 140px;
-        }
-        .batch-results-scroll {
-            max-height: min(168px, 28vh);
-        }
-        .batch-results.has-callout .batch-results-scroll {
-            max-height: min(104px, 17vh);
         }
     }
 </style>

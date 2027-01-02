@@ -10,6 +10,7 @@ import type {
 import type { DiskTreeItem, SequenceItem, WorkspaceView } from '../../lib/types';
 import { userFacingMessage } from '../../lib/userFacingMessage';
 import { ImportCompletion } from './importCompletion.svelte';
+import { buildSequenceImportCompletionSummary } from './importCompletionSummary';
 import type { PickerController } from '../dialogs/picker';
 import type { JobController } from '../jobs/actions';
 import {
@@ -159,6 +160,15 @@ export class SequenceImportWorkflow {
                 (update) => {
                     if (update.progress?.label) this.dependencies.setStatus(update.progress.label);
                 },
+                [],
+                null,
+                (job, warnings) =>
+                    buildSequenceImportCompletionSummary({
+                        itemCount: items.length,
+                        destinationLabel: target.volumeName,
+                        warnings,
+                        job,
+                    }),
             );
         } catch (error) {
             this.dependencies.setStatus(userFacingMessage(error));
