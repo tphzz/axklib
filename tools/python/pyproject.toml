@@ -41,6 +41,7 @@ py-modules = [
   "release_metadata",
   "release_package_validation",
   "version_metadata",
+  "windows_signing_kit",
 ]
 
 [tool.pytest.ini_options]
