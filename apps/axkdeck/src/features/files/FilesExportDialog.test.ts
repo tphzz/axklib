@@ -275,7 +275,11 @@ describe('Files export review', () => {
         await waitFor(() => expect(view.getByText('Files exported')).toBeTruthy());
         expect(view.queryByRole('treegrid', { name: 'Export entries' })).toBeNull();
         const openButton = view.getByRole('button', { name: 'Open folder' });
-        await waitFor(() => expect(document.activeElement).toBe(openButton));
+        const doneButton = view.getByRole('button', { name: 'Done' });
+        expect(openButton.classList.contains('secondary-button')).toBe(true);
+        expect(doneButton.classList.contains('primary-button')).toBe(true);
+        expect(openButton.compareDocumentPosition(doneButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        await waitFor(() => expect(document.activeElement).toBe(doneButton));
         await fireEvent.click(openButton);
         expect(revealSpy).toHaveBeenCalledOnce();
         await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });

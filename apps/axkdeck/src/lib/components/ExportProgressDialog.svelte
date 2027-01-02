@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { tick } from 'svelte';
     import type { ExportCompletionState } from '../exportCompletion';
     import { revealActionLabel } from '../exportCompletion';
     import { modal } from '../modal';
@@ -32,13 +33,27 @@
         onreveal,
     }: Props = $props();
 
+    let dialogEl = $state<HTMLDivElement>();
     const isCompleted = $derived(phase === 'completed' && completion !== null);
     const hasReveal = $derived(isCompleted && Boolean(completion?.revealToken && onreveal));
     const closeHandler = $derived(isCompleted ? (ondone ?? oncancel) : cancellable ? oncancel : undefined);
+
+    $effect(() => {
+        if (!isCompleted) return;
+        void tick().then(() => {
+            if (!dialogEl) return;
+            const target =
+                dialogEl.querySelector<HTMLElement>('[data-dialog-initial-focus]:not(:disabled)') ??
+                dialogEl.querySelector<HTMLElement>('button:not(:disabled)') ??
+                dialogEl;
+            target.focus({ preventScroll: true });
+        });
+    });
 </script>
 
 <div class="dialog-backdrop" role="presentation">
     <div
+        bind:this={dialogEl}
         class="dialog-shell export-progress-dialog"
         role="dialog"
         aria-modal="true"
@@ -72,20 +87,20 @@
                     {completion && completion.warnings.length > 0 ? 'Exported with warnings' : 'Export complete'}
                 </span>
                 <div class="dialog-footer-actions">
-                    <button
-                        class={hasReveal ? 'secondary-button' : 'primary-button'}
-                        type="button"
-                        data-dialog-initial-focus={!hasReveal ? '' : undefined}
-                        onclick={ondone ?? oncancel}
-                    >
-                        Done
-                    </button>
                     {#if hasReveal}
-                        <button class="primary-button" type="button" data-dialog-initial-focus="" onclick={onreveal}>
+                        <button class="secondary-button" type="button" onclick={onreveal}>
                             <Icon name="folder-open" size={14} />
                             {revealActionLabel(completion?.revealKind)}
                         </button>
                     {/if}
+                    <button
+                        class="primary-button"
+                        type="button"
+                        data-dialog-initial-focus=""
+                        onclick={ondone ?? oncancel}
+                    >
+                        Done
+                    </button>
                 </div>
             </footer>
         {:else if cancellable}

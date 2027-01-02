@@ -369,23 +369,18 @@
             <span class="dialog-footer-status" role="status">{status}</span>
             <div class="dialog-footer-actions">
                 {#if request.phase === 'completed'}
-                    <button
-                        type="button"
-                        class={hasReveal ? 'secondary-button' : 'primary-button'}
-                        data-dialog-initial-focus={!hasReveal ? '' : undefined}
-                        onclick={() => workflow.close()}>Done</button
-                    >
                     {#if hasReveal}
-                        <button
-                            type="button"
-                            class="primary-button"
-                            data-dialog-initial-focus=""
-                            onclick={() => void workflow.reveal()}
-                        >
+                        <button type="button" class="secondary-button" onclick={() => void workflow.reveal()}>
                             <Icon name="folder-open" size={14} />
                             {revealActionLabel(request.completion?.revealKind)}
                         </button>
                     {/if}
+                    <button
+                        type="button"
+                        class="primary-button"
+                        data-dialog-initial-focus=""
+                        onclick={() => workflow.close()}>Done</button
+                    >
                 {:else}
                     <button
                         type="button"

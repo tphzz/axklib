@@ -80,9 +80,15 @@ describe('ExportProgressDialog', () => {
         expect(screen.getByRole('dialog', { name: 'Export WAV complete' })).toBeTruthy();
         expect(screen.getByText('WAV export saved')).toBeTruthy();
         expect(screen.getByText('Clipped 1 sample peak')).toBeTruthy();
-        await fireEvent.click(screen.getByRole('button', { name: 'Open folder' }));
+        const openButton = screen.getByRole('button', { name: 'Open folder' });
+        const doneButton = screen.getByRole('button', { name: 'Done' });
+        expect(openButton.classList.contains('secondary-button')).toBe(true);
+        expect(doneButton.classList.contains('primary-button')).toBe(true);
+        expect(openButton.compareDocumentPosition(doneButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        await vi.waitFor(() => expect(document.activeElement).toBe(doneButton));
+        await fireEvent.click(openButton);
         expect(onreveal).toHaveBeenCalledOnce();
-        await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+        await fireEvent.click(doneButton);
         expect(ondone).toHaveBeenCalledOnce();
     });
 

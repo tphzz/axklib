@@ -125,7 +125,8 @@
         const currentPhase = phase;
         if (currentPhase === 'completed') consoleExpanded = false;
         void tick().then(() => {
-            if (!dialogEl || dialogEl.contains(document.activeElement)) return;
+            if (!dialogEl) return;
+            if (currentPhase !== 'completed' && dialogEl.contains(document.activeElement)) return;
             const target =
                 dialogEl.querySelector<HTMLElement>('[data-dialog-initial-focus]:not(:disabled)') ??
                 dialogEl.querySelector<HTMLElement>('button:not(:disabled)') ??
@@ -283,20 +284,15 @@
                         Cancel
                     </button>
                 {:else if phase === 'completed'}
-                    <button
-                        class={hasReveal ? 'secondary-button' : 'primary-button'}
-                        type="button"
-                        data-dialog-initial-focus={!hasReveal ? '' : undefined}
-                        onclick={oncancel}
-                    >
-                        Done
-                    </button>
                     {#if hasReveal}
-                        <button class="primary-button" type="button" data-dialog-initial-focus="" onclick={onreveal}>
+                        <button class="secondary-button" type="button" onclick={onreveal}>
                             <Icon name="folder-open" size={14} />
                             {revealActionLabel(completion?.revealKind)}
                         </button>
                     {/if}
+                    <button class="primary-button" type="button" data-dialog-initial-focus="" onclick={oncancel}>
+                        Done
+                    </button>
                 {:else}
                     <button
                         class="secondary-button"

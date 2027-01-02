@@ -143,43 +143,46 @@
                     title={workflow.message}
                     role={failed ? 'alert' : 'status'}>{workflow.message}</span
                 >
-                <button
-                    type="button"
-                    class={workflow.phase === 'completed' && !hasReveal ? 'primary-button' : 'secondary-button'}
-                    data-dialog-initial-focus={workflow.phase === 'completed' ? (!hasReveal ? '' : undefined) : ''}
-                    disabled={workflow.busy && workflow.phase !== 'inspecting' && !workflow.canCancel}
-                    onclick={() => (workflow.canCancel ? void workflow.cancel() : workflow.close())}
-                >
-                    {workflow.phase === 'completed'
-                        ? 'Done'
-                        : workflow.phase === 'ready' || workflow.busy
-                          ? 'Cancel'
-                          : 'Close'}
-                </button>
-                {#if hasReveal}
+                {#if workflow.phase === 'completed'}
+                    {#if hasReveal}
+                        <button type="button" class="secondary-button" onclick={() => void workflow.reveal()}>
+                            <Icon name="folder-open" size={14} />
+                            {revealActionLabel(workflow.completion?.revealKind)}
+                        </button>
+                    {/if}
                     <button
                         type="button"
                         class="primary-button"
                         data-dialog-initial-focus=""
-                        onclick={() => void workflow.reveal()}
+                        onclick={() => workflow.close()}
                     >
-                        <Icon name="folder-open" size={14} />
-                        {revealActionLabel(workflow.completion?.revealKind)}
+                        Done
                     </button>
-                {:else if workflow.phase === 'unconfirmed'}
+                {:else}
                     <button
                         type="button"
-                        class="primary-button"
-                        disabled={workflow.jobId === null}
-                        onclick={() => void workflow.checkStatus()}>Check status</button
+                        class="secondary-button"
+                        data-dialog-initial-focus=""
+                        disabled={workflow.busy && workflow.phase !== 'inspecting' && !workflow.canCancel}
+                        onclick={() => (workflow.canCancel ? void workflow.cancel() : workflow.close())}
                     >
-                {:else if workflow.phase !== 'completed' && (workflow.review.directComputer || workflow.route !== null)}
-                    <button
-                        type="button"
-                        class="primary-button"
-                        disabled={!workflow.canChoose}
-                        onclick={() => void workflow.choose(workflow.route ?? 'computer')}>Export...</button
-                    >
+                        {workflow.phase === 'ready' || workflow.busy ? 'Cancel' : 'Close'}
+                    </button>
+                    {#if workflow.phase === 'unconfirmed'}
+                        <button
+                            type="button"
+                            class="primary-button"
+                            disabled={workflow.jobId === null}
+                            onclick={() => void workflow.checkStatus()}>Check status</button
+                        >
+                    {:else if workflow.review.directComputer || workflow.route !== null}
+                        <button
+                            type="button"
+                            class="primary-button"
+                            disabled={!workflow.canChoose}
+                            onclick={() => void workflow.choose(workflow.route ?? 'computer')}>Export...</button
+                        >
+                    {/if}
                 {/if}
             </footer>
         </div>
