@@ -230,13 +230,173 @@ function mockBufferContext(sampleRate: number) {
 
 describe('audition RIFF/WAVE direct PCM decode', () => {
     it('decodes mono PCM directly at native sample rate without calling decodeAudioData', async () => {
-        const wav = pcm16Wav([16_384, -16_384, 8_192, 0], 44_100);
+        const samples = Array.from({ length: 64 }, (_, index) => (index === 0 ? 16_384 : index === 1 ? -16_384 : 0));
+        const wav = pcm16Wav(samples, 44_100);
         const context = mockBufferContext(48_000);
         const transport = {
             audioIdentity: () => ({ ...initialIdentity }),
             prepareAuditionBundle: vi.fn(async () => ({
                 ...initialIdentity,
                 auditionId: 'asset-pcm',
+                contentSizeBytes: wav.byteLength,
+                clips: [
+                    {
+                        objectId: 'wave-1',
+                        direction: 'FORWARD',
+                        looping: false,
+                        warnings: [],
+                        lanes: [
+                            {
+                                role: 'MONO',
+                                sourceObjectId: 'wave-1',
+                                sampleRate: 44_100,
+                                sampleWidthBytes: 2,
+                                frameCount: samples.length,
+                                contentOffsetBytes: 0,
+                                wavSizeBytes: wav.byteLength,
+                                loopStartFrame: 0,
+                                loopLengthFrames: 0,
+                            },
+                        ],
+                    },
+                ],
+            })),
+            readAuditionContent: vi.fn(async () => wav.buffer.slice(0)),
+            deleteAudition: vi.fn(async () => {}),
+        };
+        const store = new AuditionAssetStore(transport as unknown as ImageTransport, () => {}, {});
+        try {
+            // 64 frames at 44.1 kHz would require floor(64 * 48000 / 44100) = 69 frames if checked against context.sampleRate.
+            const loaded = await store.load(1, 'wave-1', context as unknown as BaseAudioContext, true);
+            expect(loaded).not.toBeNull();
+            expect(context.decodeAudioData).not.toHaveBeenCalled();
+            expect(loaded?.buffer.sampleRate).toBe(44_100);
+            expect(loaded?.buffer.length).toBe(64);
+            expect(loaded?.buffer.getChannelData(0)[0]).toBeCloseTo(0.5);
+            expect(loaded?.buffer.getChannelData(0)[1]).toBeCloseTo(-0.5);
+        } finally {
+            await store.dispose();
+        }
+    });
+
+    it('decodes speculative OfflineAudioContext prefetch directly via decodeRiffWavePcm', async () => {
+        const samples = Array.from({ length: 64 }, (_, index) => (index % 2 === 0 ? 8_192 : -8_192));
+        const wav = pcm16Wav(samples, 44_100);
+        const offlineDecode = vi.fn(async () => {
+            throw new Error('decodeAudioData should not be called for valid RIFF/WAVE PCM');
+        });
+        class StubOfflineAudioContext {
+            readonly sampleRate: number;
+            constructor(_channels: number, _length: number, sampleRate: number) {
+                this.sampleRate = sampleRate;
+            }
+            readonly createBuffer = mockBufferContext(44_100).createBuffer;
+            readonly decodeAudioData = offlineDecode;
+        }
+        vi.stubGlobal('OfflineAudioContext', StubOfflineAudioContext);
+        const transport = {
+            audioIdentity: () => ({ ...initialIdentity }),
+            prepareAuditionBundle: vi.fn(async () => ({
+                ...initialIdentity,
+                auditionId: 'asset-prefetch',
+                contentSizeBytes: wav.byteLength,
+                clips: [
+                    {
+                        objectId: 'wave-1',
+                        direction: 'FORWARD',
+                        looping: false,
+                        warnings: [],
+                        lanes: [
+                            {
+                                role: 'MONO',
+                                sourceObjectId: 'wave-1',
+                                sampleRate: 44_100,
+                                sampleWidthBytes: 2,
+                                frameCount: samples.length,
+                                contentOffsetBytes: 0,
+                                wavSizeBytes: wav.byteLength,
+                                loopStartFrame: 0,
+                                loopLengthFrames: 0,
+                            },
+                        ],
+                    },
+                ],
+            })),
+            readAuditionContent: vi.fn(async () => wav.buffer.slice(0)),
+            deleteAudition: vi.fn(async () => {}),
+        };
+        const store = new AuditionAssetStore(transport as unknown as ImageTransport, () => {}, {});
+        try {
+            const loaded = await store.load(1, 'wave-1', undefined, true);
+            expect(loaded).not.toBeNull();
+            expect(offlineDecode).not.toHaveBeenCalled();
+            expect(loaded?.buffer.sampleRate).toBe(44_100);
+            expect(loaded?.buffer.length).toBe(64);
+            expect(loaded?.buffer.getChannelData(0)[0]).toBeCloseTo(0.25);
+        } finally {
+            await store.dispose();
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it('accounts for native frame count in working-set budget when source rate exceeds output rate', async () => {
+        const frameCount = 1_000;
+        const wavSizeBytes = 44 + frameCount * 2;
+        const context = mockBufferContext(48_000);
+        const transport = {
+            audioIdentity: () => ({ ...initialIdentity }),
+            prepareAuditionBundle: vi.fn(async () => ({
+                ...initialIdentity,
+                auditionId: 'asset-96k',
+                contentSizeBytes: wavSizeBytes,
+                clips: [
+                    {
+                        objectId: 'wave-96k',
+                        direction: 'FORWARD',
+                        looping: false,
+                        warnings: [],
+                        lanes: [
+                            {
+                                role: 'MONO',
+                                sourceObjectId: 'wave-96k',
+                                sampleRate: 96_000,
+                                sampleWidthBytes: 2,
+                                frameCount,
+                                contentOffsetBytes: 0,
+                                wavSizeBytes,
+                                loopStartFrame: 0,
+                                loopLengthFrames: 0,
+                            },
+                        ],
+                    },
+                ],
+            })),
+            readAuditionContent: vi.fn(async () => new ArrayBuffer(wavSizeBytes)),
+            deleteAudition: vi.fn(async () => {}),
+        };
+        // Resampled 48 kHz estimate would be 2044 + 500*4 = 4044 bytes, whereas native 96 kHz is 2044 + 1000*4 = 6044 bytes.
+        const store = new AuditionAssetStore(transport as unknown as ImageTransport, () => {}, {
+            maximumWorkingSetBytes: 5_000,
+        });
+        try {
+            await expect(store.load(1, 'wave-96k', context as unknown as BaseAudioContext, false)).rejects.toThrow(
+                'too large to audition safely',
+            );
+            expect(transport.readAuditionContent).not.toHaveBeenCalled();
+            expect(transport.deleteAudition).toHaveBeenCalledWith('asset-96k');
+        } finally {
+            await store.dispose();
+        }
+    });
+
+    it('rejects a direct RIFF/WAVE payload whose header disagrees with the lane descriptor', async () => {
+        const wav = pcm16Wav([16_384, 0, 0, 0], 22_050);
+        const context = mockBufferContext(48_000);
+        const transport = {
+            audioIdentity: () => ({ ...initialIdentity }),
+            prepareAuditionBundle: vi.fn(async () => ({
+                ...initialIdentity,
+                auditionId: 'asset-mismatch',
                 contentSizeBytes: wav.byteLength,
                 clips: [
                     {
@@ -265,13 +425,10 @@ describe('audition RIFF/WAVE direct PCM decode', () => {
         };
         const store = new AuditionAssetStore(transport as unknown as ImageTransport, () => {}, {});
         try {
-            const loaded = await store.load(1, 'wave-1', context as unknown as BaseAudioContext, true);
-            expect(loaded).not.toBeNull();
-            expect(context.decodeAudioData).not.toHaveBeenCalled();
-            expect(loaded?.buffer.sampleRate).toBe(44_100);
-            expect(loaded?.buffer.length).toBe(4);
-            expect(loaded?.buffer.getChannelData(0)[0]).toBeCloseTo(0.5);
-            expect(loaded?.buffer.getChannelData(0)[1]).toBeCloseTo(-0.5);
+            await expect(store.load(1, 'wave-1', context as unknown as BaseAudioContext, false)).rejects.toThrow(
+                'does not match the audition descriptor',
+            );
+            expect(transport.deleteAudition).toHaveBeenCalledWith('asset-mismatch');
         } finally {
             await store.dispose();
         }

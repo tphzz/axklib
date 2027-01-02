@@ -376,7 +376,16 @@ export class AuditionAssetStore {
                         const start = lane.contentOffsetBytes;
                         const end = start + lane.wavSizeBytes;
                         const slice = content.slice(start, end);
-                        const decoded = decodeRiffWavePcm(decoder, slice) ?? (await decoder.decodeAudioData(slice));
+                        const direct = decodeRiffWavePcm(decoder, slice);
+                        if (direct) {
+                            if (direct.sampleRate !== lane.sampleRate || direct.length !== lane.frameCount) {
+                                throw new Error(
+                                    `Decoded ${lane.role} Wave Data does not match the audition descriptor`,
+                                );
+                            }
+                            return validateDecodedLane(lane, direct);
+                        }
+                        const decoded = await decoder.decodeAudioData(slice);
                         return validateDecodedLane(lane, decoded);
                     }),
                 );
