@@ -314,7 +314,7 @@ export class AuditionController {
             return { context: this.context, reused: true, creationDurationMs: 0 };
         }
         const started = monotonicNow();
-        const context = new AudioContext();
+        const context = new AudioContext({ latencyHint: 'playback' });
         this.context = context;
         return {
             context,

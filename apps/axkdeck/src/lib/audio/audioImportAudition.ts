@@ -81,7 +81,7 @@ export class AudioImportAuditionController {
 
     private ensureContext(): AudioContext {
         if (this.context && this.context.state !== 'closed') return this.context;
-        this.context = new AudioContext();
+        this.context = new AudioContext({ latencyHint: 'playback' });
         return this.context;
     }
 

@@ -185,3 +185,173 @@ describe('audition asset identity', () => {
         }
     });
 });
+
+function pcm16Wav(samples: readonly number[], sampleRate: number): Uint8Array {
+    const dataBytes = samples.length * 2;
+    const bytes = new Uint8Array(44 + dataBytes);
+    const view = new DataView(bytes.buffer);
+    const writeTag = (offset: number, tag: string) => {
+        for (let index = 0; index < tag.length; ++index) bytes[offset + index] = tag.charCodeAt(index);
+    };
+    writeTag(0, 'RIFF');
+    view.setUint32(4, 36 + dataBytes, true);
+    writeTag(8, 'WAVE');
+    writeTag(12, 'fmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeTag(36, 'data');
+    view.setUint32(40, dataBytes, true);
+    samples.forEach((sample, index) => view.setInt16(44 + index * 2, sample, true));
+    return bytes;
+}
+
+function mockBufferContext(sampleRate: number) {
+    const createBuffer = (numberOfChannels: number, length: number, rate: number): AudioBuffer => {
+        const channels = Array.from({ length: numberOfChannels }, () => new Float32Array(length));
+        return {
+            length,
+            sampleRate: rate,
+            numberOfChannels,
+            duration: length / rate,
+            getChannelData: (channel: number) => channels[channel]!,
+        } as unknown as AudioBuffer;
+    };
+    return {
+        sampleRate,
+        createBuffer: vi.fn(createBuffer),
+        decodeAudioData: vi.fn(async () => createBuffer(1, 4, sampleRate)),
+    };
+}
+
+describe('audition RIFF/WAVE direct PCM decode', () => {
+    it('decodes mono PCM directly at native sample rate without calling decodeAudioData', async () => {
+        const wav = pcm16Wav([16_384, -16_384, 8_192, 0], 44_100);
+        const context = mockBufferContext(48_000);
+        const transport = {
+            audioIdentity: () => ({ ...initialIdentity }),
+            prepareAuditionBundle: vi.fn(async () => ({
+                ...initialIdentity,
+                auditionId: 'asset-pcm',
+                contentSizeBytes: wav.byteLength,
+                clips: [
+                    {
+                        objectId: 'wave-1',
+                        direction: 'FORWARD',
+                        looping: false,
+                        warnings: [],
+                        lanes: [
+                            {
+                                role: 'MONO',
+                                sourceObjectId: 'wave-1',
+                                sampleRate: 44_100,
+                                sampleWidthBytes: 2,
+                                frameCount: 4,
+                                contentOffsetBytes: 0,
+                                wavSizeBytes: wav.byteLength,
+                                loopStartFrame: 0,
+                                loopLengthFrames: 0,
+                            },
+                        ],
+                    },
+                ],
+            })),
+            readAuditionContent: vi.fn(async () => wav.buffer.slice(0)),
+            deleteAudition: vi.fn(async () => {}),
+        };
+        const store = new AuditionAssetStore(transport as unknown as ImageTransport, () => {}, {});
+        try {
+            const loaded = await store.load(1, 'wave-1', context as unknown as BaseAudioContext, true);
+            expect(loaded).not.toBeNull();
+            expect(context.decodeAudioData).not.toHaveBeenCalled();
+            expect(loaded?.buffer.sampleRate).toBe(44_100);
+            expect(loaded?.buffer.length).toBe(4);
+            expect(loaded?.buffer.getChannelData(0)[0]).toBeCloseTo(0.5);
+            expect(loaded?.buffer.getChannelData(0)[1]).toBeCloseTo(-0.5);
+        } finally {
+            await store.dispose();
+        }
+    });
+
+    it('preserves native sample rate when combining stereo PCM lanes and falls back when lane rates differ', async () => {
+        const left = pcm16Wav([16_384, 0, 0, 0], 44_100);
+        const rightSame = pcm16Wav([-16_384, 0, 0, 0], 44_100);
+        const rightDiff = pcm16Wav([-16_384, 0, 0, 0], 22_050);
+
+        const concat = (a: Uint8Array, b: Uint8Array) => {
+            const combined = new Uint8Array(a.byteLength + b.byteLength);
+            combined.set(a, 0);
+            combined.set(b, a.byteLength);
+            return combined.buffer;
+        };
+
+        const runCase = async (right: Uint8Array, rightRate: number) => {
+            const context = mockBufferContext(48_000);
+            const transport = {
+                audioIdentity: () => ({ ...initialIdentity }),
+                prepareAuditionBundle: vi.fn(async () => ({
+                    ...initialIdentity,
+                    auditionId: 'asset-stereo',
+                    contentSizeBytes: left.byteLength + right.byteLength,
+                    clips: [
+                        {
+                            objectId: 'sample-1',
+                            direction: 'FORWARD',
+                            looping: false,
+                            warnings: [],
+                            lanes: [
+                                {
+                                    role: 'LEFT',
+                                    sourceObjectId: 'wave-l',
+                                    sampleRate: 44_100,
+                                    sampleWidthBytes: 2,
+                                    frameCount: 4,
+                                    contentOffsetBytes: 0,
+                                    wavSizeBytes: left.byteLength,
+                                    loopStartFrame: 0,
+                                    loopLengthFrames: 0,
+                                },
+                                {
+                                    role: 'RIGHT',
+                                    sourceObjectId: 'wave-r',
+                                    sampleRate: rightRate,
+                                    sampleWidthBytes: 2,
+                                    frameCount: 4,
+                                    contentOffsetBytes: left.byteLength,
+                                    wavSizeBytes: right.byteLength,
+                                    loopStartFrame: 0,
+                                    loopLengthFrames: 0,
+                                },
+                            ],
+                        },
+                    ],
+                })),
+                readAuditionContent: vi.fn(async () => concat(left, right)),
+                deleteAudition: vi.fn(async () => {}),
+            };
+            const store = new AuditionAssetStore(transport as unknown as ImageTransport, () => {}, {});
+            try {
+                const loaded = await store.load(1, 'sample-1', context as unknown as BaseAudioContext, false);
+                return { loaded, decodeCalls: context.decodeAudioData.mock.calls.length };
+            } finally {
+                await store.dispose();
+            }
+        };
+
+        const matched = await runCase(rightSame, 44_100);
+        expect(matched.decodeCalls).toBe(0);
+        expect(matched.loaded?.buffer.numberOfChannels).toBe(2);
+        expect(matched.loaded?.buffer.sampleRate).toBe(44_100);
+        expect(matched.loaded?.buffer.getChannelData(0)[0]).toBeCloseTo(0.5);
+        expect(matched.loaded?.buffer.getChannelData(1)[0]).toBeCloseTo(-0.5);
+
+        const mismatched = await runCase(rightDiff, 22_050);
+        expect(mismatched.decodeCalls).toBe(2);
+        expect(mismatched.loaded?.buffer.numberOfChannels).toBe(2);
+        expect(mismatched.loaded?.buffer.sampleRate).toBe(48_000);
+    });
+});
