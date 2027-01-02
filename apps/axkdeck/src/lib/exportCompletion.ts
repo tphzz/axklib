@@ -8,11 +8,14 @@ export interface ExportSummaryRow {
     mono?: boolean;
 }
 
-export interface ExportCompletionState {
+export interface TransferCompletionSummary {
     headline: string;
     detail: string;
     rows: ExportSummaryRow[];
     warnings: string[];
+}
+
+export interface ExportCompletionState extends TransferCompletionSummary {
     revealToken: string | null;
     revealKind: ExportRevealKind | null;
     revealError: string;

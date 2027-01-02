@@ -520,7 +520,10 @@
         ondestinationpartition={(partitionIndex) => audioImport.setDestinationPartition(partitionIndex)}
         ondestinationname={(volumeName) => audioImport.setDestinationVolumeName(volumeName)}
         oncommit={(items, grouping, reviewedWarnings) => audioImport.commit(items, grouping, reviewedWarnings)}
-        oncancel={() => (audioImport.request = null)}
+        oncancel={() => {
+            audioImport.completion.reset();
+            audioImport.request = null;
+        }}
     />
 {/if}
 {#if sequenceImport.request && pickerRequest?.parentDialog !== 'sequence-import' && directChoiceVisible('sequence-import', sequenceImport.request.files.length > 0)}
@@ -546,7 +549,10 @@
         ondestinationpartition={(partitionIndex) => sequenceImport.setDestinationPartition(partitionIndex)}
         ondestinationname={(volumeName) => sequenceImport.setDestinationVolumeName(volumeName)}
         oncommit={(items, systemExclusivePolicy) => sequenceImport.commit(items, systemExclusivePolicy)}
-        oncancel={() => (sequenceImport.request = null)}
+        oncancel={() => {
+            sequenceImport.completion.reset();
+            sequenceImport.request = null;
+        }}
     />
 {/if}
 {#if tx16wImport.request && pickerRequest?.parentDialog !== 'conversion-destination'}

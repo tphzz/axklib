@@ -180,6 +180,9 @@ describe('Filesystem floppy imports', () => {
                 conflict: 'SKIP',
             },
         ]);
+        expect(workflow.importer.phase).toBe('completed');
+        expect(workflow.importer.completion?.headline).toBe('Files imported');
+        workflow.close();
         expect(workflow.importer.target).toBeNull();
     });
     it('blocks overlapping files from different images but merges shared directories', async () => {
@@ -221,6 +224,8 @@ describe('Filesystem floppy imports', () => {
         expect(imports.release.mock.invocationCallOrder[0]).toBeLessThan(mutations.refresh.mock.invocationCallOrder[0]);
         await workflow.importer.submit();
         expect(mutations.execute).toHaveBeenCalledOnce();
+        expect(workflow.importer.phase).toBe('completed');
+        workflow.close();
         expect(workflow.importer.target).toBeNull();
     });
     it('releases inspections which complete after cancellation', async () => {
@@ -253,5 +258,47 @@ describe('Filesystem floppy imports', () => {
             { name: 'two', rows: [{ ...rows[1], name: 'DEMOS', parent: null }], selected: [0], error: '' },
         ]);
         expect(prepared.errors.size).toBe(2);
+    });
+
+    it('renders progress bar, Close on refresh-failed, and completion panel with Escape dismissal in FilesImageImportDialog', async () => {
+        const { workflow, open, mutations } = imageImportSetup(2);
+        await open();
+        // Deselect every entry in the second floppy group so sourceLabel reflects only the selected floppy image.
+        workflow.toggle(1, 0, false);
+        workflow.toggle(1, 1, false);
+        workflow.toggle(1, 2, false);
+        workflow.toggle(1, 3, false);
+        await workflow.review();
+
+        let finishWrite!: (job: JobState) => void;
+        mutations.execute.mockImplementationOnce(
+            () =>
+                new Promise<JobState>((resolve) => {
+                    finishWrite = resolve;
+                }),
+        );
+        mutations.refresh.mockRejectedValueOnce(new Error('Refresh failed')).mockResolvedValueOnce(undefined);
+
+        const view = render(FilesImageImportDialog, { workflow });
+        const submitPending = workflow.importer.submit();
+        await vi.waitFor(() => expect(view.getByRole('progressbar')).toBeTruthy());
+        expect(view.getAllByRole('status')).toHaveLength(1);
+
+        finishWrite({
+            ...completed,
+            result: { imageId: 'image', revision: 4, warnings: [] },
+        });
+        await submitPending;
+        await vi.waitFor(() => expect(workflow.importer.phase).toBe('refresh-failed'));
+        expect(view.container.querySelector('.dialog-footer .secondary-button')?.textContent?.trim()).toBe('Close');
+
+        await fireEvent.click(view.getByRole('button', { name: 'Refresh' }));
+        const doneButton = await view.findByRole('button', { name: 'Done' });
+        await vi.waitFor(() => expect(document.activeElement).toBe(doneButton));
+        expect(view.getByText('Files imported')).toBeTruthy();
+        expect(view.getByText('disk0.ima')).toBeTruthy();
+
+        await fireEvent.keyDown(view.getByRole('dialog', { name: 'Import floppy files' }), { key: 'Escape' });
+        expect(workflow.importer.target).toBeNull();
     });
 });

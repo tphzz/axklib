@@ -13,6 +13,7 @@ import {
     type ImportDestinationMode,
 } from './packageDestinations';
 import { ImportCompletion } from './importCompletion.svelte';
+import { buildFloppyImportCompletionSummary } from './importCompletionSummary';
 import { floppySelection, floppyVolumeName } from './floppySelection';
 import {
     FloppyCompanionDiscovery,
@@ -407,11 +408,16 @@ export class FloppyImportWorkflow {
             return;
         const destination = importDestination(r.mode, r.partitionIndex, r.volumeName);
         if (!destination) return;
-        const token = r.plan.planToken;
+        const plan = r.plan;
+        const token = plan.planToken;
+        const sourceLabel = r.inspection?.label?.trim() || r.members[0]?.name || 'Floppy source';
+        const diskCount = r.inspection?.members.length || r.members.length;
+        const counts = plan.packages[0]?.objectCounts;
+        const reviewedWarnings = plan.warnings.map((w) => w.message);
         r.status = 'applying';
         r.error = '';
         try {
-            const capacityPolicy = await this.completion.capacity.review(async () => r.plan!.capacity);
+            const capacityPolicy = await this.completion.capacity.review(async () => plan.capacity);
             if (!capacityPolicy) {
                 r.status = 'ready';
                 return;
@@ -428,12 +434,21 @@ export class FloppyImportWorkflow {
                         volumeName: destination.volumeName,
                     });
                     this.dependencies.setStatus('Imported floppy into ' + destination.volumeName);
-                    if (!this.completion.warnings.length && this.request === r) this.request = null;
                 },
                 (job) => {
                     if (job.progress?.label) this.dependencies.setStatus(job.progress.label);
                 },
-                r.plan.warnings.map((w) => w.message),
+                reviewedWarnings,
+                null,
+                (job, warnings) =>
+                    buildFloppyImportCompletionSummary({
+                        sourceLabel,
+                        diskCount,
+                        destinationLabel: destination.volumeName,
+                        counts,
+                        warnings,
+                        job,
+                    }),
             );
             if (this.request === r && !this.completion.locked) {
                 r.status = 'ready';
@@ -456,7 +471,10 @@ export class FloppyImportWorkflow {
     }
     async close(): Promise<void> {
         if (this.request?.status === 'applying' && this.completion.phase === 'idle') return;
-        if (this.completion.canDismiss) await this.dispose();
+        if (this.completion.canDismiss) {
+            this.completion.reset();
+            await this.dispose();
+        }
     }
     async dispose(): Promise<void> {
         ++this.generation;

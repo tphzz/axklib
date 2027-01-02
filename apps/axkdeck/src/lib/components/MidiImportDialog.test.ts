@@ -142,6 +142,10 @@ describe('MidiImportDialog', () => {
         expect((screen.getByRole('button', { name: 'Refresh' }) as HTMLButtonElement).disabled).toBe(true);
         expect(screen.queryByRole('button', { name: 'Import' })).toBeNull();
         finishRefresh();
+        const doneButton = await screen.findByRole('button', { name: 'Done' });
+        await waitFor(() => expect(document.activeElement).toBe(doneButton));
+        expect(oncancel).not.toHaveBeenCalled();
+        await fireEvent.click(doneButton);
         await waitFor(() => expect(oncancel).toHaveBeenCalledOnce());
         expect(start).toHaveBeenCalledTimes(1);
         expect(refresh).toHaveBeenCalledTimes(2);
@@ -243,9 +247,28 @@ describe('MidiImportDialog', () => {
         expect(imageTransport.uploadClientFile).not.toHaveBeenCalled();
     });
 
-    it('uploads local MIDI with the MIDI contract and releases it after import', async () => {
+    it('uploads local MIDI, shows progress bar, focuses Done after async release, and dismisses on Escape', async () => {
+        let finishCommit!: (ok: boolean) => void;
+        let finishRelease!: () => void;
+        const commitDone = new Promise<boolean>((resolve) => {
+            finishCommit = resolve;
+        });
+        const releaseDone = new Promise<void>((resolve) => {
+            finishRelease = resolve;
+        });
         const imageTransport = transport();
-        const oncommit = vi.fn().mockResolvedValue(true);
+        imageTransport.releaseClientUpload = vi.fn(() => releaseDone);
+        const completion = new ImportCompletion(
+            { waitForJob: vi.fn() },
+            new JobController({ waitForJob: vi.fn(), cancelJob: vi.fn() }),
+        );
+        const oncommit = vi.fn(() => {
+            completion.phase = 'importing';
+            completion.progressLabel = 'Writing sequence';
+            completion.progressPercent = 50;
+            completion.message = 'Writing sequence';
+            return commitDone;
+        });
         const oncancel = vi.fn();
         const file = new File([new Uint8Array(32)], 'Pattern.mid', { type: 'audio/midi' });
         render(MidiImportDialog, {
@@ -253,6 +276,7 @@ describe('MidiImportDialog', () => {
                 transport: imageTransport,
                 files: [file],
                 ...destinationProps(),
+                completion,
                 existingSequenceNames: [],
                 oncommit,
                 oncancel,
@@ -269,11 +293,32 @@ describe('MidiImportDialog', () => {
         const importButton = screen.getByRole('button', { name: 'Import' });
         await waitFor(() => expect((importButton as HTMLButtonElement).disabled).toBe(false));
         await fireEvent.click(importButton);
+        await waitFor(() => expect((screen.getByRole('progressbar') as HTMLProgressElement).value).toBe(50));
+        expect(screen.getAllByRole('status')).toHaveLength(1);
+
+        completion.phase = 'completed';
+        completion.summary = {
+            headline: 'MIDI imported',
+            detail: 'Imported 1 sequence into Songs.',
+            rows: [{ label: 'Destination', value: 'Songs', mono: true }],
+            warnings: [],
+        };
+        completion.message = 'Import complete';
+        finishCommit(true);
+
         await waitFor(() =>
             expect(imageTransport.releaseClientUpload).toHaveBeenCalledWith(
                 expect.objectContaining({ reference: { uploadId: 'midi-upload' } }),
             ),
         );
+        const doneButton = screen.getByRole('button', { name: 'Done' }) as HTMLButtonElement;
+        expect(doneButton.disabled).toBe(true);
+        finishRelease();
+        await waitFor(() => expect(doneButton.disabled).toBe(false));
+        await waitFor(() => expect(document.activeElement).toBe(doneButton));
+        expect(oncancel).not.toHaveBeenCalled();
+
+        await fireEvent.keyDown(screen.getByRole('dialog', { name: 'Import MIDI' }), { key: 'Escape' });
         await waitFor(() => expect(oncancel).toHaveBeenCalledOnce());
     });
 

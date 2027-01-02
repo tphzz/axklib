@@ -1,5 +1,6 @@
 import { AxklibApiError } from '../../lib/httpErrors';
 import { CapacityWriteRejected } from '../../lib/httpCapacityGate';
+import { jobProgressPercent, type TransferCompletionSummary } from '../../lib/exportCompletion';
 import type { ImageTransport, JobState } from '../../lib/transport';
 import { userFacingMessage } from '../../lib/userFacingMessage';
 import type { JobController } from '../jobs/actions';
@@ -12,12 +13,16 @@ export class ImportCompletion {
         'idle' | 'importing' | 'checking' | 'refreshing' | 'unconfirmed' | 'refresh-failed' | 'warnings' | 'completed'
     >('idle');
     message = $state('');
+    progressLabel = $state('');
+    progressPercent = $state<number | null>(null);
+    summary = $state<TransferCompletionSummary | null>(null);
     failure = $state<JobState | null>(null);
     warnings = $state<string[]>([]);
     private reviewedWarnings: readonly string[] = [];
     private jobId: number | null = null;
     private completed: JobState | null = null;
     private finish: ((job: JobState) => Promise<void>) | null = null;
+    private buildSummary: ((job: JobState, warnings: readonly string[]) => TransferCompletionSummary) | null = null;
     private onUpdate: (job: JobState) => void = () => undefined;
     private resolveSubmission: (() => Promise<JobState | null>) | null = null;
 
@@ -35,6 +40,19 @@ export class ImportCompletion {
     get canCheck(): boolean {
         return this.phase === 'unconfirmed' && (this.jobId !== null || this.resolveSubmission !== null);
     }
+    get isDone(): boolean {
+        return this.phase === 'warnings' || this.phase === 'completed';
+    }
+    get displaySummary(): TransferCompletionSummary {
+        return (
+            this.summary ?? {
+                headline: 'Import complete',
+                detail: this.message || 'The imported items were saved to the image.',
+                rows: [],
+                warnings: [...this.warnings],
+            }
+        );
+    }
     get canDismiss(): boolean {
         return !this.capacity.busy && ['idle', 'refresh-failed', 'warnings', 'completed'].includes(this.phase);
     }
@@ -44,11 +62,15 @@ export class ImportCompletion {
         this.phase = 'idle';
         this.capacity.reset();
         this.message = '';
+        this.progressLabel = '';
+        this.progressPercent = null;
+        this.summary = null;
         this.failure = null;
         this.warnings = [];
         this.jobId = null;
         this.completed = null;
         this.finish = null;
+        this.buildSummary = null;
         this.resolveSubmission = null;
     }
 
@@ -58,22 +80,31 @@ export class ImportCompletion {
         onUpdate: (job: JobState) => void = () => undefined,
         reviewedWarnings: readonly string[] = [],
         resolveSubmission: (() => Promise<JobState | null>) | null = null,
+        buildSummary: ((job: JobState, warnings: readonly string[]) => TransferCompletionSummary) | null = null,
     ): Promise<boolean> {
         if (this.locked) return false;
         this.phase = 'importing';
         this.message = 'Importing';
+        this.progressLabel = 'Importing';
+        this.progressPercent = null;
+        this.summary = null;
         this.failure = null;
         this.warnings = [];
         this.reviewedWarnings = reviewedWarnings;
         this.finish = finish;
+        this.buildSummary = buildSummary;
         this.resolveSubmission = resolveSubmission;
-        this.onUpdate = onUpdate;
+        this.onUpdate = (update) => {
+            if (update.progress?.label) this.progressLabel = update.progress.label;
+            this.progressPercent = jobProgressPercent(update.progress);
+            onUpdate(update);
+        };
         try {
             const job = await this.jobs.run(async () => {
                 const started = await start();
                 this.jobId = started.jobId;
                 return started;
-            }, onUpdate);
+            }, this.onUpdate);
             return await this.accept(job);
         } catch (error) {
             if (
@@ -85,6 +116,8 @@ export class ImportCompletion {
                         error.status !== 408))
             ) {
                 this.phase = 'idle';
+                this.progressLabel = '';
+                this.progressPercent = null;
                 this.message = userFacingMessage(error);
             } else {
                 this.unconfirmed(error);
@@ -98,6 +131,8 @@ export class ImportCompletion {
         if (!this.canCheck) return false;
         this.phase = 'checking';
         this.message = 'Checking import status';
+        this.progressLabel = 'Checking import status';
+        this.progressPercent = null;
         try {
             if (this.jobId === null && this.resolveSubmission) {
                 const accepted = await this.resolveSubmission();
@@ -117,6 +152,8 @@ export class ImportCompletion {
             if (job.status === 'failed' || job.status === 'cancelled') {
                 this.failure = job;
                 this.phase = 'idle';
+                this.progressLabel = '';
+                this.progressPercent = null;
                 this.jobId = null;
                 this.message = job.error ?? 'Import did not complete';
             } else this.unconfirmed(new Error('The job has not completed'));
@@ -131,15 +168,30 @@ export class ImportCompletion {
         if (!this.finish || !this.completed) return false;
         this.phase = 'refreshing';
         this.message = 'Import saved; refreshing workspace';
+        this.progressLabel = 'Import saved; refreshing workspace';
+        this.progressPercent = 100;
         try {
             await this.finish(this.completed);
+            this.summary = this.buildSummary
+                ? this.buildSummary(this.completed, this.warnings)
+                : {
+                      headline: 'Import complete',
+                      detail: 'The imported items were saved to the image.',
+                      rows: [],
+                      warnings: [...this.warnings],
+                  };
+            this.warnings = [...this.summary.warnings];
             this.phase = this.warnings.length ? 'warnings' : 'completed';
+            this.progressLabel = '';
+            this.progressPercent = 100;
             this.message = this.warnings.length
                 ? `Imported with ${this.warnings.length} warning${this.warnings.length === 1 ? '' : 's'}`
                 : 'Import complete';
             return this.warnings.length === 0;
         } catch (error) {
             this.phase = 'refresh-failed';
+            this.progressLabel = '';
+            this.progressPercent = null;
             this.message = `Import saved; refresh failed: ${userFacingMessage(error)}`;
             return false;
         }
@@ -147,6 +199,8 @@ export class ImportCompletion {
 
     private unconfirmed(error: unknown): void {
         this.phase = 'unconfirmed';
+        this.progressLabel = '';
+        this.progressPercent = null;
         this.message = `Import outcome unconfirmed${this.jobId === null ? '; no job reference was received. Do not repeat the import' : ''}: ${userFacingMessage(error)}`;
     }
 }

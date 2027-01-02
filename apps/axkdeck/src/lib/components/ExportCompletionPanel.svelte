@@ -1,12 +1,19 @@
 <script lang="ts">
-    import type { ExportCompletionState } from '../exportCompletion';
+    import type { ExportCompletionState, TransferCompletionSummary } from '../exportCompletion';
     import Icon from './Icon.svelte';
 
     interface Props {
-        completion: ExportCompletionState;
+        completion: ExportCompletionState | TransferCompletionSummary;
+        warningsLabel?: string;
+        warningDetailsLabel?: string;
     }
 
-    let { completion }: Props = $props();
+    let {
+        completion,
+        warningsLabel = 'Export warnings',
+        warningDetailsLabel = 'Export warning details',
+    }: Props = $props();
+    const revealError = $derived('revealError' in completion ? completion.revealError : '');
 </script>
 
 <div class="export-completion-panel">
@@ -28,7 +35,7 @@
     {/if}
 
     {#if completion.warnings.length > 0}
-        <section class="completion-callout completion-callout-warning" aria-label="Export warnings">
+        <section class="completion-callout completion-callout-warning" aria-label={warningsLabel}>
             <div class="completion-callout-head">
                 <Icon name="triangle-alert" size={14} />
                 <strong
@@ -36,7 +43,7 @@
                 >
             </div>
             <!-- svelte-ignore a11y_no_noninteractive_tabindex (The bounded warning list supports keyboard scrolling.) -->
-            <div class="completion-warning-scroll" role="region" aria-label="Export warning details" tabindex="0">
+            <div class="completion-warning-scroll" role="region" aria-label={warningDetailsLabel} tabindex="0">
                 <ul class="completion-warning-list">
                     {#each completion.warnings as warning, index (`${index}:${warning}`)}
                         <li>{warning}</li>
@@ -46,13 +53,13 @@
         </section>
     {/if}
 
-    {#if completion.revealError}
+    {#if revealError}
         <section class="completion-callout completion-callout-danger" role="alert">
             <div class="completion-callout-head">
                 <Icon name="triangle-alert" size={14} />
                 <strong>Could not open location</strong>
             </div>
-            <p>{completion.revealError}</p>
+            <p>{revealError}</p>
         </section>
     {/if}
 </div>

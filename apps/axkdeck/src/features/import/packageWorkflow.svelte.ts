@@ -22,6 +22,7 @@ import {
 } from './packageDestinations';
 import { PackagePickerHistory } from './packagePickerHistory';
 import { ImportCompletion } from './importCompletion.svelte';
+import { buildSinglePackageCompletionSummary } from './importCompletionSummary';
 import type { PackageImportDependencies, PackageImportRequest } from './packageWorkflowTypes';
 export type { PackageImportRequest } from './packageWorkflowTypes';
 
@@ -40,7 +41,7 @@ export class PackageImportWorkflow {
     }
 
     open(item: DiskTreeItem | null): void {
-        if (this.request?.status === 'applying') return;
+        if (this.request?.status === 'applying' && !this.completion.canDismiss) return;
         this.completion.reset();
         ++this.generation;
         this.abortController?.abort();
@@ -214,7 +215,8 @@ export class PackageImportWorkflow {
     }
 
     async close(): Promise<void> {
-        if (this.request?.status === 'applying' && this.completion.phase !== 'refresh-failed') return;
+        if (this.request?.status === 'applying' && !this.completion.canDismiss) return;
+        this.completion.reset();
         await this.dispose();
     }
 
@@ -398,19 +400,20 @@ export class PackageImportWorkflow {
             return;
         }
         const importedSource = request.source;
+        const plan = request.plan;
         const generation = ++this.generation;
         let resourcesReleased = false;
         this.request = { ...request, status: 'applying', error: '' };
         this.dependencies.setStatus(`Importing package into ${destination.volumeName}`);
         try {
-            const policy = await this.completion.capacity.review(async () => request.plan!.capacity);
+            const policy = await this.completion.capacity.review(async () => plan.capacity);
             if (!policy) {
                 this.request = { ...request, status: 'ready' };
                 return;
             }
             await this.dependencies.invalidateSession(sessionId);
             await this.completion.run(
-                () => this.dependencies.transport.startImagePackageImport(request.plan!.planToken),
+                () => this.dependencies.transport.startImagePackageImport(plan.planToken),
                 async () => {
                     if (generation !== this.generation) return;
                     if (importedSource.kind === 'server-file') {
@@ -421,18 +424,28 @@ export class PackageImportWorkflow {
                     if (!resourcesReleased) {
                         await this.releaseResources(request);
                         resourcesReleased = true;
+                        if (this.request) this.request = { ...this.request, plan: null, upload: null };
                     }
                     await this.dependencies.refreshSession({
                         partitionIndex: destination.partitionIndex,
                         volumeName: destination.volumeName,
                     });
                     if (generation !== this.generation) return;
-                    this.request = null;
                     this.dependencies.setStatus(`Imported package into ${destination.volumeName}`);
                 },
                 (update) => {
                     if (update.progress?.label) this.dependencies.setStatus(update.progress.label);
                 },
+                [],
+                null,
+                (job, warnings) =>
+                    buildSinglePackageCompletionSummary({
+                        sourceName: request.sourceName,
+                        destinationLabel: destination.volumeName,
+                        counts: plan.packages[0]?.objectCounts,
+                        warnings,
+                        job,
+                    }),
             );
             if (generation === this.generation) this.syncCompletion();
         } catch (error) {
@@ -452,6 +465,10 @@ export class PackageImportWorkflow {
 
     private syncCompletion(): void {
         if (!this.request) return;
+        if (this.completion.isDone) {
+            this.request = { ...this.request, status: 'applying', error: '' };
+            return;
+        }
         const error = this.completion.message;
         if (this.completion.phase === 'idle') this.completion.reset();
         this.request = { ...this.request, status: this.completion.phase === 'idle' ? 'ready' : 'applying', error };

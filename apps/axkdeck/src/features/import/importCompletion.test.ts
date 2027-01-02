@@ -142,4 +142,70 @@ describe('ImportCompletion', () => {
         expect(state.message).toBe('Rejected');
         expect(finish).not.toHaveBeenCalled();
     });
+
+    it('tracks determinate job progress and builds completion summary upon refresh', async () => {
+        const transport = {
+            waitForJob: vi.fn(async (_id: number, onUpdate?: (job: JobState) => void) => {
+                onUpdate?.({
+                    jobId: 7,
+                    kind: 'images.package_import',
+                    status: 'running',
+                    progress: { phase: 1, completed: 3, total: 4, label: 'Importing objects' },
+                });
+                return completed;
+            }),
+            cancelJob: vi.fn(),
+        };
+        const state = new ImportCompletion(transport, new JobController(transport));
+        const seenPercents: Array<number | null> = [];
+        const ok = await state.run(
+            async () => ({ ...completed, status: 'queued' }),
+            async () => undefined,
+            () => seenPercents.push(state.progressPercent),
+            [],
+            null,
+            (_job, warnings) => ({
+                headline: 'Package imported',
+                detail: 'Imported 4 objects into Drums.',
+                rows: [{ label: 'Destination', value: 'Drums', mono: true }],
+                warnings: [...warnings],
+            }),
+        );
+
+        expect(ok).toBe(true);
+        expect(seenPercents).toContain(75);
+        expect(state.isDone).toBe(true);
+        expect(state.progressPercent).toBe(100);
+        expect(state.summary?.headline).toBe('Package imported');
+        expect(state.displaySummary.detail).toBe('Imported 4 objects into Drums.');
+        state.reset();
+        expect(state.summary).toBeNull();
+        expect(state.progressPercent).toBeNull();
+    });
+
+    it('synchronizes phase, warnings, and footer status from buildSummary warnings', async () => {
+        const transport = {
+            waitForJob: vi.fn().mockResolvedValue(completed),
+            cancelJob: vi.fn(),
+        };
+        const state = new ImportCompletion(transport, new JobController(transport));
+        const ok = await state.run(
+            async () => ({ ...completed, status: 'queued' }),
+            async () => undefined,
+            () => undefined,
+            [],
+            null,
+            () => ({
+                headline: 'Package imported',
+                detail: 'Imported 1 program into Drums.',
+                rows: [{ label: 'Destination', value: 'Drums', mono: true }],
+                warnings: ['Post-import warning'],
+            }),
+        );
+
+        expect(ok).toBe(false);
+        expect(state.phase).toBe('warnings');
+        expect(state.warnings).toEqual(['Post-import warning']);
+        expect(state.message).toBe('Imported with 1 warning');
+    });
 });

@@ -206,6 +206,13 @@ export class FilesImageImportWorkflow {
         const prepared = selectedImageRows(this.visibleGroups);
         this.mapping = prepared.mapping;
         this.errors = prepared.errors;
+        const selectedGroups = this.visibleGroups.filter((group) => group.selected.length > 0);
+        this.importer.sourceLabel =
+            selectedGroups.length === 1
+                ? selectedGroups[0]!.name
+                : selectedGroups.length > 1
+                  ? `${selectedGroups.length} floppy images`
+                  : undefined;
         this.importer.setPreparedRows(prepared.rows);
         this.importer.message = prepared.errors.size
             ? 'Resolve duplicate destination names'

@@ -455,6 +455,9 @@ describe('PackageBatchImportWorkflow', () => {
             rootId: 'workspace',
             relativePath: 'two.axkvol',
         });
+        expect(workflow.completion.phase).toBe('completed');
+        expect(workflow.completion.summary?.headline).toBe('Packages imported');
+        await workflow.close();
         expect(workflow.request).toBeNull();
     });
 
@@ -950,8 +953,10 @@ describe('PackageBatchImportWorkflow', () => {
         await workflow.recoverCompletion();
         expect(transport.waitForJob).toHaveBeenCalledWith(11, expect.any(Function));
         expect(refreshSession).toHaveBeenCalledWith({ partitionIndex: 0, volumeName: 'One' });
-        expect(workflow.request).toBeNull();
+        expect(workflow.completion.phase).toBe('completed');
         expect(setStatus).toHaveBeenLastCalledWith('Imported 1 packages');
+        await workflow.close();
+        expect(workflow.request).toBeNull();
     });
 
     it('opens staged ConvertWithMoss volumes directly in PackageBatchImportWorkflow and releases staging on close', async () => {
@@ -1648,5 +1653,128 @@ describe('PackageBatchImportWorkflow', () => {
         workflow.setDestinationPartition(0);
         expect(workflow.request?.error).toBe('');
         expect(workflow.request?.errorStage).toBeNull();
+    });
+
+    it('builds ConvertWithMoss Stage 2 completion summary with Wave Data counts and preserves staged context across refresh-failed', async () => {
+        const releaseStagedImport = vi.fn().mockResolvedValue(undefined);
+        const releasePlan = vi.fn().mockResolvedValue(undefined);
+        const partitionItem: DiskTreeItem = {
+            id: 'partition-0',
+            name: 'PARTITION 1',
+            kind: 'partition',
+            partitionIndex: 0,
+            childCount: 0,
+        };
+        const cwmPlan: ImageSessionPackageImportPlan = {
+            ...plan(['Vol 1', 'Vol 2', 'Vol 3', 'Vol 4'], 'plan-cwm'),
+            warnings: [
+                {
+                    code: 'OPAQUE_SEQUENCE_PRESERVED_UNCHANGED',
+                    message: 'Raw internal sequence message that must not leak',
+                    origin: 'TARGET',
+                    nodeId: 'seq-1',
+                    packageIndex: null,
+                    objectType: 'SEQU',
+                    objectName: 'Seq 1',
+                    partitionIndex: 0,
+                    volumeName: 'Vol 1',
+                },
+            ],
+            packages: ['Vol 1', 'Vol 2', 'Vol 3', 'Vol 4'].map((name, index) => ({
+                packageId: `pkg-${index}`,
+                packageIndex: index,
+                sourceVolumeName: name,
+                destinationVolumeName: name,
+                objectCount: 5,
+                payloadBytes: 2048,
+                objectCounts: { programs: 1, sampleBanks: 0, samples: 2, waveData: 2, sequences: 0 },
+            })),
+        };
+        const refreshSession = vi.fn().mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce(undefined);
+        const workflow = new PackageBatchImportWorkflow({
+            transport: {
+                planImagePackageImport: vi.fn().mockResolvedValue(cwmPlan),
+                startImagePackageImport: vi.fn().mockResolvedValue({ jobId: 88, status: 'queued' }),
+                waitForJob: vi.fn().mockResolvedValue({
+                    jobId: 88,
+                    kind: 'images.package_import',
+                    status: 'completed',
+                    result: { kind: 'PACKAGE_IMPORT', objectCount: 20 },
+                }),
+                releaseImagePackageImportPlan: releasePlan,
+                releaseConvertWithMossStagedImport: releaseStagedImport,
+            } as unknown as ImageTransport,
+            jobs: {
+                run: vi.fn(async (start: () => Promise<unknown>) => {
+                    await start();
+                    return {
+                        jobId: 88,
+                        kind: 'images.package_import',
+                        status: 'completed',
+                        result: { kind: 'PACKAGE_IMPORT', objectCount: 20 },
+                    };
+                }),
+            } as unknown as JobController,
+            picker: new PickerController(() => undefined),
+            pickerHistory: new PackagePickerHistory(),
+            isDesktop: true,
+            sessionId: () => 17,
+            invalidateSession: vi.fn().mockResolvedValue(undefined),
+            refreshSession,
+            setStatus: vi.fn(),
+            mutationsAvailable: () => true,
+        });
+
+        const stagedVolume = {
+            stagedItemId: 'item-1',
+            sourceImageIndex: 0,
+            sourceFilename: 'Bass Library.hds',
+            packageKind: 'VOLUME' as const,
+            rootKind: 'VOLUME' as const,
+            displayName: 'Vol 1',
+            sourceVolumeName: 'Vol 1',
+            parentVolumeItemId: null,
+            objectCount: 5,
+            objectCounts: { programs: 1, sampleBanks: 0, samples: 2, waveData: 2, sequences: 0 },
+            totalPayloadBytes: 2048,
+            valid: true,
+            issues: [],
+        };
+        workflow.openStagedConvertWithMoss({
+            stagedImportId: 'staged-42',
+            sourceFormatLabel: 'Akai S1000 / S3000',
+            libraryName: 'Bass Library',
+            warnings: ['Stage 1 note'],
+            volumes: [stagedVolume],
+            items: [],
+            target: partitionItem,
+        });
+        await workflow.replan();
+        await workflow.apply();
+
+        // refresh-failed retains stagedConvertWithMossOrigin and plan so the review UI stays coherent until Refresh.
+        expect(workflow.completion.phase).toBe('refresh-failed');
+        expect(workflow.request?.stagedConvertWithMossOrigin?.libraryName).toBe('Bass Library');
+        expect(workflow.request?.plan).not.toBeNull();
+        expect(releaseStagedImport).toHaveBeenCalledTimes(1);
+        expect(releasePlan).toHaveBeenCalledTimes(1);
+
+        await workflow.recoverCompletion();
+        expect(workflow.completion.phase).toBe('completed');
+        expect(workflow.completion.warnings).toEqual([]);
+        expect(workflow.completion.summary).toMatchObject({
+            headline: 'Packages imported',
+            rows: [
+                { label: 'Source', value: 'Akai S1000 / S3000 · Bass Library' },
+                { label: 'Imported', value: '4 programs · 8 samples · 8 Wave Data' },
+                { label: 'Destination', value: '4 volumes', mono: true },
+            ],
+            warnings: [],
+        });
+
+        // Closing after completion does not double-release the already-released plan or staging handle.
+        await workflow.close();
+        expect(releaseStagedImport).toHaveBeenCalledTimes(1);
+        expect(releasePlan).toHaveBeenCalledTimes(1);
     });
 });

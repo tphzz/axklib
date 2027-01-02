@@ -153,6 +153,9 @@ export function resolveBatchFooterState(input: {
     spaceConflictCount?: number;
     canImport: boolean;
 }): PackageBatchFooterState {
+    if (input.completionPhase === 'completed' || input.completionPhase === 'warnings') {
+        return { text: input.completionMessage || 'Import complete', tone: 'default' };
+    }
     const recovery = isBatchRecoveryPhase(input.completionPhase);
     const spaceConflictCount = input.spaceConflictCount ?? 0;
     const capacityTargetLabel = input.plan?.capacity.target === 'A3000' ? 'a3k' : 'a4k/a5k';

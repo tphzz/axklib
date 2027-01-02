@@ -13,8 +13,10 @@ import type { InputFileLocation } from '../../lib/storageLocations';
 import type { ClientUploadSource } from '../../lib/clientUploadSource';
 import type { JobState } from '../../lib/transport';
 import { userFacingMessage } from '../../lib/userFacingMessage';
+import { jobProgressPercent, type TransferCompletionSummary } from '../../lib/exportCompletion';
 import { FilesystemWriteRejected } from '../../lib/filesystem';
 import { ImportCapacityReview } from '../import/importCapacityReview.svelte';
+import { buildFilesImportCompletionSummary } from '../import/importCompletionSummary';
 import { normalizeFilesystemName, validFilesystemName } from './nameValidation';
 import {
     fileSources,
@@ -37,6 +39,7 @@ type Phase =
     | 'writing'
     | 'refreshing'
     | 'checking'
+    | 'completed'
     | 'warnings'
     | 'failed'
     | 'write-failed'
@@ -52,6 +55,9 @@ export class FilesImportWorkflow {
     rows = $state<FilesImportRow[]>([]);
     phase = $state<Phase>('choosing');
     message = $state('Choose files');
+    progressPercent = $state<number | null>(null);
+    completion = $state<TransferCompletionSummary | null>(null);
+    sourceLabel = $state<string | undefined>(undefined);
     warnings = $state<string[]>([]);
     private releasedAfterWrite = false;
     jobId = $state<number | null>(null);
@@ -79,11 +85,14 @@ export class FilesImportWorkflow {
             !(this.phase === 'writing' && (this.jobId === null || this.cancelling))
         );
     }
+    get isDone(): boolean {
+        return this.phase === 'completed' || this.phase === 'warnings';
+    }
     get editable(): boolean {
         return (
             !!this.target &&
             !this.busy &&
-            !['unconfirmed', 'refresh-failed', 'write-failed', 'warnings'].includes(this.phase)
+            !['unconfirmed', 'refresh-failed', 'write-failed', 'completed', 'warnings'].includes(this.phase)
         );
     }
     get canInspect(): boolean {
@@ -140,6 +149,9 @@ export class FilesImportWorkflow {
         this.rows = [];
         this.phase = 'choosing';
         this.warnings = [];
+        this.progressPercent = null;
+        this.completion = null;
+        this.sourceLabel = undefined;
         this.releasedAfterWrite = false;
         this.message = 'Choose files';
         this.jobId = null;
@@ -387,6 +399,8 @@ export class FilesImportWorkflow {
             }
         }
         this.phase = observe ? 'checking' : 'writing';
+        this.progressPercent = null;
+        this.completion = null;
         this.message = observe ? 'Checking status' : 'Importing';
         this.cancelling = false;
         if (!observe) this.jobId = null;
@@ -425,6 +439,7 @@ export class FilesImportWorkflow {
 
     private async refresh(committed = true): Promise<void> {
         this.phase = 'refreshing';
+        this.progressPercent = committed ? 100 : null;
         this.message = committed ? 'Changes saved. Refreshing' : 'Refreshing';
         try {
             if (committed && !this.releasedAfterWrite) {
@@ -432,17 +447,32 @@ export class FilesImportWorkflow {
                 this.releasedAfterWrite = true;
             }
             await this.mutations.refresh();
-            if (committed && this.warnings.length) {
-                this.phase = 'warnings';
-                this.message = 'Imported files with warnings';
+            if (committed) {
+                const writtenCount = this.rows.filter(
+                    (row) =>
+                        row.decision != null &&
+                        ['CREATE_FILE', 'REPLACE_FILE', 'CREATE_DIRECTORY'].includes(row.decision.action),
+                ).length;
+                const skippedCount = this.rows.filter((row) => row.decision?.action === 'SKIP_FILE').length;
+                const destinationLabel = this.target?.path || this.target?.name || '/';
+                this.completion = buildFilesImportCompletionSummary({
+                    destinationLabel,
+                    writtenCount,
+                    skippedCount,
+                    sourceLabel: this.sourceLabel,
+                    warnings: this.warnings,
+                });
+                this.phase = this.warnings.length ? 'warnings' : 'completed';
+                this.progressPercent = 100;
+                this.message = this.warnings.length ? 'Imported files with warnings' : 'Imported files';
                 this.setStatus(this.message);
                 return;
             }
-            if (committed) this.setStatus('Imported files');
             this.phase = 'ready';
             this.close();
         } catch (error) {
             this.phase = committed ? 'refresh-failed' : 'write-failed';
+            this.progressPercent = null;
             this.message = `${committed ? 'Changes saved; refresh failed. ' : 'Refresh failed. '}${userFacingMessage(error)}`;
         }
     }
@@ -455,6 +485,7 @@ export class FilesImportWorkflow {
             }
             this.jobId = job.jobId;
             if (job.progress?.label) this.message = job.progress.label;
+            this.progressPercent = jobProgressPercent(job.progress);
         };
     }
     private current(generation: number): boolean {

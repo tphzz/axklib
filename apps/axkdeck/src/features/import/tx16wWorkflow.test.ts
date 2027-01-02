@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ClientUploadSource } from '../../lib/clientUploadSource';
 import { clientUploadLocation, serverFileLocation } from '../../lib/storageLocations';
 import type { AudioImportTarget, ImageTransport } from '../../lib/transport';
+import { AxklibApiError } from '../../lib/httpErrors';
 import type { DiskTreeItem, WorkspaceView } from '../../lib/types';
 import type { JobController } from '../jobs/actions';
 import { Tx16wImportWorkflow } from './tx16wWorkflow.svelte';
@@ -612,6 +613,9 @@ describe('Tx16wImportWorkflow', () => {
         expect(selectWorkspace).toHaveBeenCalledWith('programs');
         expect(refreshSession).toHaveBeenCalledWith(target);
         expect(releaseClientUpload).toHaveBeenCalledWith(upload);
+        expect(workflow.completion.phase).toBe('completed');
+        expect(workflow.completion.summary?.headline).toBe('TX16W imported');
+        await workflow.close();
         expect(workflow.request).toBeNull();
     });
 
@@ -668,6 +672,8 @@ describe('Tx16wImportWorkflow', () => {
         expect(workflow.request).not.toBeNull();
         release();
         await pending;
+        expect(workflow.completion.phase).toBe('completed');
+        await workflow.close();
         expect(workflow.request).toBeNull();
     });
 
@@ -699,9 +705,11 @@ describe('Tx16wImportWorkflow', () => {
         expect(workflow.request).not.toBeNull();
         await workflow.commit();
         await workflow.recoverCompletion();
-        expect(workflow.request).toBeNull();
+        expect(workflow.completion.phase).toBe('completed');
         expect(executeConversion).toHaveBeenCalledTimes(1);
         expect(refreshSession).toHaveBeenCalledTimes(2);
+        await workflow.close();
+        expect(workflow.request).toBeNull();
     });
 
     it('retains an unconfirmed job for status recovery without resubmitting', async () => {
@@ -755,9 +763,11 @@ describe('Tx16wImportWorkflow', () => {
         expect(workflow.request?.members[0].upload).toEqual(upload);
         await workflow.commit();
         await workflow.recoverCompletion();
-        expect(workflow.request).toBeNull();
+        expect(workflow.completion.phase).toBe('completed');
         expect(executeConversion).toHaveBeenCalledTimes(1);
         expect(releaseClientUpload).toHaveBeenCalledTimes(2);
+        await workflow.close();
+        expect(workflow.request).toBeNull();
     });
 
     it('replans only the selected occurrences and never treats an empty selection as the whole disk set', async () => {
@@ -851,6 +861,8 @@ describe('Tx16wImportWorkflow', () => {
         expect(closeImage).not.toHaveBeenCalledWith(12);
         expect(refreshSession).not.toHaveBeenCalled();
         expect(invalidateSession).not.toHaveBeenCalled();
+        expect(workflow.completion.phase).toBe('completed');
+        await workflow.close();
         expect(workflow.request).toBeNull();
         await workflow.requestNativeDocument(12, 'tx16w', 7);
         expect(workflow.request?.status).toBe('waiting-target');
@@ -912,6 +924,8 @@ describe('Tx16wImportWorkflow', () => {
         expect(conversionExecution).toHaveBeenCalledWith('conversion-1');
         expect(waitForJob).toHaveBeenCalledWith(77, expect.any(Function));
         expect(executeConversion).toHaveBeenCalledTimes(1);
+        expect(workflow.completion.phase).toBe('completed');
+        await workflow.close();
         expect(workflow.request).toBeNull();
     });
 
@@ -1053,6 +1067,57 @@ describe('Tx16wImportWorkflow', () => {
         expect(closeImage).toHaveBeenCalledWith(99);
         expect(closeImage).not.toHaveBeenCalledWith(12);
         expect(workflow.request).toBeNull();
+    });
+
+    it('closes cleanly on completed and refresh-failed imports without releasing an executed plan with HTTP 409', async () => {
+        let executed = false;
+        const releaseConversion = vi.fn(async () => {
+            if (executed) {
+                throw new AxklibApiError(
+                    'conversion_already_submitted',
+                    'Use the retained job to check execution status',
+                    409,
+                );
+            }
+        });
+        const executeConversion = vi.fn(async () => {
+            executed = true;
+            return { jobId: 22, kind: 'conversions.execute', status: 'completed' as const };
+        });
+        const refreshSession = vi.fn().mockRejectedValueOnce(new Error('Refresh offline')).mockResolvedValue(undefined);
+        const workflow = createWorkflow(
+            {
+                uploadClientFile: vi.fn(async (source: ClientUploadSource) =>
+                    clientUploadLocation({ uploadId: source.name }, 'DISK_IMAGE', source.name),
+                ),
+                releaseClientUpload: vi.fn().mockResolvedValue(undefined),
+                prepareConversion: vi.fn().mockResolvedValue(inspection()),
+                executeConversion,
+                releaseConversion,
+            },
+            sourceTree()[0].children![0],
+            { refreshSession },
+        );
+
+        await workflow.requestDroppedFiles([{ ...diskSource, name: 'Disk1.img' }]);
+        await workflow.commit();
+        expect(workflow.completion.phase).toBe('refresh-failed');
+
+        // Closing directly from refresh-failed must not call releaseConversion on the already-submitted plan.
+        await workflow.close();
+        expect(releaseConversion).not.toHaveBeenCalled();
+        expect(workflow.request).toBeNull();
+        expect(workflow.completion.phase).toBe('idle');
+
+        // Also test clean completion dismissal with the same 409 guard.
+        executed = false;
+        await workflow.requestDroppedFiles([{ ...diskSource, name: 'Disk1.img' }]);
+        await workflow.commit();
+        expect(workflow.completion.phase).toBe('completed');
+        await workflow.close();
+        expect(releaseConversion).not.toHaveBeenCalled();
+        expect(workflow.request).toBeNull();
+        expect(workflow.completion.phase).toBe('idle');
     });
 });
 

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { Tx16wImportRequest } from '../../features/import/tx16wWorkflow.svelte';
@@ -267,12 +267,13 @@ describe('Tx16wImportDialog', () => {
                 onconfirm: vi.fn(),
             },
         });
-        const fileInput = screen.getByLabelText('Add disks') as HTMLInputElement;
-        expect(fileInput.disabled).toBe(true);
-        expect(fileInput.closest('label')?.getAttribute('aria-disabled')).toBe('true');
-        expect((screen.getByRole('combobox', { name: 'Destination volume' }) as HTMLInputElement).disabled).toBe(true);
+        expect(screen.getByText('Check the imported program')).toBeTruthy();
+        expect(screen.queryByLabelText('Add disks')).toBeNull();
+        expect(screen.queryByRole('combobox', { name: 'Destination volume' })).toBeNull();
         expect(screen.queryByRole('button', { name: 'Import' })).toBeNull();
-        await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+        const doneButton = screen.getByRole('button', { name: 'Done' });
+        await waitFor(() => expect(document.activeElement).toBe(doneButton));
+        await fireEvent.click(doneButton);
         expect(oncancel).toHaveBeenCalledOnce();
     });
     it('requires the visible target label to match the inspected target', async () => {
@@ -352,5 +353,60 @@ describe('Tx16wImportDialog', () => {
         });
         await fireEvent.click(screen.getByRole('button', { name: 'Existing' }));
         expect(ontarget).toHaveBeenLastCalledWith(target);
+    });
+
+    it('renders progress bar during import, clears aria-busy on refresh-failed and completion, and dismisses via Escape', async () => {
+        const completion = new ImportCompletion(
+            { waitForJob: vi.fn() },
+            new JobController({ waitForJob: vi.fn(), cancelJob: vi.fn() }),
+        );
+        const oncancel = vi.fn();
+        completion.phase = 'importing';
+        completion.progressLabel = 'Converting TX16W disk set';
+        completion.progressPercent = 30;
+        completion.message = 'Converting TX16W disk set';
+        const view = render(Tx16wImportDialog, {
+            request: { ...request(), status: 'importing' },
+            completion,
+            destinations,
+            ontarget: vi.fn(),
+            onrecover: vi.fn(),
+            onmode: vi.fn(),
+            onfidelity: vi.fn(),
+            onprepare: vi.fn(),
+            onadd: vi.fn(),
+            onremove: vi.fn(),
+            onconfirm: vi.fn(),
+            oncancel,
+        });
+        const dialog = screen.getByRole('dialog', { name: 'Import TX16W disk set' });
+        expect(dialog.getAttribute('aria-busy')).toBe('true');
+        expect((screen.getByRole('progressbar') as HTMLProgressElement).value).toBe(30);
+        expect(screen.getAllByRole('status')).toHaveLength(1);
+
+        completion.phase = 'refresh-failed';
+        completion.message = 'Import saved; refresh failed';
+        await waitFor(() => expect(dialog.getAttribute('aria-busy')).toBe('false'));
+
+        completion.phase = 'completed';
+        completion.summary = {
+            headline: 'TX16W disk set imported',
+            detail: 'Imported 2 converted items from Disk1.img into Imported.',
+            rows: [
+                { label: 'Source', value: 'Disk1.img' },
+                { label: 'Imported', value: '2 converted items' },
+                { label: 'Destination', value: 'Imported', mono: true },
+            ],
+            warnings: [],
+        };
+        completion.message = 'Import complete';
+        await view.rerender({ request: { ...request(), status: 'importing' }, completion });
+        const doneButton = await screen.findByRole('button', { name: 'Done' });
+        await waitFor(() => expect(document.activeElement).toBe(doneButton));
+        expect(dialog.getAttribute('aria-busy')).toBe('false');
+        expect(screen.getByText('TX16W disk set imported')).toBeTruthy();
+
+        await fireEvent.keyDown(dialog, { key: 'Escape' });
+        expect(oncancel).toHaveBeenCalledOnce();
     });
 });

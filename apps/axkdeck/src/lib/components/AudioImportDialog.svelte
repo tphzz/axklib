@@ -1,6 +1,7 @@
 <script lang="ts">
     import { onDestroy, untrack } from 'svelte';
     import type { ImportCompletion } from '../../features/import/importCompletion.svelte';
+    import { focusDialogCompletionCta } from '../../features/import/importCompletionSummary';
     import { defaultAudioImportNames, defaultAudioSamplerSettings, validSamplerName } from '../audioImport';
     import { AudioImportAuditionController, type AudioImportAuditionState } from '../audio/audioImportAudition';
     import { browserUploadSource, type ClientUploadSource } from '../clientUploadSource';
@@ -24,6 +25,8 @@
     import AudioImportControls from './AudioImportControls.svelte';
     import AudioImportSummary from './AudioImportSummary.svelte';
     import type { AudioImportRow, AudioImportValidation } from './audioImportDialogTypes';
+    import ExportCompletionPanel from './ExportCompletionPanel.svelte';
+    import ExportProgressBar from './ExportProgressBar.svelte';
     import Icon from './Icon.svelte';
     import ImportSourceChoice from './ImportSourceChoice.svelte';
 
@@ -78,8 +81,10 @@
         sampleFormat = $bindable('A3000_188'),
         oncancel,
     }: Props = $props();
+    let dialogEl = $state<HTMLDivElement>();
     let rows = $state<AudioImportRow[]>([]);
     let localBusy = $state(false);
+    const isDone = $derived(completion.isDone);
     const busy = $derived(localBusy || completion.locked);
     const closeDisabled = $derived(localBusy || completion.busy || completion.phase === 'unconfirmed');
     let committing = $state(false);
@@ -446,9 +451,8 @@
                 },
                 rows.flatMap((row) => row.inspection?.issues.map((issue) => issue.message) ?? []),
             );
-            if (completed || completion.phase === 'warnings') {
+            if (completed || completion.isDone) {
                 await releaseUploads();
-                if (completed) oncancel();
             }
         } catch (error) {
             generalError = error instanceof Error ? error.message : String(error);
@@ -460,9 +464,8 @@
 
     async function recover(): Promise<void> {
         const completed = await completion.recover();
-        if (completed || completion.phase === 'warnings') {
+        if (completed || completion.isDone) {
             await releaseUploads();
-            if (completed) oncancel();
         }
     }
 
@@ -502,14 +505,21 @@
             },
         });
     }
+
+    $effect(() => {
+        if (isDone && !closeDisabled) focusDialogCompletionCta(dialogEl);
+    });
 </script>
 
 <div class="dialog-backdrop dialog-backdrop-raised" role="presentation">
     <div
+        bind:this={dialogEl}
         class="dialog-shell dialog-shell-wide audio-import-dialog"
         role="dialog"
         aria-modal="true"
         aria-label="Import audio"
+        aria-busy={localBusy || completion.busy}
+        tabindex="-1"
         use:modal={{ onescape: () => void cancel() }}
     >
         <header class="dialog-header">
@@ -524,68 +534,79 @@
                 <Icon name="close" size={15} />
             </button>
         </header>
-        <div class="audio-import-body">
-            <AudioImportControls
-                bind:mode={importMode}
-                bind:sampleBankName
-                bind:sampleFormat
-                error={sampleBankError}
-                disabled={busy}
-                hasFiles={files.length > 0}
-                capacity={completion.capacity}
-                {destinationMode}
-                partitionIndex={destinationPartitionIndex}
-                volumeName={destinationVolumeName}
-                partitions={partitionOptions}
-                volumes={volumeOptions}
-                onmode={ondestinationmode}
-                onvolume={ondestinationvolume}
-                onpartition={ondestinationpartition}
-                onname={ondestinationname}
-            />
-            <AudioImportSummary {rows} capacity={completion.capacity} />
-            {#if files.length === 0}
-                <ImportSourceChoice
-                    label="Audio source"
-                    heading="Choose audio files"
-                    description="Choose audio files from a configured storage location or this computer."
-                    workspaceDetail="Choose one or more files from a configured workspace"
-                    computerDetail="Choose local audio files and upload them"
-                    computerAvailable={onchooselocal !== undefined}
-                    onchooseworkspace={() => onchooseworkspace?.()}
-                    onchooselocal={() => onchooselocal?.()}
+        <div class="audio-import-body" class:is-completed={isDone}>
+            {#if isDone}
+                <ExportCompletionPanel
+                    completion={completion.displaySummary}
+                    warningsLabel="Import warnings"
+                    warningDetailsLabel="Import warning details"
                 />
             {:else}
-                {#if stagingError}
-                    <p class="dialog-error" role="alert">{stagingError}</p>
-                {:else}
-                    {#if batchStaging}
-                        <div class="inspection-progress">
-                            <span>Inspecting {inspectedCount} of {rows.length} files</span>
-                            <progress aria-label="Inspecting audio files" value={inspectedCount} max={rows.length}
-                            ></progress>
-                        </div>
-                    {/if}
-                    <AudioImportRows
-                        {rows}
-                        {validationErrors}
-                        capabilities={audioImportCapabilities}
-                        {busy}
-                        committing={validationLocked}
-                        {completionStatus}
-                        audition={auditionState}
-                        onchangeTargetSampleRate={(row, rate) => void changeTargetSampleRate(row, rate)}
-                        onupdate={updateRow}
-                        onremove={(row) => void removeRow(row)}
-                        onaudition={audition}
+                {#if completion.busy}
+                    <ExportProgressBar
+                        phaseLabel={completion.progressLabel || 'Importing audio'}
+                        percent={completion.progressPercent}
+                        announcePhase={false}
                     />
                 {/if}
-            {/if}
-            {#if generalError}<p class="dialog-error" role="alert">{generalError}</p>{/if}
-            {#if completion.warnings.length}
-                <div class="completion-warnings dialog-warning" role="region" aria-label="Import warnings">
-                    {#each completion.warnings as warning}<p>{warning}</p>{/each}
-                </div>
+                <AudioImportControls
+                    bind:mode={importMode}
+                    bind:sampleBankName
+                    bind:sampleFormat
+                    error={sampleBankError}
+                    disabled={busy}
+                    hasFiles={files.length > 0}
+                    capacity={completion.capacity}
+                    {destinationMode}
+                    partitionIndex={destinationPartitionIndex}
+                    volumeName={destinationVolumeName}
+                    partitions={partitionOptions}
+                    volumes={volumeOptions}
+                    onmode={ondestinationmode}
+                    onvolume={ondestinationvolume}
+                    onpartition={ondestinationpartition}
+                    onname={ondestinationname}
+                />
+                <AudioImportSummary {rows} capacity={completion.capacity} />
+                {#if files.length === 0}
+                    <ImportSourceChoice
+                        label="Audio source"
+                        heading="Choose audio files"
+                        description="Choose audio files from a configured storage location or this computer."
+                        workspaceDetail="Choose one or more files from a configured workspace"
+                        computerDetail="Choose local audio files and upload them"
+                        computerAvailable={onchooselocal !== undefined}
+                        onchooseworkspace={() => onchooseworkspace?.()}
+                        onchooselocal={() => onchooselocal?.()}
+                    />
+                {:else}
+                    {#if stagingError}
+                        <p class="dialog-error" role="alert">{stagingError}</p>
+                    {:else}
+                        {#if batchStaging && !completion.busy}
+                            <ExportProgressBar
+                                phaseLabel={`Inspecting ${inspectedCount} of ${rows.length} files`}
+                                percent={Math.round((inspectedCount / Math.max(1, rows.length)) * 100)}
+                                ariaLabel="Inspecting audio files"
+                                announcePhase={false}
+                            />
+                        {/if}
+                        <AudioImportRows
+                            {rows}
+                            {validationErrors}
+                            capabilities={audioImportCapabilities}
+                            {busy}
+                            committing={validationLocked}
+                            {completionStatus}
+                            audition={auditionState}
+                            onchangeTargetSampleRate={(row, rate) => void changeTargetSampleRate(row, rate)}
+                            onupdate={updateRow}
+                            onremove={(row) => void removeRow(row)}
+                            onaudition={audition}
+                        />
+                    {/if}
+                {/if}
+                {#if generalError}<p class="dialog-error" role="alert">{generalError}</p>{/if}
             {/if}
         </div>
         <footer class="dialog-footer">
@@ -598,43 +619,44 @@
                     generalError ||
                     (ready ? 'Ready to import' : files.length ? 'Checking audio files' : 'Choose audio files')}</span
             >
-            <button class="secondary-button" type="button" disabled={closeDisabled} onclick={() => void cancel()}
-                >{completion.phase === 'warnings'
-                    ? 'Done'
-                    : completion.phase === 'refresh-failed'
-                      ? 'Close'
-                      : 'Cancel'}</button
-            >
-            {#if completion.phase === 'refresh-failed' || completion.phase === 'unconfirmed' || completion.phase === 'checking' || completion.phase === 'refreshing'}
+            {#if isDone}
                 <button
                     class="primary-button"
                     type="button"
-                    disabled={completion.busy || (completion.phase === 'unconfirmed' && !completion.canCheck)}
-                    onclick={() => void recover()}
-                    >{completion.phase === 'refresh-failed' || completion.phase === 'refreshing'
-                        ? 'Refresh'
-                        : 'Check status'}</button
+                    data-dialog-initial-focus=""
+                    disabled={closeDisabled}
+                    onclick={() => void cancel()}>Done</button
                 >
-            {:else if files.length > 0 && completion.phase !== 'warnings'}
-                <button class="primary-button" type="button" disabled={!ready || busy} onclick={() => void commit()}>
-                    Import
-                </button>
+            {:else}
+                <button class="secondary-button" type="button" disabled={closeDisabled} onclick={() => void cancel()}
+                    >{completion.phase === 'refresh-failed' ? 'Close' : 'Cancel'}</button
+                >
+                {#if completion.phase === 'refresh-failed' || completion.phase === 'unconfirmed' || completion.phase === 'checking' || completion.phase === 'refreshing'}
+                    <button
+                        class="primary-button"
+                        type="button"
+                        disabled={completion.busy || (completion.phase === 'unconfirmed' && !completion.canCheck)}
+                        onclick={() => void recover()}
+                        >{completion.phase === 'refresh-failed' || completion.phase === 'refreshing'
+                            ? 'Refresh'
+                            : 'Check status'}</button
+                    >
+                {:else if files.length > 0}
+                    <button
+                        class="primary-button"
+                        type="button"
+                        disabled={!ready || busy}
+                        onclick={() => void commit()}
+                    >
+                        Import
+                    </button>
+                {/if}
             {/if}
         </footer>
     </div>
 </div>
 
 <style>
-    .completion-warnings {
-        flex: none;
-        max-height: 96px;
-        overflow: auto;
-        padding-right: var(--overlay-scrollbar-clearance);
-        scrollbar-gutter: stable;
-    }
-    .completion-warnings p {
-        margin: 0 0 4px;
-    }
     .audio-import-dialog {
         width: min(1280px, calc(100% - 32px));
         max-width: none;
@@ -649,16 +671,8 @@
         padding: 12px;
         gap: 4px;
     }
-    .inspection-progress {
-        display: grid;
-        gap: 5px;
-        color: var(--color-text-muted);
-        font-size: var(--dialog-body-font-size);
-    }
-    .inspection-progress progress {
-        width: 100%;
-        height: 4px;
-        accent-color: var(--color-accent);
+    .audio-import-body.is-completed {
+        overflow-y: auto;
     }
     @media (max-width: 900px) {
         .audio-import-dialog {

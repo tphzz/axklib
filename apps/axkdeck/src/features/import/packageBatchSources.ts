@@ -307,3 +307,46 @@ async function uploadPackageSources(
         throw error;
     }
 }
+
+export function recordBatchPickerHistory(
+    pickerHistory: { lastImportedWorkspaceFile?: unknown; lastImportedLocalPath?: string | null },
+    selectedItems: readonly { source: { kind: string; reference?: unknown }; localPath: string | null }[],
+): void {
+    const last = selectedItems.at(-1);
+    if (last?.source.kind === 'server-file') {
+        pickerHistory.lastImportedWorkspaceFile = last.source.reference;
+    } else if (last?.localPath) {
+        pickerHistory.lastImportedLocalPath = last.localPath;
+    }
+}
+
+export async function releaseBatchUploads(
+    transport: Pick<ImageTransport, 'releaseClientUpload'>,
+    items: readonly { upload: ClientUploadLocation | null }[],
+): Promise<void> {
+    await Promise.all(
+        items.map((item) =>
+            item.upload ? transport.releaseClientUpload(item.upload).catch(() => undefined) : Promise.resolve(),
+        ),
+    );
+}
+
+export async function releaseBatchResources(
+    transport: Pick<
+        ImageTransport,
+        'releaseClientUpload' | 'releaseImagePackageImportPlan' | 'releaseConvertWithMossStagedImport'
+    >,
+    request: Pick<PackageBatchImportRequest, 'plan' | 'items' | 'stagedConvertWithMossOrigin'>,
+): Promise<void> {
+    if (request.plan) await transport.releaseImagePackageImportPlan(request.plan.planToken).catch(() => undefined);
+    await releaseBatchUploads(transport, request.items);
+    const stagedId = request.stagedConvertWithMossOrigin?.stagedImportId ?? null;
+    if (stagedId) await transport.releaseConvertWithMossStagedImport(stagedId).catch(() => undefined);
+}
+
+export function detachBatchUploads(request: PackageBatchImportRequest): PackageBatchImportRequest {
+    return {
+        ...request,
+        items: request.items.map((item) => ({ ...item, upload: null })),
+    };
+}

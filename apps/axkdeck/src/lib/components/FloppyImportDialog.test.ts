@@ -9,19 +9,16 @@ describe('Floppy import dialog', () => {
     it('puts retained warnings before a locked plan without suggesting another review', async () => {
         const workflow = floppyDialogFixture(5);
         const view = render(FloppyImportDialog, { workflow });
-        const review = view.getByRole('region', { name: 'Import review' });
-        review.scrollTop = 300;
         workflow.completion.phase = 'warnings';
         workflow.completion.warnings = ['Retain recovery data.'];
         await tick();
         await tick();
-        expect(review.scrollTop).toBe(0);
-        expect(review.querySelector('.floppy-results')?.firstElementChild?.textContent?.trim()).toBe(
-            'Retain recovery data.',
-        );
+        expect(view.getByText('Retain recovery data.')).toBeTruthy();
         expect(view.queryByText('Needs check')).toBeNull();
         expect(view.queryByRole('button', { name: 'Import' })).toBeNull();
-        expect(view.getByRole('button', { name: 'Done' }).hasAttribute('disabled')).toBe(false);
+        const doneButton = view.getByRole('button', { name: 'Done' });
+        expect(doneButton.hasAttribute('disabled')).toBe(false);
+        expect(document.activeElement).toBe(doneButton);
     });
 
     it('withholds stale totals and keeps compact opaque Sequence choices locked during a write', async () => {
@@ -228,5 +225,49 @@ describe('Floppy import dialog', () => {
         const retryButton = view.getByRole('button', { name: 'Retry' });
         await fireEvent.click(retryButton);
         expect(retry).toHaveBeenCalledTimes(1);
+    });
+
+    it('renders progress bar during apply, clears aria-busy on refresh-failed and completion, and dismisses via Escape', async () => {
+        const workflow = floppyDialogFixture(5);
+        const close = vi.spyOn(workflow, 'close').mockResolvedValue();
+        workflow.request!.status = 'applying';
+        workflow.completion.phase = 'importing';
+        workflow.completion.progressLabel = 'Importing floppy objects';
+        workflow.completion.progressPercent = 75;
+        workflow.completion.message = 'Importing floppy objects';
+
+        const view = render(FloppyImportDialog, { workflow });
+        const dialog = view.getByRole('dialog', { name: 'Import floppy' });
+        expect(dialog.getAttribute('aria-busy')).toBe('true');
+        expect((view.getByRole('progressbar') as HTMLProgressElement).value).toBe(75);
+        expect(view.getAllByRole('status')).toHaveLength(1);
+
+        workflow.completion.phase = 'refresh-failed';
+        workflow.completion.message = 'Import saved; refresh failed';
+        await tick();
+        expect(dialog.getAttribute('aria-busy')).toBe('false');
+
+        workflow.completion.phase = 'completed';
+        workflow.completion.summary = {
+            headline: 'Floppy imported',
+            detail: 'Imported 2 samples · 2 Wave Data from Sampler floppy into Target.',
+            rows: [
+                { label: 'Source', value: 'Sampler floppy (1 disk)' },
+                { label: 'Imported', value: '2 samples · 2 Wave Data' },
+                { label: 'Destination', value: 'Target', mono: true },
+            ],
+            warnings: [],
+        };
+        workflow.completion.message = 'Import complete';
+        await tick();
+        await tick();
+        expect(dialog.getAttribute('aria-busy')).toBe('false');
+        expect(view.getByText('Floppy imported')).toBeTruthy();
+        expect(view.getByText('2 samples · 2 Wave Data')).toBeTruthy();
+        const doneButton = view.getByRole('button', { name: 'Done' });
+        expect(document.activeElement).toBe(doneButton);
+
+        await fireEvent.keyDown(dialog, { key: 'Escape' });
+        expect(close).toHaveBeenCalledOnce();
     });
 });

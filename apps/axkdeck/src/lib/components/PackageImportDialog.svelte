@@ -9,11 +9,14 @@
     } from '../../features/import/packageDestinations';
     import type { ImageSessionPackageImportPlan, PackageInspection, PackageOpaqueSequenceDecision } from '../transport';
     import Icon from './Icon.svelte';
+    import ExportCompletionPanel from './ExportCompletionPanel.svelte';
+    import ExportProgressBar from './ExportProgressBar.svelte';
     import ImportPlanReview from './ImportPlanReview.svelte';
     import ImportSourceChoice from './ImportSourceChoice.svelte';
     import ImportDestinationChooser from './ImportDestinationChooser.svelte';
     import ImportCapacityControl from './ImportCapacityControl.svelte';
     import type { ImportCompletion } from '../../features/import/importCompletion.svelte';
+    import { focusDialogCompletionCta } from '../../features/import/importCompletionSummary';
 
     interface Props {
         completion: ImportCompletion;
@@ -96,8 +99,16 @@
         onconfirm,
     }: Props = $props();
 
-    const busy = $derived(status === 'loading' || status === 'planning' || status === 'applying');
-    const locked = $derived(completion.phase !== 'refresh-failed' && (completion.locked || status === 'applying'));
+    let dialogEl = $state<HTMLDivElement>();
+    const isDone = $derived(completion.isDone);
+    const busy = $derived(!isDone && (status === 'loading' || status === 'planning' || status === 'applying'));
+    const ariaBusy = $derived(
+        completion.busy ||
+            status === 'loading' ||
+            status === 'planning' ||
+            (status === 'applying' && completion.phase === 'idle'),
+    );
+    const locked = $derived(!completion.canDismiss || (status === 'applying' && completion.phase === 'idle'));
     const canImport = $derived(
         !locked &&
             !busy &&
@@ -194,16 +205,22 @@
         });
         return rows;
     }
+
+    $effect(() => {
+        if (isDone) focusDialogCompletionCta(dialogEl);
+    });
 </script>
 
 <div class="dialog-backdrop" role="presentation">
     <div
+        bind:this={dialogEl}
         class="dialog-shell dialog-shell-wide package-dialog"
-        class:package-import-review={!!sourceName}
+        class:package-import-review={!!sourceName && !isDone}
         role="dialog"
         aria-modal="true"
         aria-label="Import axklib package"
-        aria-busy={busy}
+        aria-busy={ariaBusy}
+        tabindex="-1"
         use:modal={{ onescape: locked ? undefined : oncancel }}
     >
         <header class="dialog-header">
@@ -217,7 +234,13 @@
         </header>
 
         <div class="package-dialog-content">
-            {#if !sourceName}
+            {#if isDone}
+                <ExportCompletionPanel
+                    completion={completion.displaySummary}
+                    warningsLabel="Import warnings"
+                    warningDetailsLabel="Import warning details"
+                />
+            {:else if !sourceName}
                 <ImportSourceChoice
                     label="Package source"
                     heading="Choose a package"
@@ -229,6 +252,13 @@
                     {onchooselocal}
                 />
             {:else}
+                {#if status === 'applying' && completion.busy}
+                    <ExportProgressBar
+                        phaseLabel={completion.progressLabel || 'Importing package'}
+                        percent={completion.progressPercent}
+                        announcePhase={false}
+                    />
+                {/if}
                 <section class="package-source-summary" aria-label="Selected package">
                     <div>
                         <small>Package</small>
@@ -264,9 +294,11 @@
                 />
 
                 {#if status === 'loading'}
-                    <p class="dialog-progress" role="status">
-                        {progress > 0 ? `Uploading package · ${Math.round(progress * 100)}%` : 'Verifying package…'}
-                    </p>
+                    <ExportProgressBar
+                        phaseLabel={progress > 0 ? 'Uploading package' : 'Verifying package'}
+                        percent={progress > 0 ? Math.round(progress * 100) : null}
+                        announcePhase={false}
+                    />
                 {:else if inspection}
                     <div class="package-review-grid">
                         <section class="package-tree-section" aria-label="Package contents">
@@ -316,37 +348,43 @@
                     </div>
                 {/if}
             {/if}
-            {#if error}<p class="dialog-error" role="alert">{error}</p>{/if}
+            {#if !isDone && error}<p class="dialog-error" role="alert">{error}</p>{/if}
         </div>
 
         <footer class="dialog-footer">
             <span class="dialog-footer-status" role="status" title={footerStatus}>{footerStatus}</span>
-            <button class="secondary-button" type="button" disabled={locked} onclick={oncancel}
-                >{completion.phase === 'refresh-failed' ? 'Close' : 'Cancel'}</button
-            >
-            {#if ['unconfirmed', 'checking', 'refresh-failed', 'refreshing'].includes(completion.phase)}
-                <button
-                    class="primary-button"
-                    type="button"
-                    disabled={completion.busy || (completion.phase === 'unconfirmed' && !completion.canCheck)}
-                    onclick={onrecover}
-                    >{['unconfirmed', 'checking'].includes(completion.phase) ? 'Check status' : 'Refresh'}</button
+            {#if isDone}
+                <button class="primary-button" type="button" data-dialog-initial-focus="" onclick={oncancel}
+                    >Done</button
                 >
-            {:else if sourceName}
-                {#if needsReview}
-                    <button class="primary-button" type="button" disabled={!canCheckConflicts} onclick={onreplan}
-                        >Review to proceed</button
-                    >
-                {:else}
+            {:else}
+                <button class="secondary-button" type="button" disabled={locked} onclick={oncancel}
+                    >{completion.phase === 'refresh-failed' ? 'Close' : 'Cancel'}</button
+                >
+                {#if ['unconfirmed', 'checking', 'refresh-failed', 'refreshing'].includes(completion.phase)}
                     <button
                         class="primary-button"
                         type="button"
-                        disabled={!canImport}
-                        title={importDisabledReason}
-                        onclick={onconfirm}
+                        disabled={completion.busy || (completion.phase === 'unconfirmed' && !completion.canCheck)}
+                        onclick={onrecover}
+                        >{['unconfirmed', 'checking'].includes(completion.phase) ? 'Check status' : 'Refresh'}</button
                     >
-                        Import
-                    </button>
+                {:else if sourceName}
+                    {#if needsReview}
+                        <button class="primary-button" type="button" disabled={!canCheckConflicts} onclick={onreplan}
+                            >Review to proceed</button
+                        >
+                    {:else}
+                        <button
+                            class="primary-button"
+                            type="button"
+                            disabled={!canImport}
+                            title={importDisabledReason}
+                            onclick={onconfirm}
+                        >
+                            Import
+                        </button>
+                    {/if}
                 {/if}
             {/if}
         </footer>
